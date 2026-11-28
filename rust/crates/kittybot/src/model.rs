@@ -129,6 +129,14 @@ pub struct ThemeStat {
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
+pub struct ThemeOverlap {
+    pub first: String,
+    pub second: String,
+    /// Hány napon fordult elő a két téma együtt.
+    pub days: i64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, PartialEq)]
 pub struct BotDay {
     pub date: NaiveDate,
     pub status: String,

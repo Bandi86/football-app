@@ -25,6 +25,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/health", get(routes::health::health))
         .route("/v1/kittibot/rules", get(routes::kittibot::rules))
         .route("/v1/kittibot/stats", get(routes::kittibot::stats))
+        .route(
+            "/v1/kittibot/theme-overlap",
+            get(routes::kittibot::theme_overlap),
+        )
         .route("/v1/kittibot/day/{date}", get(routes::kittibot::day))
         .route("/v1/kittibot/generate", post(routes::kittibot::generate))
         .route("/v1/kittibot/settle", post(routes::kittibot::settle))

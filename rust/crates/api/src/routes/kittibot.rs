@@ -100,6 +100,18 @@ pub async fn stats(
     Ok(Json(rows))
 }
 
+pub async fn theme_overlap(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Query(query): Query<StatsQuery>,
+) -> Result<Json<Vec<football_kittybot::model::ThemeOverlap>>, AppError> {
+    authorize(&headers, Scope::Read, &state.read_token, &state.ops_token)?;
+    let rows = repository::fetch_theme_overlap(&state.pool, query.from, query.to)
+        .await
+        .map_err(|e| AppError::internal(e.to_string()))?;
+    Ok(Json(rows))
+}
+
 pub async fn rules(
     State(state): State<AppState>,
     headers: HeaderMap,

@@ -118,6 +118,16 @@ public struct KittiBotLessonDTO: Codable, Equatable, Sendable {
     }
 }
 
+public struct KittiBotThemeOverlapDTO: Codable, Equatable, Sendable {
+    public let first: String
+    public let second: String
+    public let days: Int
+
+    enum CodingKeys: String, CodingKey {
+        case first, second, days
+    }
+}
+
 public struct KittiBotDayDTO: Codable, Equatable, Sendable {
     public let date: String
     public let status: String

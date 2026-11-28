@@ -887,6 +887,8 @@ struct MatchDetailContent: View {
         }
         if let micro, !micro.playerStats.isEmpty {
             PlayerStatTable(stats: micro.playerStats)
+            PlayerScorecardView(stats: micro.playerStats)
+            HeadToHeadScalesView(stats: micro.playerStats)
         }
     }
 

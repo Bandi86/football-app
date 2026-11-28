@@ -773,6 +773,45 @@ pub async fn fetch_stats(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Resul
         .collect())
 }
 
+/// Két téma együttes előfordulási napjai (Venn-widgethez).
+#[derive(sqlx::FromRow)]
+struct ThemeOverlapRow {
+    first: String,
+    second: String,
+    days: i64,
+}
+
+pub async fn fetch_theme_overlap(
+    pool: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<Vec<crate::model::ThemeOverlap>> {
+    let rows = sqlx::query_as::<_, ThemeOverlapRow>(
+        r#"WITH day_themes AS (
+                SELECT day_date, array_agg(DISTINCT theme) AS themes
+                FROM kitti_bot.pick_slip
+                WHERE day_date BETWEEN $1 AND $2
+                GROUP BY day_date
+            )
+            SELECT a AS first, b AS second, count(*)::bigint AS days
+            FROM day_themes, unnest(themes) a, unnest(themes) b
+            WHERE a < b
+            GROUP BY a, b ORDER BY days DESC, a, b"#,
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows
+        .into_iter()
+        .map(|r| crate::model::ThemeOverlap {
+            first: r.first,
+            second: r.second,
+            days: r.days,
+        })
+        .collect())
+}
+
 /// A beállítások a kliens felé: a scope rögzített alapértékei.
 pub fn rules() -> serde_json::Value {
     serde_json::json!({

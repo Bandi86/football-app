@@ -33,6 +33,14 @@ final class KittiBotModelsTests: XCTestCase {
     }
     """
 
+    func testDecodesThemeOverlap() throws {
+        let json = #"[{"first":"draw","second":"btts_over","days":3}]"#
+        let rows = try APIDecoding.makeDecoder().decode([KittiBotThemeOverlapDTO].self, from: Data(json.utf8))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].first, "draw")
+        XCTAssertEqual(rows[0].days, 3)
+    }
+
     func testDecodesSlipAndLeg() throws {
         let day = try APIDecoding.makeDecoder().decode(KittiBotDayDTO.self, from: Data(sample.utf8))
         XCTAssertEqual(day.portfolio, 5000)

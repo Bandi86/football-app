@@ -5,6 +5,7 @@ import FootballAppCore
 /// napló — mind a futó `footballd` API valós válaszából.
 struct KittiBotView: View {
     @State private var day: KittiBotDayDTO?
+    @State private var overlaps: [KittiBotThemeOverlapDTO] = []
     @State private var message = ""
 
     var body: some View {
@@ -72,6 +73,24 @@ struct KittiBotView: View {
                                         .foregroundStyle(AppTheme.secondaryText)
                                 }
                                 .accessibilityIdentifier("kittibot.lesson.\(index)")
+                            }
+                        }
+                        if !overlaps.isEmpty {
+                            SectionHeader(title: "Téma-átfedés")
+                            ForEach(Array(overlaps.prefix(6).enumerated()), id: \.element.first) { index, item in
+                                HStack(spacing: 8) {
+                                    Circle()
+                                        .fill(AppTheme.accent.opacity(0.45))
+                                        .frame(width: 10, height: 10)
+                                    Text("\(item.first) ∩ \(item.second)")
+                                        .font(.system(size: 12))
+                                        .foregroundStyle(AppTheme.primaryText)
+                                    Spacer()
+                                    Text("\(item.days) nap")
+                                        .font(.system(size: 11))
+                                        .foregroundStyle(AppTheme.secondaryText)
+                                }
+                                .accessibilityIdentifier("kittibot.overlap.\(index)")
                             }
                         }
                         if !day.ledger.isEmpty {
@@ -160,6 +179,9 @@ struct KittiBotView: View {
             }
             let service = HTTPKittiBotService(baseURL: baseURL, readToken: info.readToken)
             day = try await service.day(for: Date())
+            let today = Date()
+            let monthAgo = Calendar.current.date(byAdding: .day, value: -30, to: today) ?? today
+            overlaps = (try? await service.themeOverlap(from: monthAgo, to: today)) ?? []
         } catch {
             message = "Nem sikerült betölteni a Kitti Bot adatokat: \(error.localizedDescription)"
         }
