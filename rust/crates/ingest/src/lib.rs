@@ -16,6 +16,7 @@ pub mod normalized;
 pub mod obscura;
 pub mod observe;
 pub mod openfoot;
+pub mod referee_relink;
 pub mod research;
 pub mod research_insight;
 pub mod research_players;
