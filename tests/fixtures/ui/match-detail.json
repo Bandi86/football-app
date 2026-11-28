@@ -176,7 +176,8 @@
     "fan_poll": null,
     "odds_markets": {
       "markets_source": "tipplap",
-      "observed_at": "2026-11-22T05:33:15Z"
+      "observed_at": "2026-11-22T05:33:15Z",
+      "markets_raw": {}
     },
     "venue_details": {
       "name": "Sepsi Duna Aréna",
