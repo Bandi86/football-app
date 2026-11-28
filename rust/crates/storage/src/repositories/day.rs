@@ -190,6 +190,14 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
            AND NOT EXISTS (
                SELECT 1 FROM ops.editorial_hold h WHERE h.match_id = m.id
            )
+           -- placeholder_team: helyettesítő csapatnév sor NEM valós meccs;
+           -- publish gate / API se mutassa valós meccsként.
+           AND lower(btrim(home.name)) NOT IN ('4th ranked','5th ranked','tbd home','tbd away','tbd','to be determined')
+                  AND lower(btrim(away.name)) NOT IN ('4th ranked','5th ranked','tbd home','tbd away','tbd','to be determined')
+                  AND lower(btrim(home.name)) NOT LIKE 'winner of %' AND lower(btrim(away.name)) NOT LIKE 'winner of %'
+                  AND lower(btrim(home.name)) NOT LIKE 'loser of %' AND lower(btrim(away.name)) NOT LIKE 'loser of %'
+                  AND lower(btrim(home.name)) NOT LIKE 'winner/loser of %' AND lower(btrim(away.name)) NOT LIKE 'winner/loser of %'
+                  AND lower(btrim(home.name)) NOT LIKE 'winner / loser of %' AND lower(btrim(away.name)) NOT LIKE 'winner / loser of %'
          ORDER BY m.kickoff_at, home.name, away.name",
     )
     .bind(filter.date)
@@ -247,6 +255,8 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
                    EXISTS (SELECT 1 FROM fact.odds_snapshot o WHERE o.match_id = m.id) AS has_odds
             FROM core.match m
             JOIN core.competition c ON c.id = m.competition_id
+            JOIN core.team home ON home.id = m.home_team_id
+            JOIN core.team away ON away.id = m.away_team_id
             JOIN ops.publish_gate g ON g.match_id = m.id
               AND g.publish_date = (m.kickoff_at AT TIME ZONE $2)::date
             LEFT JOIN core.match_result r ON r.match_id = m.id
@@ -272,6 +282,13 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
               AND NOT EXISTS (
                   SELECT 1 FROM ops.editorial_hold h WHERE h.match_id = m.id
               )
+              -- placeholder_team nem valós meccs; nem számoljuk/shown
+              AND lower(btrim(home.name)) NOT IN ('4th ranked','5th ranked','tbd home','tbd away','tbd','to be determined')
+                  AND lower(btrim(away.name)) NOT IN ('4th ranked','5th ranked','tbd home','tbd away','tbd','to be determined')
+                  AND lower(btrim(home.name)) NOT LIKE 'winner of %' AND lower(btrim(away.name)) NOT LIKE 'winner of %'
+                  AND lower(btrim(home.name)) NOT LIKE 'loser of %' AND lower(btrim(away.name)) NOT LIKE 'loser of %'
+                  AND lower(btrim(home.name)) NOT LIKE 'winner/loser of %' AND lower(btrim(away.name)) NOT LIKE 'winner/loser of %'
+                  AND lower(btrim(home.name)) NOT LIKE 'winner / loser of %' AND lower(btrim(away.name)) NOT LIKE 'winner / loser of %'
         )
         SELECT
             count(*) FILTER (WHERE kickoff_precision = 'date_only') AS missing_kickoff,

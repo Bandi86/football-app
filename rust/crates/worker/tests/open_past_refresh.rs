@@ -269,3 +269,57 @@ fn deterministic_and_no_db_write() {
     assert_eq!(a, b);
     assert_eq!(a.jobs_written, 0);
 }
+
+#[test]
+fn placeholder_team_names_are_separate_not_real_not_fillable() {
+    for (home, away) in [
+        ("4th ranked", "5th ranked"),
+        ("TBD Home", "TBD Away"),
+        ("Winner of Group A", "Loser of match 12"),
+        ("winner/loser of R1", "Winner / Loser of QF"),
+    ] {
+        let mut c = base();
+        c.home_name = Some(home.into());
+        c.away_name = Some(away.into());
+        assert!(is_placeholder_team(&c), "{home} / {away}");
+        assert!(!is_open_past(&c, now()));
+        let plan = plan_post_kickoff_refresh(std::slice::from_ref(&c), now(), "day");
+        assert!(plan.scheduled_refresh.is_empty(), "{home}/{away}");
+        assert!(
+            plan.separate_states
+                .iter()
+                .any(|f| f.state == SeparateState::PlaceholderTeam),
+            "{home}/{away}"
+        );
+        assert!(!is_tbd_stub(&c) || home.starts_with("TBD") || away.starts_with("TBD"));
+    }
+}
+
+#[test]
+fn placeholder_team_domain_fn() {
+    assert!(football_domain::identity::is_placeholder_team_name(
+        "4th ranked"
+    ));
+    assert!(football_domain::identity::is_placeholder_team_name(
+        "5th ranked"
+    ));
+    assert!(football_domain::identity::is_placeholder_team_name(
+        "TBD Home"
+    ));
+    assert!(football_domain::identity::is_placeholder_team_name(
+        "TBD Away"
+    ));
+    assert!(football_domain::identity::is_placeholder_team_name(
+        "Winner of Group A"
+    ));
+    assert!(football_domain::identity::is_placeholder_team_name(
+        "loser of match 12"
+    ));
+    assert!(!football_domain::identity::is_placeholder_team_name(
+        "Wake Forest"
+    ));
+    // canonical_match_id null önmagában nem elég
+    let mut c = base();
+    c.canonical_match_id = None;
+    assert!(!is_placeholder_team(&c));
+}

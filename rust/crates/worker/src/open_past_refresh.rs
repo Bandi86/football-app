@@ -33,6 +33,7 @@
 //! sorhoz rendelése + TBD név a dedupe/review ok.
 
 use chrono::{DateTime, Duration, Utc};
+use football_domain::identity::is_placeholder_team_name;
 use std::collections::{BTreeMap, BTreeSet};
 
 /// `open_past` küszöb percben (Kitti: 10).
@@ -85,6 +86,10 @@ pub struct OpenPastCandidate {
 
 /// `open_past`: nyitott, nem date_only, kickoff+küszöb elmúlt, publishable, nem withheld.
 pub fn is_open_past(c: &OpenPastCandidate, now: DateTime<Utc>) -> bool {
+    // placeholder_team / TBD stub nem valós meccs → nem open_past-refresh.
+    if is_placeholder_team(c) || is_tbd_stub(c) {
+        return false;
+    }
     if c.kickoff_precision == KICKOFF_PRECISION_DATE_ONLY {
         return false;
     }
@@ -117,6 +122,12 @@ pub fn is_tbd_stub(c: &OpenPastCandidate) -> bool {
     // TBD csapatnév (mindkettő/legalább egy) → stub. `canonical_match_id` null
     // MAGÁBAN NEM elég; az azonos forrásrekord duplikátum külön jelzés.
     is_tbd_name(&c.home_name) || is_tbd_name(&c.away_name)
+}
+
+/// placeholder_team: helyettesítő csapatnév (nem valós csapat; nem kitölthető).
+pub fn is_placeholder_team(c: &OpenPastCandidate) -> bool {
+    c.home_name.as_deref().is_some_and(is_placeholder_team_name)
+        || c.away_name.as_deref().is_some_and(is_placeholder_team_name)
 }
 
 /// Miért elavult egy `open_past` meccs (kickoff vs utolsó megfigyelés).
@@ -165,6 +176,10 @@ pub enum SeparateState {
     DuplicateSource { core_match_count: usize },
     /// TBD/stub sor → dedupe/review; nem tölthető ki.
     TbdStub,
+    /// placeholder_team: helyettesítő csapatnév (`4th ranked`, `5th ranked`,
+    /// `TBD Home/Away`, `winner/loser of ...`); NEM valós csapat, NEM kitölthető
+    /// meccs; `canonical_match_id` null önmagában nem elég; dedupe/review.
+    PlaceholderTeam,
 }
 
 /// Célzott refresh terv-bejegyzés (dry-run; NEM `ops.job` írás).
@@ -306,6 +321,13 @@ pub fn plan_post_kickoff_refresh(
                     core_match_count: dup_count,
                 },
             );
+            hard_separate = true;
+        }
+
+        // placeholder_team külön állapot (nem valós csapat; nem kitölthető);
+        // nem valós meccs → hard_separate + NEM open_past-refresh.
+        if is_placeholder_team(c) {
+            push_flag(&mut plan, SeparateState::PlaceholderTeam);
             hard_separate = true;
         }
 

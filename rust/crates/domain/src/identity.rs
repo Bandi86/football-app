@@ -1076,3 +1076,69 @@ mod cup_name_tests {
         assert!(!looks_like_cup_competition("LaLiga 2"));
     }
 }
+
+/// Helyettesítő/placeholder csapatnév vagy meccs-sor (NEM valós csapat):
+/// `4th ranked`, `5th ranked`, `TBD Home`, `TBD Away`, `TBD`, `to be determined`,
+/// `winner of ...`, `loser of ...`, `winner/loser of ...`, `winner / loser of ...`.
+/// `canonical_match_id` null ÖNMAGÁBAN nem elég; a név az.
+pub fn is_placeholder_team_name(name: &str) -> bool {
+    let n = name.trim().to_ascii_lowercase();
+    if n.is_empty() {
+        return false;
+    }
+    const EXACT: &[&str] = &[
+        "4th ranked",
+        "5th ranked",
+        "tbd home",
+        "tbd away",
+        "tbd",
+        "to be determined",
+    ];
+    if EXACT.contains(&n.as_str()) {
+        return true;
+    }
+    n.starts_with("winner of ")
+        || n.starts_with("loser of ")
+        || n.starts_with("winner/loser of ")
+        || n.starts_with("winner / loser of ")
+        || n.starts_with("winner/loser ")
+        || n.starts_with("winner / loser ")
+}
+
+#[cfg(test)]
+mod placeholder_team_name_tests {
+    use super::is_placeholder_team_name;
+
+    #[test]
+    fn placeholder_names_detected() {
+        for n in [
+            "4th ranked",
+            "5th ranked",
+            "TBD Home",
+            "TBD Away",
+            "TBD",
+            "to be determined",
+            "Winner of Group A",
+            "loser of match 12",
+            "winner/loser of R1",
+            "Winner / Loser of QF",
+            "  4th Ranked  ",
+        ] {
+            assert!(is_placeholder_team_name(n), "{n}");
+        }
+    }
+
+    #[test]
+    fn real_teams_not_placeholder() {
+        for n in [
+            "Wake Forest",
+            "Saint Louis",
+            "West Ham United",
+            "4th ranked FC",
+            "TBD United",
+            "",
+        ] {
+            assert!(!is_placeholder_team_name(n), "{n}");
+        }
+    }
+}
