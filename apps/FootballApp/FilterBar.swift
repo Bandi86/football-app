@@ -79,7 +79,6 @@ struct FilterBar: View {
                 FilterChip(
                     filter: candidate,
                     count: counts[candidate] ?? 0,
-                    showsCount: candidate != .missingLogo && candidate != .missingCompetitionLogo,
                     isActive: filter == candidate,
                     isFocused: focused == .filter(candidate)
                 ) {
@@ -264,7 +263,6 @@ struct FilterBar: View {
 private struct FilterChip: View {
     let filter: MatchFilter
     let count: Int
-    let showsCount: Bool
     let isActive: Bool
     let isFocused: Bool
     let action: () -> Void
@@ -277,14 +275,12 @@ private struct FilterChip: View {
                     .lineLimit(1)
                     .fixedSize(horizontal: true, vertical: false)
                     .foregroundStyle(isActive ? AppTheme.primaryText : AppTheme.secondaryText)
-                if showsCount {
-                    Text("\(count)")
-                        .font(.system(size: 11, weight: .semibold).monospacedDigit())
-                        .foregroundStyle(isActive ? AppTheme.background : AppTheme.secondaryText)
-                        .padding(.horizontal, 6)
-                        .padding(.vertical, 1)
-                        .background(isActive ? AppTheme.accent : AppTheme.surface, in: Capsule())
-                }
+                Text("\(count)")
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(isActive ? AppTheme.background : AppTheme.secondaryText)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 1)
+                    .background(isActive ? AppTheme.accent : AppTheme.surface, in: Capsule())
             }
             .padding(.horizontal, 12)
             .padding(.vertical, 7)
@@ -292,7 +288,7 @@ private struct FilterChip: View {
             .overlay(Capsule().strokeBorder(isActive ? AppTheme.hairline : .clear))
         }
         .buttonStyle(.plain)
-        .accessibilityLabel(showsCount ? "\(filter.title): \(count)" : filter.title)
+        .accessibilityLabel("\(filter.title): \(count)")
         .accessibilityIdentifier("filter.\(filter.rawValue)")
         .focusAccessibility(isFocused)
         .capsuleFocusRing(isFocused)

@@ -377,6 +377,9 @@ public enum CountryCatalog {
         "TUR": "TR",
         "TUV": "TV",
         "TWN": "TW",
+        // A források (FotMob) az IOC-hárombetűst adják Tajvanra; enélkül a
+        // liga fejlécében fehér zászló (\U0001F3F3️) jelent meg.
+        "TAI": "TW",
         "TZA": "TZ",
         "UGA": "UG",
         "UKR": "UA",

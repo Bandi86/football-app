@@ -542,6 +542,7 @@ mod tests {
             away_team_id: Uuid::from_u128(away),
             home_name: home_name.into(),
             away_name: away_name.into(),
+            kickoff_precision: "exact".into(),
             home_gender: "male".into(),
             away_gender: "male".into(),
             home_age_group: "senior".into(),

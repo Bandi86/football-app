@@ -1103,6 +1103,10 @@ async fn main() -> Result<()> {
                                 .max_by_key(|m| {
                                     (
                                         m.has_result,
+                                        // A pontos kezdésű sor a jobb túlélő: a
+                                        // `date_only` placeholder idejű sor csak
+                                        // végső esetben maradjon meg.
+                                        m.kickoff_precision != "date_only",
                                         m.has_odds,
                                         m.provenance_count,
                                         m.gate_state.as_deref() == Some("verified_publish"),
@@ -1118,6 +1122,7 @@ async fn main() -> Result<()> {
                                 .max_by_key(|m| {
                                     (
                                         m.has_result,
+                                        m.kickoff_precision != "date_only",
                                         m.has_odds,
                                         m.provenance_count,
                                         std::cmp::Reverse(m.created_at),

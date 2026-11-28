@@ -73,7 +73,13 @@ pub async fn find_or_create_competition(
     conn: &mut PgConnection,
     input: &CompetitionIdentity<'_>,
 ) -> Result<CompetitionResolution> {
-    let name = input.name.trim();
+    // A forrásnév vezérlőkaraktert hozhat; a kanonikus név tisztított alak.
+    let sanitized = football_domain::identity::sanitize_display_name(input.name);
+    let name = if sanitized.is_empty() {
+        input.name.trim()
+    } else {
+        sanitized.as_str()
+    };
     if name.is_empty() {
         bail!("üres verseny-név nem hozható létre");
     }
