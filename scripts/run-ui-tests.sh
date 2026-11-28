@@ -50,6 +50,9 @@ pids+=("$!")
 python3 scripts/ui-fixture-server.py --port "$PORT_CLOCK" \
     --fixture tests/fixtures/ui/clock-day.json --relative-kickoffs &
 pids+=("$!")
+python3 scripts/ui-fixture-server.py --port "$PORT_CLOCK" --fixture tests/fixtures/ui/clock-day.json \
+    --relative-kickoffs &
+pids+=("$!")
 
 for _ in $(seq 1 100); do
     if curl -sf -m 1 "http://127.0.0.1:${PORT_LOADED}/v1/health" >/dev/null \
