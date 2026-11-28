@@ -1,41 +1,30 @@
-//! Kvóta- és delay-kapu: a fetch előtti döntés, ledgerbe NEM ír
-//! (az elszámolás a tickben történik). A jitter a scheduler next due
-//! számításához tartozik, nem a guardhoz.
+//! Atom fetch reservation: a kvóta, min-delay és ledger-foglalás
+//! egy per-source tranzakcióban dönt.
 
-use anyhow::{Context, Result};
-use chrono::{DateTime, Duration, Utc};
-use football_domain::policy::SourcePolicy;
-use football_storage::repositories::worker::{count_fetch_attempts_today, last_attempt_at};
+use anyhow::Result;
+use football_domain::policy::JobLease;
+use football_storage::repositories::worker::{FetchReservation, reserve_fetch};
 use sqlx::PgPool;
+use uuid::Uuid;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum QuotaDecision {
-    Allowed,
+    Allowed(Uuid),
     QuotaBlocked,
     DelayBlocked,
+    LeaseLost,
 }
 
-pub async fn guard(
+pub async fn reserve(
     pool: &PgPool,
-    policy: &SourcePolicy,
-    now: DateTime<Utc>,
+    source_slug: &str,
+    request_key: &str,
+    lease: &JobLease,
 ) -> Result<QuotaDecision> {
-    let attempts = count_fetch_attempts_today(pool, &policy.source_slug, now.date_naive()).await?;
-    if attempts >= i64::from(policy.daily_budget) {
-        return Ok(QuotaDecision::QuotaBlocked);
+    match reserve_fetch(pool, source_slug, request_key, lease.job_id, lease.token).await? {
+        FetchReservation::Reserved(id) => Ok(QuotaDecision::Allowed(id)),
+        FetchReservation::QuotaBlocked => Ok(QuotaDecision::QuotaBlocked),
+        FetchReservation::DelayBlocked => Ok(QuotaDecision::DelayBlocked),
+        FetchReservation::LeaseLost => Ok(QuotaDecision::LeaseLost),
     }
-    // A last_attempt_at csak a számláló (tényleges fetch) outcome-okat adja
-    // vissza (Task 10 ruling): a delay az utolsó valódi kérés óta telik, a
-    // blokkolt ledger-sorok nem resetelik az órát (nincs DelayBlocked-livelock).
-    if let Some(last) = last_attempt_at(pool, &policy.source_slug).await? {
-        let delay = Duration::try_milliseconds(policy.min_delay_ms)
-            .context("quota: min_delay_ms nem ábrázolható időtartam")?;
-        match last.checked_add_signed(delay) {
-            Some(earliest) if earliest > now => return Ok(QuotaDecision::DelayBlocked),
-            // időtúlcsordulás: fail-closed, nem engedélyezünk vakon
-            None => return Ok(QuotaDecision::DelayBlocked),
-            _ => {}
-        }
-    }
-    Ok(QuotaDecision::Allowed)
 }

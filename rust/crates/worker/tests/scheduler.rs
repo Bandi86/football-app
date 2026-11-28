@@ -2,7 +2,7 @@
 //! Determinisztikus idő: fix bázis-időpont, nincs élő hálózat.
 //! A core.match seed minimális, de FK-érvényes (country/entity/competition/season/team/match).
 
-use chrono::{DateTime, Duration, TimeZone, Utc};
+use chrono::{DateTime, Duration, SubsecRound, TimeZone, Utc};
 use football_domain::policy::{EventTemplate, JobStatus, SourceMode, SourcePolicy, Transport};
 use football_storage::repositories::worker as repo;
 use football_storage::test_support::test_pool;
@@ -300,26 +300,29 @@ async fn generate_is_idempotent_and_prioritized() {
     assert_eq!(n2, 0); // egyedi kulcs: nincs duplikátum
 
     // A kickoff idején mindkét job esedékes; a discovery (base 0) a refresh előtt jön.
-    let claimed = scheduler::claim(&pool, Uuid::now_v7(), kickoff, 60, 10)
+    let claimed = scheduler::claim(&pool, Uuid::now_v7(), 60, 10)
         .await
         .unwrap();
     assert_eq!(claimed.len(), 2);
-    assert_eq!(claimed[0].event_type, "discovery");
-    assert_eq!(claimed[0].priority, 0); // interval: közelség 0, verseny-prioritás 0
-    assert_eq!(claimed[0].time_window, "2026-11-12");
-    assert_eq!(claimed[0].due_at, now);
-    assert_eq!(claimed[1].event_type, "refresh");
+    assert_eq!(claimed[0].job.event_type, "discovery");
+    assert_eq!(claimed[0].job.priority, 0); // interval: közelség 0, verseny-prioritás 0
+    assert_eq!(claimed[0].job.time_window, "2026-11-12");
+    assert_eq!(claimed[0].job.due_at, now);
+    assert_eq!(claimed[1].job.event_type, "refresh");
     // 10 base + 10 verseny + 1200 közelség (generáláskor 20 óra van a kickoffig).
-    assert_eq!(claimed[1].priority, 1220);
-    assert_eq!(claimed[1].entity_key, match_id.to_string());
-    assert_eq!(claimed[1].time_window, "2026-11-13");
-    assert_eq!(claimed[1].due_at, kickoff - Duration::minutes(60));
+    assert_eq!(claimed[1].job.priority, 1220);
+    assert_eq!(claimed[1].job.entity_key, match_id.to_string());
+    assert_eq!(claimed[1].job.time_window, "2026-11-13");
+    assert_eq!(claimed[1].job.due_at, kickoff - Duration::minutes(60));
 }
 
 #[tokio::test]
 async fn subdaily_interval_generates_slot_jobs_with_due_times() {
     let pool = test_pool().await;
-    let now = base_time(); // 2026-11-12 12:00 UTC
+    let now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
     let policy = policy_with(vec![interval_event("refresh", 240)], true);
     repo::upsert_policy(&pool, &policy).await.unwrap();
 
@@ -340,24 +343,52 @@ async fn subdaily_interval_generates_slot_jobs_with_due_times() {
             "slot-00", "slot-01", "slot-02", "slot-03", "slot-04", "slot-05"
         ]
     );
-    assert!(rows.iter().all(|r| r.0 == "refresh" && r.2 == "2026-11-12"));
+    assert!(
+        rows.iter()
+            .all(|r| r.0 == "refresh" && r.2 == now.date_naive().to_string())
+    );
     // priority = refresh base 10 + sáv index.
     assert_eq!(rows[0].3, 10);
     assert_eq!(rows[5].3, 15);
 
-    // 12:00-kor a 00/04/08/12 sáv esedékes; a 16/20 még nem.
-    let claimed = scheduler::claim(&pool, Uuid::now_v7(), now, 60, 10)
-        .await
-        .unwrap();
-    assert_eq!(claimed.len(), 4);
-    assert_eq!(
-        claimed[0].due_at,
-        now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc()
+    let midnight = now.date_naive().and_hms_opt(0, 0, 0).unwrap().and_utc();
+    let due_times: Vec<DateTime<Utc>> =
+        sqlx::query_scalar("SELECT due_at FROM ops.job ORDER BY due_at")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(due_times.len(), 6);
+    assert_eq!(due_times[0], midnight);
+    assert!(
+        due_times
+            .windows(2)
+            .all(|pair| pair[1] - pair[0] == Duration::hours(4))
     );
-    let later = scheduler::claim(&pool, Uuid::now_v7(), now + Duration::hours(8), 60, 10)
+    sqlx::query(
+        "UPDATE ops.job SET due_at = CASE
+             WHEN entity_key IN ('slot-00','slot-01','slot-02')
+                 THEN clock_timestamp() - interval '1 second'
+             ELSE clock_timestamp() + interval '1 hour'
+         END",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let claimed = scheduler::claim(&pool, Uuid::now_v7(), 60, 10)
         .await
         .unwrap();
-    assert_eq!(later.len(), 2, "16:00 és 20:00 sáv 20:00-kor már esedékes");
+    assert_eq!(claimed.len(), 3, "csak a már esedékes sávok claimelhetők");
+    sqlx::query(
+        "UPDATE ops.job SET due_at = clock_timestamp() - interval '1 second'
+         WHERE status='pending'",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    let later = scheduler::claim(&pool, Uuid::now_v7(), 60, 10)
+        .await
+        .unwrap();
+    assert_eq!(later.len(), 3, "a későbbi sávok most esedékesek");
 }
 
 #[tokio::test]
@@ -454,7 +485,7 @@ async fn kickoff_window_boundaries_and_proximity_clamp() {
 #[tokio::test]
 async fn claim_requeue_and_complete_lifecycle() {
     let pool = test_pool().await;
-    let now = base_time();
+    let now = Utc::now().trunc_subsecs(6);
     let policy = policy_with(vec![interval_event("discovery", 1440)], true);
     repo::upsert_policy(&pool, &policy).await.unwrap();
     assert_eq!(
@@ -465,28 +496,23 @@ async fn claim_requeue_and_complete_lifecycle() {
     );
 
     let worker = Uuid::now_v7();
-    let claimed = scheduler::claim(&pool, worker, now, 60, 10).await.unwrap();
+    let claimed = scheduler::claim(&pool, worker, 60, 10).await.unwrap();
     assert_eq!(claimed.len(), 1);
-    let job_id = claimed[0].id;
+    let job_id = claimed[0].job.id;
     // Lease él: nem jár le, nem sorolódik vissza.
-    assert_eq!(
-        scheduler::requeue_expired(&pool, now + Duration::seconds(30))
-            .await
-            .unwrap(),
-        0
-    );
+    assert_eq!(scheduler::requeue_expired(&pool).await.unwrap(), 0);
     // Lejárt lease visszasorolása, majd új claim ugyanarra a jobra.
-    assert_eq!(
-        scheduler::requeue_expired(&pool, now + Duration::seconds(61))
-            .await
-            .unwrap(),
-        1
-    );
-    let again = scheduler::claim(&pool, worker, now + Duration::seconds(61), 60, 10)
-        .await
-        .unwrap();
+    sqlx::query(
+        "UPDATE ops.job SET leased_until = clock_timestamp() - interval '1 second' WHERE id = $1",
+    )
+    .bind(job_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(scheduler::requeue_expired(&pool).await.unwrap(), 1);
+    let again = scheduler::claim(&pool, worker, 60, 10).await.unwrap();
     assert_eq!(again.len(), 1);
-    assert_eq!(again[0].id, job_id);
+    assert_eq!(again[0].job.id, job_id);
     let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM ops.job WHERE id=$1")
         .bind(job_id)
         .fetch_one(&pool)
@@ -494,9 +520,11 @@ async fn claim_requeue_and_complete_lifecycle() {
         .unwrap();
     assert_eq!(attempts, 2);
 
-    scheduler::complete(&pool, job_id, JobStatus::Done, None)
-        .await
-        .unwrap();
+    assert!(
+        scheduler::complete(&pool, &again[0].lease, JobStatus::Done, None)
+            .await
+            .unwrap()
+    );
     let (status, worker_id, leased_until): (String, Option<Uuid>, Option<DateTime<Utc>>) =
         sqlx::query_as("SELECT status, worker_id, leased_until FROM ops.job WHERE id=$1")
             .bind(job_id)
@@ -507,7 +535,7 @@ async fn claim_requeue_and_complete_lifecycle() {
     assert_eq!(worker_id, None);
     assert_eq!(leased_until, None);
     assert!(
-        scheduler::claim(&pool, worker, now + Duration::seconds(62), 60, 10)
+        scheduler::claim(&pool, worker, 60, 10)
             .await
             .unwrap()
             .is_empty()

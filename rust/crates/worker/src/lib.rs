@@ -1,5 +1,6 @@
 pub mod breaker;
 pub mod coverage;
+pub mod lease;
 pub mod open_past_refresh;
 pub mod quota;
 pub mod robots;

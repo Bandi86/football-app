@@ -1,8 +1,9 @@
 use crate::object_store::StoredArtifact;
 use anyhow::{Context, Result};
-use chrono::{DateTime, NaiveDate, Utc};
+use chrono::{DateTime, Duration, NaiveDate, Utc};
 use football_domain::policy::{
-    BreakerState, CoverageState, FetchJob, FetchOutcome, JobStatus, SourcePolicy,
+    BreakerState, CoverageState, FetchJob, FetchOutcome, JobLease, JobStatus, LeasedJob,
+    SourcePolicy,
 };
 use sqlx::{PgPool, Row, postgres::PgRow};
 use uuid::Uuid;
@@ -22,12 +23,27 @@ pub struct LedgerEntry {
     pub job_id: Option<Uuid>,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum FetchReservation {
+    Reserved(Uuid),
+    QuotaBlocked,
+    DelayBlocked,
+    LeaseLost,
+}
+
 #[derive(Debug, Clone)]
 pub struct BreakerRow {
     pub state: BreakerState,
     pub failure_count: i32,
     pub opened_at: Option<DateTime<Utc>>,
     pub next_probe_at: Option<DateTime<Utc>>,
+    pub probe_token: Option<Uuid>,
+}
+
+#[derive(Debug, Clone)]
+pub enum BreakerWrite {
+    Set(BreakerRow),
+    Keep,
 }
 
 #[derive(Debug, Clone)]
@@ -154,7 +170,7 @@ pub async fn count_job_fetch_attempts(pool: &PgPool, job_id: Uuid) -> Result<i64
     let count: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM ops.fetch_ledger
          WHERE job_id = $1
-           AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error')",
+           AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error','reserved')",
     )
     .bind(job_id)
     .fetch_one(pool)
@@ -170,20 +186,6 @@ pub async fn job_created_at(pool: &PgPool, job_id: Uuid) -> Result<DateTime<Utc>
         .fetch_one(pool)
         .await
         .context("job created_at lekérés")
-}
-
-/// A job visszasorolása pending állapotba késleltetett due_at-tel.
-pub async fn requeue_with_delay(pool: &PgPool, job_id: Uuid, due_at: DateTime<Utc>) -> Result<()> {
-    sqlx::query(
-        "UPDATE ops.job SET status='pending', due_at=$2, worker_id=NULL, leased_until=NULL
-         WHERE id=$1",
-    )
-    .bind(job_id)
-    .bind(due_at)
-    .execute(pool)
-    .await
-    .context("job késleltetett visszasorolása")?;
-    Ok(())
 }
 
 /// Worker-állapot számlálók (CLI `worker status`).
@@ -358,7 +360,7 @@ pub async fn count_fetch_attempts_today(pool: &PgPool, slug: &str, day: NaiveDat
     sqlx::query_scalar(
         "SELECT count(*) FROM ops.fetch_ledger
          WHERE source_slug = $1 AND (attempted_at AT TIME ZONE 'UTC')::date = $2
-           AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error')
+           AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error','reserved')
            AND request_key NOT LIKE '%:robots:%'",
     )
     .bind(slug)
@@ -378,7 +380,7 @@ pub async fn last_attempt_at(pool: &PgPool, slug: &str) -> Result<Option<DateTim
     sqlx::query_scalar(
         "SELECT max(attempted_at) FROM ops.fetch_ledger
          WHERE source_slug = $1
-           AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error')
+           AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error','reserved')
            AND request_key NOT LIKE '%:robots:%'",
     )
     .bind(slug)
@@ -387,18 +389,97 @@ pub async fn last_attempt_at(pool: &PgPool, slug: &str) -> Result<Option<DateTim
     .context("utolsó kísérlet időpontja")
 }
 
-pub async fn get_breaker(pool: &PgPool, slug: &str) -> Result<Option<BreakerRow>> {
-    let row = sqlx::query(
-        "SELECT state, failure_count, opened_at, next_probe_at
-         FROM ops.breaker_state WHERE source_slug = $1",
+pub async fn reserve_fetch(
+    pool: &PgPool,
+    source_slug: &str,
+    request_key: &str,
+    job_id: Uuid,
+    lease_token: Uuid,
+) -> Result<FetchReservation> {
+    let mut tx = pool.begin().await.context("fetch reservation tranzakció")?;
+    let policy_sql =
+        format!("SELECT {POLICY_COLUMNS} FROM ops.source_policy WHERE source_slug = $1 FOR UPDATE");
+    let policy_row = sqlx::query(&policy_sql)
+        .bind(source_slug)
+        .fetch_one(&mut *tx)
+        .await
+        .context("zárolt source policy lekérése")?;
+    let policy = policy_from_row(&policy_row)?;
+    let leased_job = sqlx::query_scalar::<_, Uuid>(
+        "SELECT id FROM ops.job
+         WHERE id = $1 AND lease_token = $2 AND status = 'leased'
+           AND leased_until > clock_timestamp()
+         FOR UPDATE",
     )
-    .bind(slug)
-    .fetch_optional(pool)
+    .bind(job_id)
+    .bind(lease_token)
+    .fetch_optional(&mut *tx)
     .await
-    .context("breaker lekérés")?;
-    let Some(row) = row else { return Ok(None) };
+    .context("fetch reservation lease ellenőrzése")?;
+    if leased_job.is_none() {
+        tx.rollback().await.context("elveszett lease rollback")?;
+        return Ok(FetchReservation::LeaseLost);
+    }
+
+    let db_now: DateTime<Utc> = sqlx::query_scalar("SELECT clock_timestamp()")
+        .fetch_one(&mut *tx)
+        .await
+        .context("fetch reservation DB időpontja")?;
+    let (attempts, last_attempt) = sqlx::query_as::<_, (i64, Option<DateTime<Utc>>)>(
+        "SELECT count(*) FILTER (
+                    WHERE (attempted_at AT TIME ZONE 'UTC')::date
+                          = ($2 AT TIME ZONE 'UTC')::date
+                ), max(attempted_at)
+         FROM ops.fetch_ledger
+         WHERE source_slug = $1
+           AND outcome IN ('success','http_error','timeout','oversize',
+                           'transport_error','parse_error','reserved')
+           AND request_key NOT LIKE '%:robots:%'",
+    )
+    .bind(source_slug)
+    .bind(db_now)
+    .fetch_one(&mut *tx)
+    .await
+    .context("zárolt napi kvóta és globális utolsó kísérlet")?;
+    if attempts >= i64::from(policy.daily_budget) {
+        tx.rollback().await.context("kvótablokk rollback")?;
+        return Ok(FetchReservation::QuotaBlocked);
+    }
+
+    if let Some(last) = last_attempt {
+        let delay_ok = match Duration::try_milliseconds(policy.min_delay_ms) {
+            Some(delay) => last
+                .checked_add_signed(delay)
+                .is_some_and(|earliest| earliest <= db_now),
+            None => false,
+        };
+        if !delay_ok {
+            tx.rollback().await.context("delay-blokk rollback")?;
+            return Ok(FetchReservation::DelayBlocked);
+        }
+    }
+
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO ops.fetch_ledger
+         (id, source_slug, request_key, attempted_at, outcome, job_id)
+         VALUES ($1,$2,$3,$4,'reserved',$5)",
+    )
+    .bind(id)
+    .bind(source_slug)
+    .bind(request_key)
+    .bind(db_now)
+    .bind(job_id)
+    .execute(&mut *tx)
+    .await
+    .context("fetch reservation ledger beszúrás")?;
+    tx.commit().await.context("fetch reservation commit")?;
+    Ok(FetchReservation::Reserved(id))
+}
+
+fn breaker_from_row(row: &PgRow) -> Result<BreakerRow> {
     let state: String = row.try_get("state").context("breaker state oszlop")?;
-    Ok(Some(BreakerRow {
+    Ok(BreakerRow {
         state: BreakerState::from_db_str(&state).context("breaker state érték")?,
         failure_count: row
             .try_get("failure_count")
@@ -409,11 +490,52 @@ pub async fn get_breaker(pool: &PgPool, slug: &str) -> Result<Option<BreakerRow>
         next_probe_at: row
             .try_get("next_probe_at")
             .context("breaker next_probe_at oszlop")?,
-    }))
+        probe_token: row
+            .try_get("probe_token")
+            .context("breaker probe_token oszlop")?,
+    })
 }
 
-pub async fn set_breaker(pool: &PgPool, slug: &str, breaker: &BreakerRow) -> Result<()> {
-    write_breaker(pool, slug, breaker).await
+pub async fn get_breaker(pool: &PgPool, slug: &str) -> Result<Option<BreakerRow>> {
+    let row = sqlx::query(
+        "SELECT state, failure_count, opened_at, next_probe_at, probe_token
+         FROM ops.breaker_state WHERE source_slug = $1",
+    )
+    .bind(slug)
+    .fetch_optional(pool)
+    .await
+    .context("breaker lekérés")?;
+    row.as_ref().map(breaker_from_row).transpose()
+}
+
+pub async fn update_breaker_locked<T, F>(pool: &PgPool, slug: &str, transition: F) -> Result<T>
+where
+    F: FnOnce(Option<&BreakerRow>) -> (T, BreakerWrite),
+{
+    let mut tx = pool.begin().await.context("breaker tranzakció indítása")?;
+    sqlx::query(
+        "INSERT INTO ops.breaker_state (source_slug, state, failure_count)
+         VALUES ($1, 'closed', 0) ON CONFLICT (source_slug) DO NOTHING",
+    )
+    .bind(slug)
+    .execute(&mut *tx)
+    .await
+    .context("breaker alapállapot létrehozása")?;
+    let row = sqlx::query(
+        "SELECT state, failure_count, opened_at, next_probe_at, probe_token
+         FROM ops.breaker_state WHERE source_slug = $1 FOR UPDATE",
+    )
+    .bind(slug)
+    .fetch_one(&mut *tx)
+    .await
+    .context("zárolt breaker lekérés")?;
+    let current = breaker_from_row(&row)?;
+    let (result, write) = transition(Some(&current));
+    if let BreakerWrite::Set(next) = write {
+        write_breaker(&mut *tx, slug, &next).await?;
+    }
+    tx.commit().await.context("breaker tranzakció commit")?;
+    Ok(result)
 }
 
 async fn write_breaker<'e, E>(exec: E, slug: &str, breaker: &BreakerRow) -> Result<()>
@@ -421,38 +543,72 @@ where
     E: sqlx::Executor<'e, Database = sqlx::Postgres>,
 {
     sqlx::query(
-        "INSERT INTO ops.breaker_state (source_slug, state, failure_count, opened_at, next_probe_at)
-         VALUES ($1,$2,$3,$4,$5)
+        "INSERT INTO ops.breaker_state
+           (source_slug, state, failure_count, opened_at, next_probe_at, probe_token)
+         VALUES ($1,$2,$3,$4,$5,$6)
          ON CONFLICT (source_slug) DO UPDATE SET
           state = EXCLUDED.state, failure_count = EXCLUDED.failure_count,
           opened_at = EXCLUDED.opened_at, next_probe_at = EXCLUDED.next_probe_at,
-          updated_at = now()",
+          probe_token = EXCLUDED.probe_token, updated_at = now()",
     )
     .bind(slug)
     .bind(breaker.state.as_db_str())
     .bind(breaker.failure_count)
     .bind(breaker.opened_at)
     .bind(breaker.next_probe_at)
+    .bind(breaker.probe_token)
     .execute(exec)
     .await
     .context("breaker upsert")?;
     Ok(())
 }
 
-/// Auth-hiba rögzítése egyetlen tranzakcióban: a breaker azonnali open-ra
-/// nyitása és a `policy_review` audit-esemény együtt commitsolódik, így a
-/// kézi áttekintésre jelzett forrás sosem marad audit nélkül (Task 8 deferred).
+/// Auth-hiba rögzítése egyetlen tranzakcióban: a zárolt breaker-növelés
+/// és a `policy_review` audit-esemény együtt commitsolódik.
 pub async fn record_auth_failure(
     pool: &PgPool,
-    slug: &str,
-    breaker: &BreakerRow,
+    policy: &SourcePolicy,
+    now: DateTime<Utc>,
+    probe_token: Option<Uuid>,
     detail: &serde_json::Value,
 ) -> Result<()> {
+    let slug = &policy.source_slug;
     let mut tx = pool
         .begin()
         .await
         .context("auth-hiba tranzakció indítása")?;
-    write_breaker(&mut *tx, slug, breaker).await?;
+    sqlx::query(
+        "INSERT INTO ops.breaker_state (source_slug, state, failure_count)
+         VALUES ($1, 'closed', 0) ON CONFLICT (source_slug) DO NOTHING",
+    )
+    .bind(slug)
+    .execute(&mut *tx)
+    .await
+    .context("breaker alapállapot létrehozása")?;
+    let row = sqlx::query(
+        "SELECT state, failure_count, opened_at, next_probe_at, probe_token
+         FROM ops.breaker_state WHERE source_slug = $1 FOR UPDATE",
+    )
+    .bind(slug)
+    .fetch_one(&mut *tx)
+    .await
+    .context("zárolt auth breaker lekérés")?;
+    let current = breaker_from_row(&row)?;
+    let owns_current_probe = match current.state {
+        BreakerState::HalfOpen => probe_token.is_some() && current.probe_token == probe_token,
+        _ => probe_token.is_none(),
+    };
+    if owns_current_probe {
+        let cooldown = Duration::try_seconds(policy.breaker_cooldown_secs);
+        let next = BreakerRow {
+            state: BreakerState::Open,
+            failure_count: current.failure_count.saturating_add(1),
+            opened_at: Some(now),
+            next_probe_at: cooldown.and_then(|duration| now.checked_add_signed(duration)),
+            probe_token: None,
+        };
+        write_breaker(&mut *tx, slug, &next).await?;
+    }
     sqlx::query(
         "INSERT INTO ops.audit_event (id, actor, action, subject_kind, subject_id, detail)
          VALUES ($1, 'worker', 'policy_review', 'source', NULL, $2)",
@@ -593,31 +749,31 @@ pub async fn active_match_ref(
 pub async fn claim_due_jobs(
     pool: &PgPool,
     worker_id: Uuid,
-    now: DateTime<Utc>,
     lease_secs: i64,
     limit: i64,
-) -> Result<Vec<FetchJob>> {
+) -> Result<Vec<LeasedJob>> {
     let rows = sqlx::query(
-        "UPDATE ops.job SET status='leased', worker_id=$2,
-             leased_until=$1 + make_interval(secs => $3), attempts = attempts + 1
+        "UPDATE ops.job SET status='leased', worker_id=$1,
+             leased_until=clock_timestamp() + make_interval(secs => $2),
+             lease_token=gen_random_uuid(), attempts = attempts + 1
          WHERE id IN (
              SELECT id FROM ops.job
-             WHERE status='pending' AND due_at <= $1
+             WHERE status='pending' AND due_at <= clock_timestamp()
              ORDER BY priority, due_at
-             FOR UPDATE SKIP LOCKED LIMIT $4)
-         RETURNING id, source_slug, domain, entity_key, event_type, time_window, due_at, priority",
+             FOR UPDATE SKIP LOCKED LIMIT $3)
+         RETURNING id, source_slug, domain, entity_key, event_type, time_window,
+                   due_at, priority, lease_token, leased_until",
     )
-    .bind(now)
     .bind(worker_id)
     .bind(lease_secs)
     .bind(limit)
     .fetch_all(pool)
     .await
     .context("job claim")?;
-    let mut jobs: Vec<FetchJob> = rows
+    let mut jobs: Vec<LeasedJob> = rows
         .iter()
         .map(|r| {
-            Ok(FetchJob {
+            let job = FetchJob {
                 id: r.try_get("id").context("job id oszlop")?,
                 source_slug: r.try_get("source_slug").context("job source_slug oszlop")?,
                 domain: r.try_get("domain").context("job domain oszlop")?,
@@ -626,47 +782,152 @@ pub async fn claim_due_jobs(
                 time_window: r.try_get("time_window").context("job time_window oszlop")?,
                 due_at: r.try_get("due_at").context("job due_at oszlop")?,
                 priority: r.try_get("priority").context("job priority oszlop")?,
+            };
+            Ok(LeasedJob {
+                lease: JobLease {
+                    job_id: job.id,
+                    token: r.try_get("lease_token").context("job lease_token oszlop")?,
+                    leased_until: r
+                        .try_get("leased_until")
+                        .context("job leased_until oszlop")?,
+                },
+                job,
             })
         })
         .collect::<Result<Vec<_>>>()?;
-    jobs.sort_by_key(|job| (job.priority, job.due_at));
+    jobs.sort_by_key(|item| (item.job.priority, item.job.due_at));
     Ok(jobs)
 }
 
-pub async fn requeue_expired_leases(pool: &PgPool, now: DateTime<Utc>) -> Result<u64> {
-    let res = sqlx::query(
-        "UPDATE ops.job SET status='pending', worker_id=NULL, leased_until=NULL
-         WHERE status='leased' AND leased_until < $1",
+pub async fn heartbeat_job(pool: &PgPool, lease: &JobLease, lease_secs: i64) -> Result<bool> {
+    let result = sqlx::query(
+        "UPDATE ops.job
+         SET leased_until = clock_timestamp() + make_interval(secs => $3)
+         WHERE id = $1 AND lease_token = $2 AND status = 'leased'
+           AND leased_until > clock_timestamp()",
     )
-    .bind(now)
+    .bind(lease.job_id)
+    .bind(lease.token)
+    .bind(lease_secs)
+    .execute(pool)
+    .await
+    .context("job lease heartbeat")?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn lease_is_active(pool: &PgPool, lease: &JobLease) -> Result<bool> {
+    let active = sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+            SELECT 1 FROM ops.job
+            WHERE id = $1 AND lease_token = $2 AND status = 'leased'
+              AND leased_until > clock_timestamp()
+        )",
+    )
+    .bind(lease.job_id)
+    .bind(lease.token)
+    .fetch_one(pool)
+    .await
+    .context("job lease aktivitásának ellenőrzése")?;
+    Ok(active)
+}
+
+pub async fn requeue_expired_leases(pool: &PgPool) -> Result<u64> {
+    let res = sqlx::query(
+        "UPDATE ops.job SET status='pending', worker_id=NULL, leased_until=NULL,
+             lease_token=NULL
+         WHERE status='leased' AND leased_until < clock_timestamp()",
+    )
     .execute(pool)
     .await
     .context("lease visszasorolás")?;
     Ok(res.rows_affected())
 }
 
-pub async fn complete_job(
+pub async fn requeue_leased(
     pool: &PgPool,
-    job_id: Uuid,
+    lease: &JobLease,
+    due_at: DateTime<Utc>,
+) -> Result<bool> {
+    let result = sqlx::query(
+        "UPDATE ops.job
+         SET status='pending', due_at=$3, worker_id=NULL, leased_until=NULL,
+             lease_token=NULL
+         WHERE id=$1 AND lease_token=$2 AND status='leased'
+           AND leased_until > clock_timestamp()",
+    )
+    .bind(lease.job_id)
+    .bind(lease.token)
+    .bind(due_at)
+    .execute(pool)
+    .await
+    .context("fenced job visszasorolás")?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn complete_leased(
+    pool: &PgPool,
+    lease: &JobLease,
     status: JobStatus,
     last_error: Option<&str>,
-) -> Result<()> {
-    sqlx::query(
-        "UPDATE ops.job SET status=$2, last_error=$3, worker_id=NULL, leased_until=NULL
-         WHERE id=$1",
+) -> Result<bool> {
+    let result = sqlx::query(
+        "UPDATE ops.job
+         SET status=$3, last_error=$4, worker_id=NULL, leased_until=NULL,
+             lease_token=NULL
+         WHERE id=$1 AND lease_token=$2 AND status='leased'
+           AND leased_until > clock_timestamp()",
     )
-    .bind(job_id)
+    .bind(lease.job_id)
+    .bind(lease.token)
     .bind(status.as_db_str())
     .bind(last_error)
     .execute(pool)
     .await
-    .context("job befejezés")?;
-    Ok(())
+    .context("fenced job befejezés")?;
+    Ok(result.rows_affected() == 1)
+}
+
+pub async fn upsert_job_coverage(
+    pool: &PgPool,
+    lease: &JobLease,
+    entity_type: &str,
+    data_kind: &str,
+    time_window: &str,
+    state: CoverageState,
+) -> Result<bool> {
+    let result = sqlx::query(
+        "WITH leased AS (
+             SELECT id, source_slug FROM ops.job
+             WHERE id = $5 AND lease_token = $6 AND status = 'leased'
+               AND leased_until > clock_timestamp()
+             FOR UPDATE
+         )
+         INSERT INTO ops.coverage_slot
+             (source_slug, entity_type, data_kind, time_window, state,
+              last_job_id, updated_at)
+         SELECT source_slug, $1, $2, $3, $4, id, clock_timestamp()
+         FROM leased
+         ON CONFLICT (source_slug, entity_type, data_kind, time_window)
+         DO UPDATE SET state = EXCLUDED.state,
+                       last_job_id = EXCLUDED.last_job_id,
+                       updated_at = EXCLUDED.updated_at",
+    )
+    .bind(entity_type)
+    .bind(data_kind)
+    .bind(time_window)
+    .bind(state.as_db_str())
+    .bind(lease.job_id)
+    .bind(lease.token)
+    .execute(pool)
+    .await
+    .context("fenced coverage upsert")?;
+    Ok(result.rows_affected() == 1)
 }
 
 pub async fn release_worker_leases(pool: &PgPool, worker_id: Uuid) -> Result<u64> {
     let res = sqlx::query(
-        "UPDATE ops.job SET status='pending', worker_id=NULL, leased_until=NULL
+        "UPDATE ops.job SET status='pending', worker_id=NULL, leased_until=NULL,
+             lease_token=NULL
          WHERE status='leased' AND worker_id=$1",
     )
     .bind(worker_id)
@@ -674,34 +935,6 @@ pub async fn release_worker_leases(pool: &PgPool, worker_id: Uuid) -> Result<u64
     .await
     .context("worker lease-ek elengedése")?;
     Ok(res.rows_affected())
-}
-
-pub async fn upsert_coverage(
-    pool: &PgPool,
-    slug: &str,
-    entity_type: &str,
-    data_kind: &str,
-    time_window: &str,
-    state: CoverageState,
-    job_id: Option<Uuid>,
-) -> Result<()> {
-    sqlx::query(
-        "INSERT INTO ops.coverage_slot
-         (source_slug, entity_type, data_kind, time_window, state, last_job_id)
-         VALUES ($1,$2,$3,$4,$5,$6)
-         ON CONFLICT (source_slug, entity_type, data_kind, time_window) DO UPDATE SET
-          state = EXCLUDED.state, last_job_id = EXCLUDED.last_job_id, updated_at = now()",
-    )
-    .bind(slug)
-    .bind(entity_type)
-    .bind(data_kind)
-    .bind(time_window)
-    .bind(state.as_db_str())
-    .bind(job_id)
-    .execute(pool)
-    .await
-    .context("coverage upsert")?;
-    Ok(())
 }
 
 pub async fn get_robots_cache(pool: &PgPool, host: &str) -> Result<Option<RobotsCacheRow>> {

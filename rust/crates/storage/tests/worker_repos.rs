@@ -279,25 +279,253 @@ async fn claim_lease_and_requeue() {
     .unwrap();
 
     let worker = Uuid::now_v7();
-    let claimed = repo::claim_due_jobs(&pool, worker, now, 60, 10)
-        .await
-        .unwrap();
+    let claimed = repo::claim_due_jobs(&pool, worker, 60, 10).await.unwrap();
     assert_eq!(claimed.len(), 1);
     // második claim ugyanarra a jobra nem ad vissza semmit (leased)
     assert!(
-        repo::claim_due_jobs(&pool, worker, now, 60, 10)
+        repo::claim_due_jobs(&pool, worker, 60, 10)
             .await
             .unwrap()
             .is_empty()
     );
     // lejárt lease visszasorolása
-    let later = now + Duration::seconds(120);
-    assert_eq!(repo::requeue_expired_leases(&pool, later).await.unwrap(), 1);
-    let reclaimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), later, 60, 10)
+    sqlx::query(
+        "UPDATE ops.job SET leased_until = clock_timestamp() - interval '1 second' WHERE id = $1",
+    )
+    .bind(claimed[0].job.id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(repo::requeue_expired_leases(&pool).await.unwrap(), 1);
+    let reclaimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 10)
         .await
         .unwrap();
     assert_eq!(reclaimed.len(), 1);
-    assert_eq!(reclaimed[0].id, claimed[0].id);
+    assert_eq!(reclaimed[0].job.id, claimed[0].job.id);
+}
+
+#[tokio::test]
+async fn claim_uses_database_clock_instead_of_caller_time() {
+    let pool = test_pool().await;
+    seed_policy(&pool, "db-clock-claim").await;
+    let now = Utc::now().trunc_subsecs(6);
+    repo::insert_job(
+        &pool,
+        &new_job("db-clock-claim", "future", now + Duration::hours(1), 10),
+    )
+    .await
+    .unwrap();
+
+    let claimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 10)
+        .await
+        .unwrap();
+    assert!(
+        claimed.is_empty(),
+        "a jövőbeli due_at nem claimelhető a hívó hamis órája alapján"
+    );
+}
+
+#[tokio::test]
+async fn requeue_expired_uses_database_clock_instead_of_caller_time() {
+    let pool = test_pool().await;
+    seed_policy(&pool, "db-clock-reaper").await;
+    let now = Utc::now().trunc_subsecs(6);
+    repo::insert_job(
+        &pool,
+        &new_job("db-clock-reaper", "active", now - Duration::minutes(1), 10),
+    )
+    .await
+    .unwrap();
+    let claimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), 3_600, 10)
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 1);
+
+    let requeued = repo::requeue_expired_leases(&pool).await.unwrap();
+    assert_eq!(
+        requeued, 0,
+        "az aktív lease-t nem érintheti a hívó hamis órája"
+    );
+    let status: String = sqlx::query_scalar("SELECT status FROM ops.job")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "leased");
+}
+
+#[tokio::test]
+async fn stale_lease_cannot_complete_requeue_or_write_coverage() {
+    let pool = test_pool().await;
+    seed_policy(&pool, "stale-lease").await;
+    let now = Utc::now().trunc_subsecs(6);
+    let due = now - Duration::minutes(1);
+    repo::insert_job(&pool, &new_job("stale-lease", "day", due, 10))
+        .await
+        .unwrap();
+
+    let stale = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 1)
+        .await
+        .unwrap()
+        .remove(0)
+        .lease;
+    sqlx::query(
+        "UPDATE ops.job SET leased_until = clock_timestamp() - interval '1 second' WHERE id = $1",
+    )
+    .bind(stale.job_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let later = now + Duration::seconds(120);
+    assert_eq!(repo::requeue_expired_leases(&pool).await.unwrap(), 1);
+    let current = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    assert_ne!(stale.token, current.lease.token);
+
+    assert!(!repo::heartbeat_job(&pool, &stale, 60).await.unwrap());
+    assert!(
+        !repo::complete_leased(&pool, &stale, JobStatus::Done, None)
+            .await
+            .unwrap()
+    );
+    let retry_due = later + Duration::minutes(5);
+    assert!(
+        !repo::requeue_leased(&pool, &stale, retry_due)
+            .await
+            .unwrap()
+    );
+    assert!(
+        !repo::upsert_job_coverage(
+            &pool,
+            &stale,
+            "match",
+            "observations",
+            "day",
+            CoverageState::Done,
+        )
+        .await
+        .unwrap()
+    );
+
+    let (status, token, due_at) =
+        sqlx::query_as::<_, (String, Option<Uuid>, chrono::DateTime<Utc>)>(
+            "SELECT status, lease_token, due_at FROM ops.job WHERE id = $1",
+        )
+        .bind(current.job.id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "leased");
+    assert_eq!(token, Some(current.lease.token));
+    assert_eq!(due_at, due);
+    let coverage: i64 = sqlx::query_scalar("SELECT count(*) FROM ops.coverage_slot")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(coverage, 0);
+}
+
+#[tokio::test]
+async fn heartbeat_extends_only_a_live_owned_lease() {
+    let pool = test_pool().await;
+    seed_policy(&pool, "lease-heartbeat").await;
+    let now = Utc::now().trunc_subsecs(6);
+    repo::insert_job(
+        &pool,
+        &new_job("lease-heartbeat", "day", now - Duration::minutes(1), 10),
+    )
+    .await
+    .unwrap();
+    let lease = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 1)
+        .await
+        .unwrap()
+        .remove(0)
+        .lease;
+    let before = lease.leased_until;
+    let forged = JobLease {
+        token: Uuid::now_v7(),
+        ..lease
+    };
+
+    assert!(!repo::heartbeat_job(&pool, &forged, 60).await.unwrap());
+    assert!(repo::heartbeat_job(&pool, &lease, 120).await.unwrap());
+    let extended: chrono::DateTime<Utc> =
+        sqlx::query_scalar("SELECT leased_until FROM ops.job WHERE id = $1")
+            .bind(lease.job_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(extended > before);
+
+    sqlx::query(
+        "UPDATE ops.job SET leased_until = clock_timestamp() - interval '1 second' WHERE id = $1",
+    )
+    .bind(lease.job_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(!repo::heartbeat_job(&pool, &lease, 120).await.unwrap());
+}
+
+#[tokio::test]
+async fn lease_activity_requires_the_current_token_and_unexpired_lease() {
+    let pool = test_pool().await;
+    seed_policy(&pool, "lease-activity").await;
+    let now = Utc::now().trunc_subsecs(6);
+    repo::insert_job(
+        &pool,
+        &new_job("lease-activity", "day", now - Duration::minutes(1), 10),
+    )
+    .await
+    .unwrap();
+    let lease = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 1)
+        .await
+        .unwrap()
+        .remove(0)
+        .lease;
+    let forged = JobLease {
+        token: Uuid::now_v7(),
+        ..lease
+    };
+
+    assert!(repo::lease_is_active(&pool, &lease).await.unwrap());
+    assert!(!repo::lease_is_active(&pool, &forged).await.unwrap());
+
+    sqlx::query(
+        "UPDATE ops.job SET leased_until = clock_timestamp() - interval '1 second' WHERE id = $1",
+    )
+    .bind(lease.job_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert!(!repo::lease_is_active(&pool, &lease).await.unwrap());
+}
+
+#[tokio::test]
+async fn claim_generates_unique_lease_tokens() {
+    let pool = test_pool().await;
+    seed_policy(&pool, "lease-tokens").await;
+    let now = Utc::now().trunc_subsecs(6);
+    for key in ["first", "second"] {
+        repo::insert_job(
+            &pool,
+            &new_job("lease-tokens", key, now - Duration::minutes(1), 10),
+        )
+        .await
+        .unwrap();
+    }
+
+    let claimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 10)
+        .await
+        .unwrap();
+    assert_eq!(claimed.len(), 2);
+    assert_ne!(claimed[0].lease.token, claimed[1].lease.token);
+    let tokens: i64 = sqlx::query_scalar("SELECT count(DISTINCT lease_token) FROM ops.job")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(tokens, 2);
 }
 
 #[tokio::test]
@@ -324,16 +552,16 @@ async fn job_dedup_priority_limit_and_attempts() {
     repo::insert_job(&pool, &new_job("demo-synthetic", "urgent", due, 5))
         .await
         .unwrap();
-    let claimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), now, 60, 1)
+    let claimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 1)
         .await
         .unwrap();
     assert_eq!(claimed.len(), 1);
-    assert_eq!(claimed[0].entity_key, "urgent");
-    assert_eq!(claimed[0].priority, 5);
+    assert_eq!(claimed[0].job.entity_key, "urgent");
+    assert_eq!(claimed[0].job.priority, 5);
 
     // claim növeli az attempts számlálót
     let attempts: i32 = sqlx::query_scalar("SELECT attempts FROM ops.job WHERE id = $1")
-        .bind(claimed[0].id)
+        .bind(claimed[0].job.id)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -346,11 +574,11 @@ async fn job_dedup_priority_limit_and_attempts() {
     )
     .await
     .unwrap();
-    let rest = repo::claim_due_jobs(&pool, Uuid::now_v7(), now, 60, 10)
+    let rest = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 10)
         .await
         .unwrap();
     assert_eq!(rest.len(), 1);
-    assert_eq!(rest[0].entity_key, "day");
+    assert_eq!(rest[0].job.entity_key, "day");
 }
 
 #[tokio::test]
@@ -382,13 +610,13 @@ async fn claim_returns_jobs_sorted_by_priority_and_due_at() {
         .await
         .unwrap();
 
-    let claimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), now, 60, 10)
+    let claimed = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 10)
         .await
         .unwrap();
     assert_eq!(claimed.len(), 5);
-    let priorities: Vec<i32> = claimed.iter().map(|j| j.priority).collect();
+    let priorities: Vec<i32> = claimed.iter().map(|j| j.job.priority).collect();
     assert_eq!(priorities, [10, 15, 15, 20, 30]);
-    let keys: Vec<&str> = claimed.iter().map(|j| j.entity_key.as_str()).collect();
+    let keys: Vec<&str> = claimed.iter().map(|j| j.job.entity_key.as_str()).collect();
     assert_eq!(keys, ["p10", "tie-early", "tie-late", "p20", "p30"]);
 }
 
@@ -437,10 +665,13 @@ async fn breaker_set_get_roundtrip() {
         failure_count: 3,
         opened_at: Some(now),
         next_probe_at: Some(now + Duration::seconds(60)),
+        probe_token: None,
     };
-    repo::set_breaker(&pool, "demo-synthetic", &open)
-        .await
-        .unwrap();
+    repo::update_breaker_locked(&pool, "demo-synthetic", |_| {
+        ((), repo::BreakerWrite::Set(open))
+    })
+    .await
+    .unwrap();
     let got = repo::get_breaker(&pool, "demo-synthetic")
         .await
         .unwrap()
@@ -456,10 +687,13 @@ async fn breaker_set_get_roundtrip() {
         failure_count: 0,
         opened_at: None,
         next_probe_at: None,
+        probe_token: None,
     };
-    repo::set_breaker(&pool, "demo-synthetic", &closed)
-        .await
-        .unwrap();
+    repo::update_breaker_locked(&pool, "demo-synthetic", |_| {
+        ((), repo::BreakerWrite::Set(closed))
+    })
+    .await
+    .unwrap();
     let got = repo::get_breaker(&pool, "demo-synthetic")
         .await
         .unwrap()
@@ -481,17 +715,37 @@ async fn coverage_upsert_updates_state_and_job() {
     seed_policy(&pool, "demo-synthetic").await;
     let window = Utc::now().date_naive().to_string();
 
-    repo::upsert_coverage(
+    repo::insert_job(
         &pool,
-        "demo-synthetic",
-        "match",
-        "schedule",
-        &window,
-        CoverageState::Pending,
-        None,
+        &repo::NewJob {
+            source_slug: "demo-synthetic".into(),
+            domain: "match".into(),
+            entity_key: "coverage".into(),
+            event_type: "schedule".into(),
+            time_window: window.clone(),
+            due_at: Utc::now() - Duration::minutes(1),
+            priority: 0,
+        },
     )
     .await
     .unwrap();
+    let leased = repo::claim_due_jobs(&pool, Uuid::now_v7(), 60, 1)
+        .await
+        .unwrap()
+        .remove(0);
+    let job_id = leased.job.id;
+    assert!(
+        repo::upsert_job_coverage(
+            &pool,
+            &leased.lease,
+            "match",
+            "schedule",
+            &window,
+            CoverageState::Pending,
+        )
+        .await
+        .unwrap()
+    );
     let row = sqlx::query(
         "SELECT state, last_job_id FROM ops.coverage_slot
          WHERE source_slug='demo-synthetic' AND entity_type='match'
@@ -503,25 +757,24 @@ async fn coverage_upsert_updates_state_and_job() {
     .unwrap();
     use sqlx::Row;
     assert_eq!(row.try_get::<String, _>("state").unwrap(), "pending");
-    assert!(
-        row.try_get::<Option<Uuid>, _>("last_job_id")
-            .unwrap()
-            .is_none()
+    assert_eq!(
+        row.try_get::<Option<Uuid>, _>("last_job_id").unwrap(),
+        Some(job_id)
     );
 
-    // upsert ugyanarra a slotra: állapot és job frissül, nem duplikál
-    let job_id = Uuid::now_v7();
-    repo::upsert_coverage(
-        &pool,
-        "demo-synthetic",
-        "match",
-        "schedule",
-        &window,
-        CoverageState::Done,
-        Some(job_id),
-    )
-    .await
-    .unwrap();
+    // upsert ugyanarra a slotra: állapot frissül, nem duplikál
+    assert!(
+        repo::upsert_job_coverage(
+            &pool,
+            &leased.lease,
+            "match",
+            "schedule",
+            &window,
+            CoverageState::Done,
+        )
+        .await
+        .unwrap()
+    );
     let row = sqlx::query(
         "SELECT state, last_job_id FROM ops.coverage_slot
          WHERE source_slug='demo-synthetic' AND entity_type='match'
@@ -602,30 +855,32 @@ async fn complete_job_and_release_worker_leases() {
         .unwrap();
 
     let worker = Uuid::now_v7();
-    let claimed = repo::claim_due_jobs(&pool, worker, now, 60, 10)
-        .await
-        .unwrap();
+    let claimed = repo::claim_due_jobs(&pool, worker, 60, 10).await.unwrap();
     assert_eq!(claimed.len(), 2);
 
     // sikeres befejezés: státusz done, lease törölve
-    repo::complete_job(&pool, claimed[0].id, JobStatus::Done, None)
-        .await
-        .unwrap();
+    assert!(
+        repo::complete_leased(&pool, &claimed[0].lease, JobStatus::Done, None)
+            .await
+            .unwrap()
+    );
     // sikertelen befejezés: státusz failed, hibaüzenet tárolva
-    repo::complete_job(
-        &pool,
-        claimed[1].id,
-        JobStatus::Failed,
-        Some("kapcsolati hiba"),
-    )
-    .await
-    .unwrap();
+    assert!(
+        repo::complete_leased(
+            &pool,
+            &claimed[1].lease,
+            JobStatus::Failed,
+            Some("kapcsolati hiba"),
+        )
+        .await
+        .unwrap()
+    );
 
     use sqlx::Row;
     let row = sqlx::query(
         "SELECT status, worker_id, leased_until, last_error FROM ops.job WHERE id = $1",
     )
-    .bind(claimed[0].id)
+    .bind(claimed[0].job.id)
     .fetch_one(&pool)
     .await
     .unwrap();
@@ -647,7 +902,7 @@ async fn complete_job_and_release_worker_leases() {
     );
 
     let row = sqlx::query("SELECT status, last_error FROM ops.job WHERE id = $1")
-        .bind(claimed[1].id)
+        .bind(claimed[1].job.id)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -663,13 +918,11 @@ async fn complete_job_and_release_worker_leases() {
     repo::insert_job(&pool, &new_job("demo-synthetic", "harmadik", due, 10))
         .await
         .unwrap();
-    let held = repo::claim_due_jobs(&pool, worker, now, 60, 10)
-        .await
-        .unwrap();
+    let held = repo::claim_due_jobs(&pool, worker, 60, 10).await.unwrap();
     assert_eq!(held.len(), 1);
     assert_eq!(repo::release_worker_leases(&pool, worker).await.unwrap(), 1);
     let row = sqlx::query("SELECT status, worker_id, leased_until FROM ops.job WHERE id = $1")
-        .bind(held[0].id)
+        .bind(held[0].job.id)
         .fetch_one(&pool)
         .await
         .unwrap();
@@ -918,14 +1171,8 @@ async fn record_auth_failure_writes_breaker_and_audit_together() {
     let pool = test_pool().await;
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
-    let open = repo::BreakerRow {
-        state: BreakerState::Open,
-        failure_count: 1,
-        opened_at: Some(now),
-        next_probe_at: Some(now + Duration::seconds(60)),
-    };
     let detail = serde_json::json!({"slug": "demo-synthetic", "status": "auth_failure"});
-    repo::record_auth_failure(&pool, "demo-synthetic", &open, &detail)
+    repo::record_auth_failure(&pool, &policy("demo-synthetic"), now, None, &detail)
         .await
         .unwrap();
 
@@ -935,6 +1182,7 @@ async fn record_auth_failure_writes_breaker_and_audit_together() {
         .unwrap();
     assert_eq!(row.state, BreakerState::Open);
     assert_eq!(row.failure_count, 1);
+    assert_eq!(row.opened_at, Some(now));
     assert_eq!(row.next_probe_at, Some(now + Duration::seconds(60)));
 
     let (actor, action, subject_kind, slug, status): (String, String, String, String, String) =

@@ -12,9 +12,9 @@
 //! Failed-re állítja a job lezárása előtt. A nyers megőrzés forrásazonosítója
 //! a job source_slugja; a payload forráskódja NEM azonosít forrást.
 //!
-//! Controller-döntések: kvóta/delay blokknál a job azonnal pending-re zárul
-//! (nem marad leased); a complete_job fencing nélkül, saját worker_id-val zár
-//! (egy-workeres S2a); a breaker auth-ág egy tranzakcióban auditál.
+//! Controller-döntések: a completion, requeue és coverage minden írása a saját,
+//! aktív lease tokennel történik. A robots/kvóta/breaker blokkok nem fogyasztják
+//! a kvótát; a reservation pillanatától a kísérlet crash esetén is számlál.
 
 use std::collections::HashMap;
 use std::time::{Duration as StdDuration, Instant};
@@ -24,7 +24,8 @@ use chrono::{DateTime, Duration, NaiveDate, Utc};
 use football_domain::error::FetchError;
 use football_domain::identity::{IdentityContext, Resolution};
 use football_domain::policy::{
-    CoverageState, FetchJob, FetchOutcome, JobStatus, SourceMode, SourcePolicy, Transport,
+    CoverageState, FetchJob, FetchOutcome, JobStatus, LeasedJob, SourceMode, SourcePolicy,
+    Transport,
 };
 use football_domain::trust::{ODDS_TOLERANCE_DEFAULT, OddsTrustState};
 use football_identity::linker;
@@ -46,9 +47,10 @@ use rand::Rng;
 use sqlx::PgPool;
 use uuid::Uuid;
 
-use crate::{breaker, coverage, quota, robots, scheduler};
+use crate::{breaker, coverage, lease, quota, robots, scheduler};
 
 const LEASE_SECS: i64 = 60;
+const HEARTBEAT_INTERVAL: StdDuration = StdDuration::from_secs(15);
 /// Backoff-alap (első próba): 60 s; a sapka 1 óra.
 const BACKOFF_BASE_SECS: i64 = 60;
 const BACKOFF_CAP_SECS: i64 = 3600;
@@ -119,6 +121,48 @@ enum JobResult {
     Deferred,
 }
 
+async fn run_job_with_heartbeat(
+    heartbeat: &mut tokio::task::JoinHandle<bool>,
+    process: impl std::future::Future<Output = Result<JobResult>>,
+) -> Result<JobResult> {
+    tokio::select! {
+        biased;
+        result = process => result,
+        heartbeat_result = heartbeat => {
+            if !matches!(heartbeat_result, Ok(true)) {
+                tracing::warn!("worker lease elveszett a feldolgozás közben");
+            }
+            Ok(JobResult::Blocked)
+        }
+    }
+}
+
+fn spawn_heartbeats(
+    pool: &PgPool,
+    jobs: &[LeasedJob],
+    interval: StdDuration,
+    lease_secs: i64,
+) -> Vec<
+    Option<(
+        tokio::sync::watch::Sender<bool>,
+        tokio::task::JoinHandle<bool>,
+    )>,
+> {
+    jobs.iter()
+        .map(|leased| {
+            let (stop_tx, stop_rx) = tokio::sync::watch::channel(false);
+            let heartbeat = tokio::spawn(lease::heartbeat_loop(
+                pool.clone(),
+                leased.lease,
+                interval,
+                lease_secs,
+                stop_rx,
+            ));
+            Some((stop_tx, heartbeat))
+        })
+        .collect()
+}
+
 /// S139: a catch-up akkor dolgozható fel, ha a forrásfájl a job létrehozása
 /// után frissült. Hiányzó fájl vagy 6 óránál régebbi job esetén a döntés:
 /// előbbi várakozás, utóbbi mégis feldolgozás (a forrás tartósan nem frissül).
@@ -172,8 +216,8 @@ pub async fn tick(
     now: DateTime<Utc>,
 ) -> Result<TickOutcome> {
     // 1. Lejárt lease-ek visszasorolása, majd esedékes jobok igénylése.
-    scheduler::requeue_expired(pool, now).await?;
-    let jobs = scheduler::claim(pool, worker_id, now, LEASE_SECS, CLAIM_LIMIT).await?;
+    scheduler::requeue_expired(pool).await?;
+    let jobs = scheduler::claim(pool, worker_id, LEASE_SECS, CLAIM_LIMIT).await?;
 
     let mut outcome = TickOutcome {
         processed: 0,
@@ -181,25 +225,42 @@ pub async fn tick(
         failed: 0,
         deferred: 0,
     };
-    for job in &jobs {
-        match process_job(pool, store, fetchers, adapters, job, now).await {
+    let mut heartbeats = spawn_heartbeats(pool, &jobs, HEARTBEAT_INTERVAL, LEASE_SECS);
+    for (index, leased) in jobs.iter().enumerate() {
+        let Some((stop_tx, mut heartbeat)) = heartbeats[index].take() else {
+            continue;
+        };
+        if heartbeat.is_finished() {
+            let _ = heartbeat.await;
+            let _ = stop_tx.send(true);
+            outcome.blocked += 1;
+            continue;
+        }
+        let result = run_job_with_heartbeat(
+            &mut heartbeat,
+            process_job(pool, store, fetchers, adapters, leased, now),
+        )
+        .await;
+        let _ = stop_tx.send(true);
+        if !heartbeat.is_finished() {
+            let _ = heartbeat.await;
+        }
+        match result {
             Ok(JobResult::Processed) => outcome.processed += 1,
             Ok(JobResult::Blocked) => outcome.blocked += 1,
             Ok(JobResult::Failed) => outcome.failed += 1,
             Ok(JobResult::Deferred) => outcome.deferred += 1,
             Err(err) => {
-                // Váratlan infrastruktúra-hiba: a jobot lezárjuk failed-re,
-                // a kör a többi jobbal folytatódik. A reserve óta számláló
-                // ledger-placeholder transport_error-ként marad (jogos kísérlet).
-                tracing::error!(job_id = %job.id, error = %err, "tick: a job feldolgozása megszakadt");
-                if let Err(complete_err) =
-                    scheduler::complete(pool, job.id, JobStatus::Failed, Some(&err.to_string()))
-                        .await
-                {
-                    tracing::error!(job_id = %job.id, error = %complete_err,
-                        "tick: a hibás job lezárása sem sikerült");
+                tracing::error!(job_id = %leased.job.id, error = %err, "tick: a job feldolgozása megszakadt");
+                match finish(pool, leased, JobStatus::Failed, Some(&err.to_string())).await {
+                    Ok(JobResult::Failed) => outcome.failed += 1,
+                    Ok(_) => outcome.blocked += 1,
+                    Err(complete_err) => {
+                        tracing::error!(job_id = %leased.job.id, error = %complete_err,
+                            "tick: a hibás job lezárása sem sikerült");
+                        outcome.blocked += 1;
+                    }
                 }
-                outcome.failed += 1;
             }
         }
     }
@@ -241,9 +302,14 @@ async fn process_job(
     store: &ObjectStore,
     fetchers: &Fetchers,
     adapters: &HashMap<String, Box<dyn SourceAdapter>>,
-    job: &FetchJob,
+    leased: &LeasedJob,
     now: DateTime<Utc>,
 ) -> Result<JobResult> {
+    let job = &leased.job;
+    let lease = &leased.lease;
+    if !repo::lease_is_active(pool, lease).await? {
+        return Ok(JobResult::Blocked);
+    }
     // S139/S163: a research refresh csak akkor olvashat, ha a CÉL napi fájl a
     // job létrehozása UTÁN frissült (catchup: entity_key, slot: time_window).
     // A daemon 07:31-kor indult, a research fájl 07:38-kor frissül — régen a
@@ -265,41 +331,40 @@ async fn process_job(
             .map(DateTime::<Utc>::from);
         if catchup_source_stale(modified, created_at, now) {
             tracing::info!(%target, job_id = %job.id, "catch-up várakozik a research frissítésre");
-            repo::requeue_with_delay(pool, job.id, now + Duration::minutes(15)).await?;
+            if !repo::requeue_leased(pool, lease, now + Duration::minutes(15)).await? {
+                return Ok(JobResult::Blocked);
+            }
             return Ok(JobResult::Deferred);
         }
     }
 
     // 2. Policy-kapu: hiányzó vagy tiltott policy → cancelled.
     let Some(policy) = repo::get_policy(pool, &job.source_slug).await? else {
-        scheduler::complete(
+        return finish(
             pool,
-            job.id,
+            leased,
             JobStatus::Cancelled,
             Some("hiányzó source policy"),
         )
-        .await?;
-        return Ok(JobResult::Blocked);
+        .await;
     };
     if !policy.enabled {
-        scheduler::complete(
+        return finish(
             pool,
-            job.id,
+            leased,
             JobStatus::Cancelled,
             Some("tiltott source policy"),
         )
-        .await?;
-        return Ok(JobResult::Blocked);
+        .await;
     }
     let Some(adapter) = adapters.get(&job.source_slug) else {
-        scheduler::complete(
+        return finish(
             pool,
-            job.id,
+            leased,
             JobStatus::Failed,
             Some("nincs regisztrált adapter a forráshoz"),
         )
-        .await?;
-        return Ok(JobResult::Failed);
+        .await;
     };
 
     // S179: a napon belüli slot jobok a `time_window` napját kérdik a
@@ -307,30 +372,27 @@ async fn process_job(
     // mindig az aktuális napot szolgálja) — dátum-guard hiba helyett
     // érvénytelenítjük, hogy ne pazarolja a kvótát és ne szennyezze a jelzéseket.
     if stale_slot_job(job, policy.transport, now) {
-        scheduler::complete(
+        return finish(
             pool,
-            job.id,
+            leased,
             JobStatus::Cancelled,
             Some("elavult slot: a forrás csak az aktuális napot szolgálja"),
         )
-        .await?;
-        return Ok(JobResult::Blocked);
+        .await;
     }
 
     // S9: a job a forrás egy napi körét képviseli; a terv MINDEN kérését
     // feldolgozzuk (a korábbi kód csak az elsőt használta).
     let plan = adapter.plan(job);
     if plan.is_empty() {
-        scheduler::complete(pool, job.id, JobStatus::Failed, Some("üres fetch-terv")).await?;
-        return Ok(JobResult::Failed);
+        return finish(pool, leased, JobStatus::Failed, Some("üres fetch-terv")).await;
     }
 
     // A tartalom-fetch fetcherét a policy transzportja választja (S2c).
     let fetcher = match fetchers.for_transport(&policy.transport) {
         Ok(fetcher) => fetcher,
         Err(err) => {
-            scheduler::complete(pool, job.id, JobStatus::Failed, Some(&err.to_string())).await?;
-            return Ok(JobResult::Failed);
+            return finish(pool, leased, JobStatus::Failed, Some(&err.to_string())).await;
         }
     };
 
@@ -347,93 +409,116 @@ async fn process_job(
 
     let mut observations: Vec<Observation> = Vec::new();
     let result = async {
-        for (index, req) in plan.iter().enumerate() {
+        for req in &plan {
+            if !repo::lease_is_active(pool, lease).await? {
+                return Ok(JobResult::Blocked);
+            }
             // Robots-kapu kérésenként (fail-closed); helyi fájl-forrásnál nincs.
             if !local_file
                 && robots::check(pool, robots_fetcher, &job.source_slug, &req.url).await?
                     == robots::RobotsVerdict::Blocked
             {
                 block_ledger(pool, job, req, now, FetchOutcome::RobotsBlocked).await?;
-                coverage::set(
-                    pool,
-                    &job.source_slug,
-                    &job.domain,
-                    &job.event_type,
-                    &job.time_window,
-                    CoverageState::Blocked,
-                    job.id,
-                )
-                .await?;
-                scheduler::complete(pool, job.id, JobStatus::Failed, Some("robots tiltás"))
-                    .await?;
-                return Ok(JobResult::Blocked);
+                if !coverage::set(pool, leased, CoverageState::Blocked).await? {
+                    return Ok(JobResult::Blocked);
+                }
+                return finish(pool, leased, JobStatus::Failed, Some("robots tiltás")).await;
             }
-
-            // Kvóta/delay-kapu: az első kérésnél a megszokott visszasorolás;
-            // további kéréseknél a policy min_delay-ét a jobon belül kivárjuk
-            // (max 15 s), utána újra ellenőrzünk. Helyi fájl-forrásnál nincs
-            // kvóta és nincs késleltetés (S38).
-            let decision = if local_file {
-                quota::QuotaDecision::Allowed
-            } else if index == 0 {
-                quota::guard(pool, &policy, now).await?
-            } else {
-                wait_for_delay(pool, &policy).await?
-            };
-            if decision != quota::QuotaDecision::Allowed {
-                block_ledger(pool, job, req, Utc::now(), FetchOutcome::QuotaBlocked).await?;
-                let (reason, due_at) = if decision == quota::QuotaDecision::QuotaBlocked {
-                    // A kvóta naponta (UTC-éjfélkor) áll vissza: a jobot oda
-                    // soroljuk vissza, nem percenként újra próbálkozunk vele.
-                    ("napi kvóta kimerült", next_quota_reset(now))
-                } else {
-                    // A min_delay letelte után azonnal folytatható.
-                    let delay_ms = policy.min_delay_ms.max(1_000);
-                    let jitter = if policy.jitter_ms > 0 {
-                        rand::rng().random_range(0..policy.jitter_ms)
-                    } else {
-                        0
-                    };
-                    (
-                        "a min_delay még nem telt le",
-                        now + Duration::milliseconds(delay_ms + jitter),
-                    )
-                };
-                repo::requeue_with_delay(pool, job.id, due_at).await?;
-                tracing::debug!(
-                    job_id = %job.id,
-                    source = %job.source_slug,
-                    reason,
-                    %due_at,
-                    "job visszasorolva a kapu miatt (nem hot loop)"
-                );
+            if !repo::lease_is_active(pool, lease).await? {
                 return Ok(JobResult::Blocked);
             }
 
             // Breaker-kapu: nyitva → nem számláló ledger + failed.
-            if !breaker::allow(pool, &policy, now).await? {
+            let decision = breaker::allow(pool, &policy, now).await?;
+            if matches!(decision, breaker::BreakerDecision::Blocked) {
                 block_ledger(pool, job, req, now, FetchOutcome::BreakerOpen).await?;
-                scheduler::complete(pool, job.id, JobStatus::Failed, Some("breaker nyitva"))
-                    .await?;
-                return Ok(JobResult::Blocked);
+                return finish(pool, leased, JobStatus::Failed, Some("breaker nyitva")).await;
             }
+            let mut probe = breaker::ProbeGuard::new(pool, &job.source_slug, decision);
 
-            // Reserve: a placeholder már a reserve pillanatában kísérletnek számít.
-            let ledger_id = repo::insert_ledger(
-                pool,
-                &LedgerEntry {
-                    source_slug: job.source_slug.clone(),
-                    request_key: req.request_key.clone(),
-                    attempted_at: now,
-                    outcome: FetchOutcome::TransportError,
-                    http_status: None,
-                    byte_size: None,
-                    latency_ms: None,
-                    artifact_hash: None,
-                    job_id: Some(job.id),
-                },
-            )
-            .await?;
+            // Helyi fájl-nál nincs kvóta/delay, de a megszokott időben kiírt
+            // placeholder megmarad. Hálózati kérésnél a reservation dönti el
+            // egyszerre a kvótát, a min-delayt és a ledger-foglalást.
+            let ledger_id = if local_file {
+                if !repo::lease_is_active(pool, lease).await? {
+                    probe.release().await?;
+                    return Ok(JobResult::Blocked);
+                }
+                repo::insert_ledger(
+                    pool,
+                    &LedgerEntry {
+                        source_slug: job.source_slug.clone(),
+                        request_key: req.request_key.clone(),
+                        attempted_at: now,
+                        outcome: FetchOutcome::TransportError,
+                        http_status: None,
+                        byte_size: None,
+                        latency_ms: None,
+                        artifact_hash: None,
+                        job_id: Some(job.id),
+                    },
+                )
+                .await?
+            } else {
+                match quota::reserve(pool, &job.source_slug, &req.request_key, lease).await {
+                    Ok(quota::QuotaDecision::Allowed(id)) => id,
+                    Ok(quota::QuotaDecision::QuotaBlocked) => {
+                        probe.release().await?;
+                        block_ledger(pool, job, req, now, FetchOutcome::QuotaBlocked).await?;
+                        let due_at = next_quota_reset(now);
+                        tracing::debug!(
+                            job_id = %job.id,
+                            source = %job.source_slug,
+                            %due_at,
+                            "job visszasorolva: napi kvóta kimerült"
+                        );
+                        return requeue_for_gate(pool, leased, due_at).await;
+                    }
+                    Ok(quota::QuotaDecision::DelayBlocked) => {
+                        block_ledger(pool, job, req, now, FetchOutcome::QuotaBlocked).await?;
+                        match wait_for_delay(pool, &policy, leased, &req.request_key).await {
+                            Ok(DelayDecision::Reserved(id)) => id,
+                            Ok(DelayDecision::LeaseLost) => {
+                                probe.release().await?;
+                                return Ok(JobResult::Blocked);
+                            }
+                            Ok(DelayDecision::QuotaBlocked) => {
+                                probe.release().await?;
+                                let due_at = next_quota_reset(now);
+                                tracing::debug!(
+                                    job_id = %job.id,
+                                    source = %job.source_slug,
+                                    %due_at,
+                                    "job visszasorolva: napi kvóta kimerült"
+                                );
+                                return requeue_for_gate(pool, leased, due_at).await;
+                            }
+                            Ok(DelayDecision::RetryAt(due_at)) => {
+                                probe.release().await?;
+                                tracing::debug!(
+                                    job_id = %job.id,
+                                    source = %job.source_slug,
+                                    %due_at,
+                                    "job visszasorolva: a min_delay még nem telt le"
+                                );
+                                return requeue_for_gate(pool, leased, due_at).await;
+                            }
+                            Err(err) => {
+                                probe.release().await?;
+                                return Err(err);
+                            }
+                        }
+                    }
+                    Ok(quota::QuotaDecision::LeaseLost) => {
+                        probe.release().await?;
+                        return Ok(JobResult::Blocked);
+                    }
+                    Err(err) => {
+                        probe.release().await?;
+                        return Err(err);
+                    }
+                }
+            };
 
             // Fetch a policy limitjeivel.
             let limits = FetchLimits {
@@ -447,13 +532,23 @@ async fn process_job(
             let raw = match fetched {
                 Ok(raw) => raw,
                 Err(err) => {
-                    return fetch_failure(pool, &policy, job, ledger_id, now, latency_ms, &err)
-                        .await;
+                    return fetch_failure(
+                        pool, &policy, leased, ledger_id, now, latency_ms, &err, &mut probe,
+                    )
+                    .await;
                 }
             };
+            if !repo::lease_is_active(pool, lease).await? {
+                probe.release().await?;
+                return Ok(JobResult::Blocked);
+            }
             // A breaker a fetch-egészséget tükrözi (S3a).
-            breaker::on_success(pool, &job.source_slug).await?;
+            breaker::on_success(pool, &job.source_slug, probe.token()).await?;
+            probe.complete();
 
+            if !repo::lease_is_active(pool, lease).await? {
+                return Ok(JobResult::Blocked);
+            }
             let http_status =
                 i16::try_from(raw.http_status).context("HTTP-státusz i16 konverzió")?;
             let byte_size = i64::try_from(raw.bytes.len()).ok();
@@ -502,6 +597,9 @@ async fn process_job(
             let parsed = match adapter.parse(&raw, &ctx) {
                 Ok(parsed) => parsed,
                 Err(err) => {
+                    if !repo::lease_is_active(pool, lease).await? {
+                        return Ok(JobResult::Blocked);
+                    }
                     repo::update_ledger_outcome(
                         pool,
                         ledger_id,
@@ -512,25 +610,21 @@ async fn process_job(
                         Some(&artifact.sha256),
                     )
                     .await?;
-                    coverage::set(
-                        pool,
-                        &job.source_slug,
-                        &job.domain,
-                        &job.event_type,
-                        &job.time_window,
-                        CoverageState::Quarantined,
-                        job.id,
-                    )
-                    .await?;
-                    scheduler::complete(pool, job.id, JobStatus::Failed, Some(&err.to_string()))
-                        .await?;
-                    tracing::warn!(job_id = %job.id, error = %err, "tick: parse karantén, a nyers megmaradt");
-                    return Ok(JobResult::Failed);
+                    if !coverage::set(pool, leased, CoverageState::Quarantined).await? {
+                        return Ok(JobResult::Blocked);
+                    }
+                    return finish(pool, leased, JobStatus::Failed, Some(&err.to_string())).await;
                 }
             };
 
             // Observationök a stage rétegbe.
+            if !repo::lease_is_active(pool, lease).await? {
+                return Ok(JobResult::Blocked);
+            }
             for obs in &parsed {
+                if !repo::lease_is_active(pool, lease).await? {
+                    return Ok(JobResult::Blocked);
+                }
                 insert_observation(
                     pool,
                     source_id,
@@ -550,17 +644,19 @@ async fn process_job(
             // a forrás sorát a már linkelt kanonikus meccshez rendeljük, és
             // az egész odds-blokkot (1X2 + minden piacot) együtt írjuk.
             if job.domain == "markets" && policy.mode != SourceMode::Shadow {
+                if !repo::lease_is_active(pool, lease).await? {
+                    return Ok(JobResult::Blocked);
+                }
                 let mut written = 0usize;
                 for obs in &parsed {
                     if obs.aspect != "match_odds" {
                         continue;
                     }
-                    let Some(match_id) = repo::active_match_ref(
-                        pool,
-                        source_id,
-                        &obs.source_record_key,
-                    )
-                    .await?
+                    if !repo::lease_is_active(pool, lease).await? {
+                        return Ok(JobResult::Blocked);
+                    }
+                    let Some(match_id) =
+                        repo::active_match_ref(pool, source_id, &obs.source_record_key).await?
                     else {
                         tracing::warn!(
                             source = %job.source_slug,
@@ -580,16 +676,20 @@ async fn process_job(
                     if let Some(rows) = obs.payload.get("quotes").and_then(|v| v.as_array()) {
                         for row in rows {
                             let get_str = |key: &str| {
-                                row.get(key).and_then(|v| v.as_str()).unwrap_or("").to_owned()
+                                row.get(key)
+                                    .and_then(|v| v.as_str())
+                                    .unwrap_or("")
+                                    .to_owned()
                             };
-                            odds.quotes.push(football_ingest::normalized::NormalizedQuote {
-                                bookmaker: get_str("bookmaker"),
-                                market: get_str("market"),
-                                outcome: get_str("outcome"),
-                                line: row.get("line").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                                phase: get_str("phase"),
-                                price: row.get("price").and_then(|v| v.as_f64()).unwrap_or(0.0),
-                            });
+                            odds.quotes
+                                .push(football_ingest::normalized::NormalizedQuote {
+                                    bookmaker: get_str("bookmaker"),
+                                    market: get_str("market"),
+                                    outcome: get_str("outcome"),
+                                    line: row.get("line").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                    phase: get_str("phase"),
+                                    price: row.get("price").and_then(|v| v.as_f64()).unwrap_or(0.0),
+                                });
                         }
                     }
                     football_ingest::canonicalize::write_market_odds(
@@ -607,6 +707,9 @@ async fn process_job(
 
             // A fetch sikeres: a ledger-sor véglegesítése (a kanonikus szakasz
             // hibája már nem a fetch eredménye).
+            if !repo::lease_is_active(pool, lease).await? {
+                return Ok(JobResult::Blocked);
+            }
             repo::update_ledger_outcome(
                 pool,
                 ledger_id,
@@ -622,15 +725,14 @@ async fn process_job(
         // 8–9. Shadow ágban nincs kanonikus írás; live/canary ágban a teljes
         // verification + gate lánc fut, VERSENYENKÉNT (S9). Üres observation-
         // lista legitím nulla-nap → no_data, nem hiba.
-        if policy.mode != SourceMode::Shadow
-            && !observations.is_empty()
-            && job.domain != "markets"
+        if policy.mode != SourceMode::Shadow && !observations.is_empty() && job.domain != "markets"
         {
+            if !repo::lease_is_active(pool, lease).await? {
+                return Ok(JobResult::Blocked);
+            }
             if observations.iter().any(|o| o.aspect == "club_elo") {
-                let elo = football_ingest::normalized::ClubEloDay::from_observations(
-                    &observations,
-                )
-                .context("observationökből club_elo nap")?;
+                let elo = football_ingest::normalized::ClubEloDay::from_observations(&observations)
+                    .context("observationökből club_elo nap")?;
                 let written = Canonicalizer::materialize_elo(pool, &elo).await?;
                 tracing::info!(written, "club_elo pillanatkép materializálva");
             } else {
@@ -639,6 +741,9 @@ async fn process_job(
                 )
                 .context("observationökből normalizált napok")?;
                 for day in &days {
+                    if !repo::lease_is_active(pool, lease).await? {
+                        return Ok(JobResult::Blocked);
+                    }
                     verify_and_publish(pool, day).await?;
                 }
                 tracing::info!(competitions = days.len(), "napi versenyek materializálva");
@@ -646,8 +751,12 @@ async fn process_job(
                 // hogy a forrás verseny-név-variánsai ne hagyjanak duplikátumot
                 // a napi feedben. A túlélő a legrégebben létrehozott sor.
                 if policy.transport == Transport::LocalFile
-                    && let Ok(date) = chrono::NaiveDate::parse_from_str(&job.time_window, "%Y-%m-%d")
+                    && let Ok(date) =
+                        chrono::NaiveDate::parse_from_str(&job.time_window, "%Y-%m-%d")
                 {
+                    if !repo::lease_is_active(pool, lease).await? {
+                        return Ok(JobResult::Blocked);
+                    }
                     match auto_dedupe_day(pool, date).await {
                         Ok((merged, skipped)) => {
                             tracing::info!(%date, merged, skipped, "napi dedupe pass (research)");
@@ -666,33 +775,15 @@ async fn process_job(
         } else {
             CoverageState::Done
         };
-        coverage::set(
-            pool,
-            &job.source_slug,
-            &job.domain,
-            &job.event_type,
-            &job.time_window,
-            coverage_state,
-            job.id,
-        )
-        .await?;
-        scheduler::complete(pool, job.id, JobStatus::Done, None).await?;
-        Ok(JobResult::Processed)
+        if !coverage::set(pool, leased, coverage_state).await? {
+            return Ok(JobResult::Blocked);
+        }
+        finish(pool, leased, JobStatus::Done, None).await
     }
     .await;
     if result.is_err() {
         // Best-effort coverage-failed: ha ez sem megy, a hiba naplózódik.
-        if let Err(cov_err) = coverage::set(
-            pool,
-            &job.source_slug,
-            &job.domain,
-            &job.event_type,
-            &job.time_window,
-            CoverageState::Failed,
-            job.id,
-        )
-        .await
-        {
+        if let Err(cov_err) = coverage::set(pool, leased, CoverageState::Failed).await {
             tracing::error!(job_id = %job.id, error = %cov_err,
                 "tick: a coverage failed állapot rögzítése sem sikerült");
         }
@@ -700,20 +791,68 @@ async fn process_job(
     result
 }
 
+enum DelayDecision {
+    Reserved(Uuid),
+    QuotaBlocked,
+    LeaseLost,
+    RetryAt(DateTime<Utc>),
+}
+
 /// A policy min_delay-ét kivárja a jobon belüli következő kéréshez
-/// (legfeljebb 15 s); utána a kvóta-állapotot adja vissza.
-async fn wait_for_delay(pool: &PgPool, policy: &SourcePolicy) -> Result<quota::QuotaDecision> {
+/// (legfeljebb 15 s); a várakozás alatt is a saját lease-re reserve-ol.
+async fn wait_for_delay(
+    pool: &PgPool,
+    policy: &SourcePolicy,
+    leased: &LeasedJob,
+    request_key: &str,
+) -> Result<DelayDecision> {
     let deadline = tokio::time::Instant::now() + StdDuration::from_secs(15);
     loop {
-        let decision = quota::guard(pool, policy, Utc::now()).await?;
-        if decision != quota::QuotaDecision::DelayBlocked {
-            return Ok(decision);
+        let now = Utc::now();
+        match quota::reserve(pool, &leased.job.source_slug, request_key, &leased.lease).await? {
+            quota::QuotaDecision::Allowed(id) => return Ok(DelayDecision::Reserved(id)),
+            quota::QuotaDecision::QuotaBlocked => return Ok(DelayDecision::QuotaBlocked),
+            quota::QuotaDecision::LeaseLost => return Ok(DelayDecision::LeaseLost),
+            quota::QuotaDecision::DelayBlocked => {}
         }
         if tokio::time::Instant::now() >= deadline {
-            return Ok(decision);
+            let delay_ms = policy.min_delay_ms.max(1_000);
+            let jitter = if policy.jitter_ms > 0 {
+                rand::rng().random_range(0..policy.jitter_ms)
+            } else {
+                0
+            };
+            return Ok(DelayDecision::RetryAt(
+                now + Duration::milliseconds(delay_ms + jitter),
+            ));
         }
         tokio::time::sleep(StdDuration::from_millis(250)).await;
     }
+}
+
+async fn finish(
+    pool: &PgPool,
+    leased: &LeasedJob,
+    status: JobStatus,
+    last_error: Option<&str>,
+) -> Result<JobResult> {
+    if !scheduler::complete(pool, &leased.lease, status, last_error).await? {
+        return Ok(JobResult::Blocked);
+    }
+    Ok(match status {
+        JobStatus::Done => JobResult::Processed,
+        JobStatus::Failed => JobResult::Failed,
+        _ => JobResult::Blocked,
+    })
+}
+
+async fn requeue_for_gate(
+    pool: &PgPool,
+    leased: &LeasedJob,
+    due_at: DateTime<Utc>,
+) -> Result<JobResult> {
+    repo::requeue_leased(pool, &leased.lease, due_at).await?;
+    Ok(JobResult::Blocked)
 }
 
 /// Nem számláló ledger-sor a kapu-blokkokhoz (reserve előtt).
@@ -748,12 +887,18 @@ async fn block_ledger(
 async fn fetch_failure(
     pool: &PgPool,
     policy: &SourcePolicy,
-    job: &FetchJob,
+    leased: &LeasedJob,
     ledger_id: Uuid,
     now: DateTime<Utc>,
     latency_ms: i64,
     err: &FetchError,
+    probe: &mut breaker::ProbeGuard,
 ) -> Result<JobResult> {
+    let job = &leased.job;
+    if !repo::lease_is_active(pool, &leased.lease).await? {
+        probe.release().await?;
+        return Ok(JobResult::Blocked);
+    }
     let retry_after = match err {
         FetchError::RateLimited(retry_after) => *retry_after,
         _ => None,
@@ -780,35 +925,28 @@ async fn fetch_failure(
     )
     .await?;
     if matches!(err, FetchError::HttpStatus(401 | 403)) {
-        breaker::on_auth_failure(pool, policy, now).await?;
+        breaker::on_auth_failure(pool, policy, now, probe.token()).await?;
     } else {
-        breaker::on_failure(pool, policy, now).await?;
+        breaker::on_failure(pool, policy, now, probe.token()).await?;
     }
-    coverage::set(
-        pool,
-        &job.source_slug,
-        &job.domain,
-        &job.event_type,
-        &job.time_window,
-        CoverageState::Failed,
-        job.id,
-    )
-    .await?;
+    probe.complete();
+    if !coverage::set(pool, leased, CoverageState::Failed).await? {
+        return Ok(JobResult::Blocked);
+    }
     if transient {
         let attempts = repo::count_job_fetch_attempts(pool, job.id).await?;
         // A végtelen újrapróbálkozás helyett a job a limit után failed-re
         // zárul (a ledger és a coverage így is rögzíti a kísérleteket).
         if attempts >= MAX_TRANSIENT_ATTEMPTS {
-            scheduler::complete(
+            return finish(
                 pool,
-                job.id,
+                leased,
                 JobStatus::Failed,
                 Some(&format!(
                     "transiens újrapróbálkozás-limit elérve ({attempts} kísérlet): {err}"
                 )),
             )
-            .await?;
-            return Ok(JobResult::Failed);
+            .await;
         }
         let delay = retry_after
             .and_then(|d| Duration::from_std(d).ok())
@@ -818,11 +956,9 @@ async fn fetch_failure(
                     rng.random()
                 })
             });
-        repo::requeue_with_delay(pool, job.id, now + delay).await?;
-        return Ok(JobResult::Blocked);
+        return requeue_for_gate(pool, leased, now + delay).await;
     }
-    scheduler::complete(pool, job.id, JobStatus::Failed, Some(&err.to_string())).await?;
-    Ok(JobResult::Failed)
+    finish(pool, leased, JobStatus::Failed, Some(&err.to_string())).await
 }
 
 /// Megjelenítési név a nyers payloadból — kizárólag akkor, ha a payload
@@ -1322,12 +1458,143 @@ async fn auto_merge_pair(
 #[cfg(test)]
 mod tests {
     use super::{
-        BACKOFF_CAP_SECS, backoff_delay, catchup_source_stale, next_quota_reset,
-        research_refresh_target, stale_slot_job,
+        BACKOFF_CAP_SECS, JobResult, backoff_delay, catchup_source_stale, next_quota_reset, repo,
+        research_refresh_target, run_job_with_heartbeat, scheduler, spawn_heartbeats,
+        stale_slot_job,
     };
-    use chrono::{NaiveDate, TimeZone, Utc};
-    use football_domain::policy::{FetchJob, Transport};
+    use chrono::{DateTime, Duration, NaiveDate, SubsecRound, TimeZone, Utc};
+    use football_domain::policy::{FetchJob, SourceMode, SourcePolicy, Transport};
+    use football_storage::test_support::test_pool;
+    use std::collections::HashMap;
+    use std::sync::{
+        Arc,
+        atomic::{AtomicBool, Ordering},
+    };
+    use std::time::Duration as StdDuration;
     use uuid::Uuid;
+
+    struct CancelOnDrop(Arc<AtomicBool>);
+
+    impl Drop for CancelOnDrop {
+        fn drop(&mut self) {
+            self.0.store(true, Ordering::SeqCst);
+        }
+    }
+
+    #[tokio::test]
+    async fn heartbeat_loss_cancels_job_processing() {
+        let cancelled = Arc::new(AtomicBool::new(false));
+        let guard_cancelled = Arc::clone(&cancelled);
+        let process = async move {
+            let _guard = CancelOnDrop(guard_cancelled);
+            std::future::pending::<anyhow::Result<JobResult>>().await
+        };
+        let mut heartbeat = tokio::spawn(async {
+            tokio::task::yield_now().await;
+            false
+        });
+
+        let result = run_job_with_heartbeat(&mut heartbeat, process)
+            .await
+            .unwrap();
+
+        assert!(matches!(result, JobResult::Blocked));
+        assert!(
+            cancelled.load(Ordering::SeqCst),
+            "a heartbeatvesztésnek azonnal le kell állítania a feldolgozást"
+        );
+    }
+
+    #[tokio::test]
+    async fn completed_job_is_not_overwritten_by_late_heartbeat_failure() {
+        let mut heartbeat = tokio::spawn(async { false });
+
+        let result = run_job_with_heartbeat(&mut heartbeat, async { Ok(JobResult::Processed) })
+            .await
+            .unwrap();
+
+        assert!(matches!(result, JobResult::Processed));
+        assert!(!heartbeat.await.unwrap());
+    }
+
+    #[tokio::test]
+    async fn every_claimed_job_gets_an_independent_heartbeat() {
+        let pool = test_pool().await;
+        let policy = SourcePolicy {
+            source_slug: "multi-heartbeat".into(),
+            transport: Transport::Fixture,
+            mode: SourceMode::Shadow,
+            daily_budget: 100,
+            min_delay_ms: 0,
+            jitter_ms: 0,
+            breaker_threshold: 3,
+            breaker_cooldown_secs: 60,
+            adapter_version: "1.0".into(),
+            parser_version: "1.0".into(),
+            domains: vec!["match".into()],
+            events: vec![],
+            enabled: true,
+            max_bytes: 5_242_880,
+        };
+        repo::upsert_policy(&pool, &policy).await.unwrap();
+        let now = Utc::now().trunc_subsecs(6);
+        for entity_key in ["first", "second"] {
+            repo::insert_job(
+                &pool,
+                &repo::NewJob {
+                    source_slug: policy.source_slug.clone(),
+                    domain: "match".into(),
+                    entity_key: entity_key.into(),
+                    event_type: "discovery".into(),
+                    time_window: now.date_naive().to_string(),
+                    due_at: now - Duration::minutes(1),
+                    priority: 0,
+                },
+            )
+            .await
+            .unwrap();
+        }
+        let jobs = scheduler::claim(&pool, Uuid::now_v7(), 60, 10)
+            .await
+            .unwrap();
+        assert_eq!(jobs.len(), 2);
+        let before: HashMap<Uuid, DateTime<Utc>> =
+            sqlx::query_as("SELECT id, leased_until FROM ops.job WHERE status='leased'")
+                .fetch_all(&pool)
+                .await
+                .unwrap()
+                .into_iter()
+                .collect();
+        let mut heartbeats = spawn_heartbeats(&pool, &jobs, StdDuration::from_millis(10), 60);
+
+        tokio::time::timeout(StdDuration::from_secs(2), async {
+            loop {
+                let current: HashMap<Uuid, DateTime<Utc>> =
+                    sqlx::query_as("SELECT id, leased_until FROM ops.job WHERE status='leased'")
+                        .fetch_all(&pool)
+                        .await
+                        .unwrap()
+                        .into_iter()
+                        .collect();
+                if jobs.iter().all(|leased| {
+                    current
+                        .get(&leased.job.id)
+                        .is_some_and(|until| *until > before[&leased.job.id])
+                }) {
+                    break;
+                }
+                tokio::time::sleep(StdDuration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("minden claimelt lease-nek időben kell heartbeatelnie");
+
+        for item in &mut heartbeats {
+            let (stop_tx, heartbeat) = item.take().unwrap();
+            stop_tx.send(true).unwrap();
+            assert!(heartbeat.await.unwrap());
+        }
+    }
 
     /// S139: a 07:31-es job nem olvashatja a 07:38-as frissítés előtti fájlt;
     /// 07:46-kor viszont már igen. Hiányzó fájl és tartósan elavult forrás
