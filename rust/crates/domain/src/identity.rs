@@ -1077,6 +1077,42 @@ mod cup_name_tests {
     }
 }
 
+/// Megjelenítési név tisztítása a forrásból jövő névhez.
+///
+/// A nyers forrásnevek néha vezérlő- vagy formázókaraktert tartalmaznak (mért
+/// eset: form feed a szó közepén). Ezek a megjelenítést és a sor-alapú
+/// exportokat is elrontják, ezért itt kivágjuk őket, és a whitespace-t
+/// egyetlen szóközre vonjuk össze.
+pub fn sanitize_display_name(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut last_space = false;
+    for ch in raw.chars() {
+        if matches!(
+            ch,
+            '\n' | '\r' | '\t' | '\u{000b}' | '\u{2028}' | '\u{2029}'
+        ) {
+            if !out.is_empty() && !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+            continue;
+        }
+        if ch.is_control() || ch == '\u{feff}' {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !out.is_empty() && !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+            continue;
+        }
+        out.push(ch);
+        last_space = false;
+    }
+    out.trim().to_string()
+}
+
 /// Helyettesítő/placeholder csapatnév vagy meccs-sor (NEM valós csapat):
 /// `4th ranked`, `5th ranked`, `TBD Home`, `TBD Away`, `TBD`, `to be determined`,
 /// `winner of ...`, `loser of ...`, `winner/loser of ...`, `winner / loser of ...`.
