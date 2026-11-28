@@ -134,7 +134,10 @@ public struct InsightInjuries: Codable, Equatable, Sendable {
         if let list = try? container.decode([MatchInjury].self) {
             items = list
         } else if let sides = try? container.decode([String: [MatchInjury]].self) {
-            items = (sides["home"] ?? []) + (sides["away"] ?? [])
+            // S222: a research oldalanként bont, a DTO pedig egy listát hordoz —
+            // az oldalt megőrizzük, hogy a panel két csapatra tudja mutatni.
+            items = (sides["home"] ?? []).map { $0.with(side: "home") }
+                + (sides["away"] ?? []).map { $0.with(side: "away") }
         } else {
             items = []
         }
@@ -151,11 +154,36 @@ public struct MatchInjury: Codable, Equatable, Sendable {
     public let name: String?
     public let type: String?
     public let expectedReturn: String?
+    /// `"home" | "away"`, ha a forrás oldalanként adta meg.
+    public let side: String?
 
     enum CodingKeys: String, CodingKey {
         case playerId = "player_id"
-        case name, type
+        case name, type, side
         case expectedReturn = "expected_return"
+    }
+
+    public init(playerId: Int?, name: String?, type: String?,
+                expectedReturn: String?, side: String?) {
+        self.playerId = playerId
+        self.name = name
+        self.type = type
+        self.expectedReturn = expectedReturn
+        self.side = side
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        playerId = try c.decodeIfPresent(Int.self, forKey: .playerId)
+        name = try c.decodeIfPresent(String.self, forKey: .name)
+        type = try c.decodeIfPresent(String.self, forKey: .type)
+        expectedReturn = try c.decodeIfPresent(String.self, forKey: .expectedReturn)
+        side = try c.decodeIfPresent(String.self, forKey: .side)
+    }
+
+    public func with(side newSide: String) -> MatchInjury {
+        MatchInjury(playerId: playerId, name: name, type: type,
+                    expectedReturn: expectedReturn, side: newSide)
     }
 }
 
