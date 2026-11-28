@@ -962,6 +962,77 @@ app unit 101/0, UI **34/34**, `daily-check` ZÖLD, `integrity` OK, `git diff --c
       válnak; a 0032 migrácios sor önmagában nem törölhető visszafordítás
       helyett.
 
+## S217 — Külső források alapján végzett adatkorrekciók
+
+- [x] **Döntés:** a felhasználó engedélyezte a teljes korrekciót (dátumok,
+    státuszok, hiányzó meccsek letöltése) auditlánccal.
+- [x] **Külső bizonyíték:** `docs/operations/2026-11-27-data-bug-audit.md` 4. szakasza.
+  - Paraguay: az ESPN ugyanazzal a játékID-vel 11-27/11-28-ra tünteti fel a
+    három meccset, amelyek nálunk 11-25-ön `scheduled`-ek maradtak.
+  - Ciprus-kupa: a CFA hivatalos programja szerint a nyolc nyolcaddöntő
+    12-09 és 2027-01-27 között van — a 11-25-i dátum a research feedben
+    placeholder volt („legkorábban ekkor kezdődhetnek").
+  - Holland 17. forduló: a Voetbalkrant pontosan az öt elhalasztott és három
+    lejátszott meccset mutatja, aminek megfelel a DB; a két 11-29-i meccs
+    azért hiányzott, mert nem volt 11-29-i napi JSON.
+- [x] **Végrehajtás:** `scripts/corrections-2026-11-27.sql` — 6 elavult
+    paraguayi sor canceled, 8 ciprusi kickoff javítva, Emmen–Helmond
+    postponed; minden sorhoz `ops.audit_event` (**15** event). Újrafuttatása
+    idempotens. A 11-29-i research feed `scripts/research-sync.sh 2026-11-29`
+    segítségével letöltve (2,1 MB) és feldolgozva — a két hiányzó holland
+    meccs most a megfelelő adatcsatornából származik. Az új feed által
+    hozott 2 paraguayi placeholder duplikátum a meglévő
+    `duplicates-resolve` paranccsal rendezve (2 sor, audit event).
+- [x] **Kapu:** a `fetch_day` és `fetch_day_gaps` most kiszűri a `canceled`
+    sorokat (korábban a leállított meccsek még megjelentek az API-ban).
+    `integrity --from 2026-11-25 --to 2026-11-29`: duplikátum 0,
+    `verdict: OK — de ADATHIÁNY`; `daily-check` **EXIT=0 / ZÖLD**.
+    Workspace teszt 0 failed, clippy 0, fmt 0, build OK; új daemon telepítve,
+    `/v1/health` OK. API: 11-25-en 0 canceled sor, 11-27-n 1 paraguayi meccs,
+    11-29-en 2 holland meccs.
+- [x] **Migráció:** a `feat/ops-triage-console` ág 0032-es migrációja
+    (capture request_key index) bekerült erre az ágra is — a dev DB már
+    alkalmazta, ezért a régi bináris nem tudott indítani. Forrás és indok
+    rögzítve; másik ág munkáját nem írtuk át.
+- [ ] **Nem ellenőrzött:** a javított ciprusi időpontokat a UI-ban nem
+    néztük meg (jövőbeli meccsek, nincs AX/képi teszt); a researchben továbbra
+    is 2876 függő review van (a 11-29-i sync növelte meg).
+
+### Visszaállás (S217)
+
+- A `scripts/corrections-2026-11-27.sql` minden UPDATE-je audit eventtel
+    írt; az `ops.audit_event` `detail` mezője tartalmazza a régi értékeket.
+    A `git revert` a kódot állítja vissza, az adatkorrekció az auditból
+    visszafordítható.
+
+## S219 — Élő percek: a research-betöltés újra működik
+
+- [x] **Jelzés:** a Győr–Debrecen kártyája 42'-t mutatott, miközben a meccs
+    később járt; a német meccsek rendben voltak. A kliens óraszámítása nem
+    volt hibás — a `minute` közvetlenül a research obszervációból jön.
+- [x] **Gyökérok:** a 0032-es migráció eltörölte a
+    `raw.capture (source_id, request_key)` egyedi kényszert, de a worker és a
+    fixture-adapter még `ON CONFLICT (source_id, request_key)`-t használt —
+    ezért minden research job a `capture beszúrás` lépésben failed, és az élő
+    adat a 20:24-i snapshoton ragadt. A research JSON közben már 88'-t tartalmazott.
+- [x] **Javítás:** a capture INSERT nem hivatkozik törölt kényszerre; a
+    felhasznált capture a legfrissebb `received_at` szerint választódik
+    (a migráció szándékának megfelelően). Ugyanez a fixture-adapterben.
+    Storage-teszt frissítve: artifact dedup, capture-ek száma 3, legújabb nyer.
+- [x] **Mérés:** a failed job újraütemezése után Győr–Debrecen
+    **42' → 88'**; a 11-27-i API 47 élő meccsére **0 perc-, 0 státusz- és
+    0 eredményeltérés** a research JSON-hoz képest. `ops.job`: done 71,
+    failed 0. Workspace teszt 0 failed, clippy 0, fmt 0, build OK; daemon
+    újratelepítve, health OK. Részletek: `docs/operations/2026-11-27-data-bug-audit.md` 5. szakasz.
+- [ ] **Nyitott:** a `daily-check` csak az előző nap failed jobjait nézte,
+    ezért zöld maradt a 11-27-i hibás betöltés mellett — a job-ellenőrzést
+    minden napra kell terjeszteni (külön szelet).
+
+### Visszaállás (S219)
+
+- `git revert` a két capture-javításra; a 0032-es migráció visszaállítása
+    külön döntés (az új capture-ek miatt nem önmagában visszafordítható).
+
 ## Következő döntési pont
 
 - A predikció shadowban marad; nyitva: a 3 duplikátumcsoport adattisztításának
