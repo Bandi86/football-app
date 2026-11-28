@@ -11,6 +11,7 @@ final class FootballAppUITests: XCTestCase {
     private static let loadedPort: UInt16 = 18080
     private static let emptyPort: UInt16 = 18081
     private static let partialPort: UInt16 = 18082
+    private static let clockPort: UInt16 = 18083
 
     override func setUpWithError() throws {
         continueAfterFailure = false
@@ -82,6 +83,27 @@ final class FootballAppUITests: XCTestCase {
                         "a hiány-szűrők ne ismétlődjenek meg második sorban")
     }
 
+    func testEstimatedClockReplacesKickoffAndSpeaksLiveHalftimeAndQuality() throws {
+        let app = try launch(port: Self.clockPort)
+
+        let live = element("match.card.EEEEEEEE-EEEE-EEEE-EEEE-EEEEEEEEEEEE", in: app)
+        XCTAssertTrue(live.waitForExistence(timeout: 30), "a becsült órás nap nem töltődött be")
+        XCTAssertNotNil(live.label.range(of: #"becsült \d{1,2}\. perc"#, options: .regularExpression), live.label)
+        XCTAssertTrue(live.label.contains("Élő"), live.label)
+        XCTAssertNil(live.label.range(of: #"\d{2}:\d{2}"#, options: .regularExpression), live.label)
+        XCTAssertTrue(live.label.contains("Ellenőrzött publikáció"), live.label)
+
+        let halftime = element("match.card.FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", in: app)
+        XCTAssertTrue(halftime.waitForExistence(timeout: 10), "a félidős kártya hiányzik")
+        XCTAssertTrue(halftime.label.contains("becsült félidő"), halftime.label)
+        XCTAssertTrue(halftime.label.contains("Félidő"), halftime.label)
+
+        let upcoming = element("match.card.99999999-9999-9999-9999-999999999999", in: app)
+        XCTAssertTrue(upcoming.waitForExistence(timeout: 10), "a jövőbeli kártya hiányzik")
+        XCTAssertTrue(upcoming.label.contains("Ütemezett"), upcoming.label)
+        XCTAssertFalse(upcoming.label.contains("becsült"), upcoming.label)
+    }
+
     // MARK: - Részleges / bizonytalan adat
 
     /// A hiányzó eredményt és a publikációs minőségi állapotot minden esetben
@@ -124,16 +146,16 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(element("match.card.11111111-1111-1111-1111-111111111111", in: app)
             .waitForExistence(timeout: 30), "a nap nem töltődött be")
 
-        let sortMenu = element("filter.sort", in: app)
+        let sortMenu = app.menuButtons["filter.sort"]
         XCTAssertTrue(sortMenu.waitForExistence(timeout: 10), "a rendezési menü hiányzik")
-        XCTAssertEqual(sortMenu.label, "Kiemelt ligák")
+        XCTAssertEqual(sortMenu.title, "Kiemelt ligák")
 
         sortMenu.click()
         for title in ["Kiemelt ligák", "Ország A–Z", "Versenynév A–Z"] {
             XCTAssertTrue(app.menuItems[title].exists, "hiányzó rendezési mód: \(title)")
         }
         app.menuItems["Ország A–Z"].click()
-        XCTAssertEqual(sortMenu.label, "Ország A–Z")
+        XCTAssertEqual(sortMenu.title, "Ország A–Z")
     }
 
     func testEmptyDayShowsEmptyState() throws {
@@ -402,6 +424,7 @@ final class FootballAppUITests: XCTestCase {
             app.launchEnvironment["FOOTBALL_UI_PLAYER_ID"] = playerID
         }
         app.launch()
+        app.activate()
         return app
     }
 

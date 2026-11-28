@@ -135,10 +135,11 @@ final class MatchCardModelTests: XCTestCase {
     /// Közvetlen kártyaépítés az időfüggő állapotokhoz: a napi feed nem hoz
     /// `minute` mezőt, ezért a perc-kijelzést így tudjuk determinisztikusan
     /// vizsgálni.
-    private func makeCard(status: String, kickoffAt: Date, minute: Int? = nil) -> MatchCardModel {
+    private func makeCard(status: String, kickoffAt: Date, minute: Int? = nil,
+                          kickoffPrecision: String = "exact") -> MatchCardModel {
         MatchCardModel(
             id: "test-card", home: "A", away: "B", kickoffAt: kickoffAt,
-            dayLabel: "nov. 20.", time: "18:00", kickoffPrecision: "exact",
+            dayLabel: "nov. 20.", time: "18:00", kickoffPrecision: kickoffPrecision,
             roundLabel: nil, status: status, publishState: .provisionalPublish,
             homeScore: 1, awayScore: 0, homeHt: nil, awayHt: nil, homeEt: nil, awayEt: nil,
             homePens: nil, awayPens: nil, minute: minute, odds: nil, markets: 0,
@@ -147,15 +148,106 @@ final class MatchCardModelTests: XCTestCase {
         )
     }
 
+    func testEstimatedClockShowsFirstHalfMinuteAfterKickoff() {
+        let kickoff = utcDate(2026, 11, 21, 12, 0)
+        let card = makeCard(status: "scheduled", kickoffAt: kickoff)
+
+        XCTAssertEqual(card.clock(at: kickoff.addingTimeInterval(10 * 60))?.text, "10'")
+        XCTAssertEqual(card.clock(at: kickoff.addingTimeInterval(10 * 60))?.isEstimated, true)
+    }
+
+    func testEstimatedClockCoversKickoffHalftimeSecondHalfAndExpiryBoundaries() {
+        let kickoff = utcDate(2026, 11, 21, 12, 0)
+        let card = makeCard(status: "scheduled", kickoffAt: kickoff)
+        let cases: [(seconds: Int, expected: String?)] = [
+            (-1, nil),
+            (0, "0'"),
+            (44 * 60 + 59, "44'"),
+            (45 * 60, "HT"),
+            (59 * 60 + 59, "HT"),
+            (60 * 60, "45'"),
+            (104 * 60 + 59, "89'"),
+            (105 * 60, "90+"),
+            (179 * 60 + 59, "90+"),
+            (180 * 60, nil),
+        ]
+
+        for testCase in cases {
+            XCTAssertEqual(
+                card.clock(at: kickoff.addingTimeInterval(TimeInterval(testCase.seconds)))?.text,
+                testCase.expected,
+                "a kezdés után \(testCase.seconds) másodpercnél hibós a becsült óra"
+            )
+        }
+    }
+
+    func testBackendHalftimeStatusShowsHTThroughoutTheClockWindow() {
+        let kickoff = utcDate(2026, 11, 21, 12, 0)
+        let card = makeCard(status: "halftime", kickoffAt: kickoff)
+
+        XCTAssertEqual(card.clock(at: kickoff.addingTimeInterval(50 * 60))?.text, "HT")
+        XCTAssertEqual(card.clock(at: kickoff.addingTimeInterval(179 * 60))?.text, "HT")
+        XCTAssertNil(card.clock(at: kickoff.addingTimeInterval(180 * 60)))
+    }
+
+    func testReportedMinuteOverridesEstimatedClockOnlyInsideClockWindow() {
+        let kickoff = utcDate(2026, 11, 21, 12, 0)
+        let card = makeCard(status: "live", kickoffAt: kickoff, minute: 67)
+        let clock = card.clock(at: kickoff.addingTimeInterval(10 * 60))
+
+        XCTAssertEqual(clock?.text, "67'")
+        XCTAssertEqual(clock?.isEstimated, false)
+        XCTAssertEqual(card.clock(at: kickoff.addingTimeInterval(179 * 60))?.text, "67'")
+        XCTAssertNil(card.clock(at: kickoff.addingTimeInterval(180 * 60)))
+        XCTAssertNil(card.clock(at: kickoff.addingTimeInterval(-1)))
+    }
+
+    func testEstimatedClockOnlyAppliesToOpenMatchesWithExactKickoff() {
+        let kickoff = utcDate(2026, 11, 21, 12, 0)
+        let now = kickoff.addingTimeInterval(10 * 60)
+
+        for status in ["scheduled", "confirmed", "live"] {
+            XCTAssertEqual(makeCard(status: status, kickoffAt: kickoff).clock(at: now)?.text, "10'")
+        }
+        for status in ["finished", "awarded", "postponed", "canceled", "abandoned"] {
+            XCTAssertNil(makeCard(status: status, kickoffAt: kickoff).clock(at: now), status)
+        }
+        XCTAssertNil(makeCard(status: "scheduled", kickoffAt: kickoff,
+                              kickoffPrecision: "date_only").clock(at: now))
+    }
+
+    func testEstimatedClockDeterminesSpokenAndVisibleMatchPhase() {
+        let now = utcDate(2026, 11, 21, 12, 0)
+        let firstHalf = makeCard(status: "scheduled",
+                                 kickoffAt: now.addingTimeInterval(-10 * 60))
+        XCTAssertEqual(firstHalf.displayStatus(at: now), "live")
+        XCTAssertEqual(firstHalf.phaseLabel(at: now), "ÉLŐ")
+
+        let halftime = makeCard(status: "scheduled",
+                                kickoffAt: now.addingTimeInterval(-50 * 60))
+        XCTAssertEqual(halftime.displayStatus(at: now), "halftime")
+        XCTAssertEqual(halftime.phaseLabel(at: now), "FÉLIDŐ")
+
+        let secondHalf = makeCard(status: "scheduled",
+                                  kickoffAt: now.addingTimeInterval(-80 * 60))
+        XCTAssertEqual(secondHalf.displayStatus(at: now), "live")
+        XCTAssertEqual(secondHalf.phaseLabel(at: now), "ÉLŐ")
+
+        let expired = makeCard(status: "scheduled",
+                               kickoffAt: now.addingTimeInterval(-181 * 60))
+        XCTAssertEqual(expired.displayStatus(at: now), "scheduled")
+        XCTAssertNil(expired.phaseLabel(at: now))
+    }
+
     func testLiveCardShowsLivePhaseAndRunningScore() {
+        let now = Date()
         let card = makeCard(status: "live",
-                            kickoffAt: Date().addingTimeInterval(-1 * 60 * 60),
+                            kickoffAt: now.addingTimeInterval(-1 * 60 * 60),
                             minute: 34)
-        XCTAssertTrue(card.isLive)
         XCTAssertFalse(card.isFinished)
-        XCTAssertEqual(card.phaseLabel, "ÉLŐ")
-        XCTAssertEqual(card.minuteText, "34'")
-        XCTAssertEqual(card.displayStatus, "live")
+        XCTAssertEqual(card.phaseLabel(at: now), "ÉLŐ")
+        XCTAssertEqual(card.clock(at: now), MatchCardModel.ClockDisplay(text: "34'", isEstimated: false))
+        XCTAssertEqual(card.displayStatus(at: now), "live")
         XCTAssertEqual(card.scoreText, "1 – 0")
     }
 
@@ -165,9 +257,8 @@ final class MatchCardModelTests: XCTestCase {
         let card = makeCard(status: "live",
                             kickoffAt: Date().addingTimeInterval(-7 * 60 * 60),
                             minute: 87)
-        XCTAssertFalse(card.isLive)
         XCTAssertNil(card.phaseLabel)
-        XCTAssertNil(card.minuteText)
+        XCTAssertNil(card.clock(at: Date()))
         // A felolvasott állapot sem „Élő", hanem a szokásos nem-élő kijelzés.
         XCTAssertEqual(card.displayStatus, "scheduled")
         XCTAssertFalse(card.time.isEmpty)

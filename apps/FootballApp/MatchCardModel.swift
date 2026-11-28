@@ -34,6 +34,11 @@ struct OddsPill: Identifiable, Equatable {
 
 /// A kártya display-modellje: valós API-adatból és mintaadatból is építhető.
 struct MatchCardModel: Identifiable {
+    struct ClockDisplay: Equatable {
+        let text: String
+        let isEstimated: Bool
+    }
+
     let id: String
     let home: String
     let away: String
@@ -144,29 +149,33 @@ struct MatchCardModel: Identifiable {
     /// A kártya eredmény-oszlopa: hiányzó eredménynél „–", soha nem 0–0.
     var scoreText: String { finalScore?.text ?? "–" }
 
-    /// Ténylegesen élő: a státusz élő/félidős, és a kezdés óta legfeljebb
-    /// `liveWindow` telt el. Az ennél régebbi „élő" sor a backend elavult
-    /// státusza, ilyenkor a kártya a szokásos kezdés/állapot kijelzést mutatja.
-    var isLive: Bool { Self.isLiveNow(status: status, kickoffAt: kickoffAt, now: Date()) }
-
     var isFinished: Bool { ["finished", "awarded"].contains(status) }
 
-    /// A kezdés alatti kis állapotjelzés („ÉLŐ" / „FT"); egyébként nincs.
+    /// A kezdés alatti kis állapotjelzés („ÉLŐ" / „FÉLIDŐ" / „FT"); egyébként nincs.
     /// Elavult `live` státusznál nem írunk „ÉLŐ"-t.
-    var phaseLabel: String? {
-        if isLive { return "ÉLŐ" }
+    var phaseLabel: String? { phaseLabel(at: Date()) }
+
+    func phaseLabel(at now: Date) -> String? {
+        if let clock = clock(at: now) {
+            return clock.text == "HT" ? "FÉLIDŐ" : "ÉLŐ"
+        }
         if isFinished { return "FT" }
         return nil
     }
 
-    /// Az élő minutaszám; csak ténylegesen élő meccsnél jelenik meg.
-    var minuteText: String? { isLive ? minute.map { "\($0)'" } : nil }
+    /// A kijelzett állapot: a becsült óra aktív időszakában a kártya élőként
+    /// szól, félidőnként félidősként. Elavult `live`/`halftime` státusznál a
+    /// szokásos, nem-élő kezdés-kijelzés marad.
+    var displayStatus: String { displayStatus(at: Date()) }
 
-    /// A kijelzett állapot: elavult `live`/`halftime` státusznál a kártya a
-    /// szokásos, nem-élő kezdés-kijelzést mutatja, így a felolvasott címke sem
-    /// mondhat „Élő"-t — ilyenkor „Ütemezett"-ként olvassuk fel.
-    var displayStatus: String {
-        if ["live", "halftime"].contains(status) && !isLive { return "scheduled" }
+    func displayStatus(at now: Date) -> String {
+        if let clock = clock(at: now) {
+            return clock.text == "HT" ? "halftime" : "live"
+        }
+        if ["live", "halftime"].contains(status),
+           !Self.isLiveNow(status: status, kickoffAt: kickoffAt, now: now) {
+            return "scheduled"
+        }
         return status
     }
 
@@ -175,6 +184,28 @@ struct MatchCardModel: Identifiable {
     var hasExactKickoff: Bool { kickoffPrecision != "date_only" }
 
     var timeDisplay: String { hasExactKickoff ? time : "" }
+
+    func clock(at now: Date) -> ClockDisplay? {
+        let elapsed = now.timeIntervalSince(kickoffAt)
+        guard elapsed >= 0, elapsed < Self.openPastThreshold else { return nil }
+        if status == "halftime", hasExactKickoff {
+            return ClockDisplay(text: "HT", isEstimated: true)
+        }
+        if status == "live", let minute {
+            return ClockDisplay(text: "\(minute)'", isEstimated: false)
+        }
+        guard hasExactKickoff, Self.openStatuses.contains(status) else { return nil }
+        if elapsed < 45 * 60 {
+            return ClockDisplay(text: "\(Int(elapsed / 60))'", isEstimated: true)
+        }
+        if elapsed < 60 * 60 {
+            return ClockDisplay(text: "HT", isEstimated: true)
+        }
+        if elapsed < 105 * 60 {
+            return ClockDisplay(text: "\(Int(elapsed / 60) - 15)'", isEstimated: true)
+        }
+        return ClockDisplay(text: "90+", isEstimated: true)
+    }
 
     /// A kezdés-oszlop második sora, ha nincs pontos idő.
     var kickoffNote: String? { hasExactKickoff ? nil : "időpont egyeztetés alatt" }

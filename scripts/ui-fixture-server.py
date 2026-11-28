@@ -11,6 +11,21 @@ import http.server
 import json
 import sys
 import threading
+from datetime import datetime, timedelta, timezone
+from zoneinfo import ZoneInfo
+
+
+def relative_day_payload(payload: bytes) -> bytes:
+    document = json.loads(payload)
+    now = datetime.now(timezone.utc)
+    for match in document["matches"]:
+        offset = match.pop("kickoff_offset_seconds", None)
+        if offset is not None:
+            kickoff = now + timedelta(seconds=offset)
+            match["kickoff_at"] = kickoff.isoformat(timespec="seconds").replace("+00:00", "Z")
+    document["date"] = datetime.now(ZoneInfo("Europe/Budapest")).date().isoformat()
+    document["refreshed_at"] = now.isoformat(timespec="seconds").replace("+00:00", "Z")
+    return json.dumps(document, ensure_ascii=False, separators=(",", ":")).encode("utf-8")
 
 
 def main() -> int:
@@ -20,6 +35,8 @@ def main() -> int:
     parser.add_argument("--detail-fixture", help="opcionális meccs-részletező JSON")
     parser.add_argument("--search-fixture", help="opcionális globális keresési JSON")
     parser.add_argument("--player-fixture", help="opcionális játékosadatlap JSON")
+    parser.add_argument("--relative-kickoffs", action="store_true",
+                        help="a fixture kickoff_offset_seconds értékeit a kérés időpontjához igazítja")
     args = parser.parse_args()
 
     with open(args.fixture, "rb") as handle:
@@ -49,7 +66,8 @@ def main() -> int:
 
         def do_GET(self):  # noqa: N802 - http.server API
             if self.path.startswith("/v1/day/"):
-                body, status = payload, 200
+                body = relative_day_payload(payload) if args.relative_kickoffs else payload
+                status = 200
             elif self.path.startswith("/v1/match/") and detail_payload is not None:
                 body, status = detail_payload, 200
             elif self.path.startswith("/v1/search") and search_payload is not None:

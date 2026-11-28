@@ -202,7 +202,7 @@
 - [x] **10-15**: 157 detail → 101 insight / 61 játékos / 68 258 stat, integrity OK.
 - [x] **10-14**: 154 detail → 121 insight / 184 játékos / 43 308 stat, integrity OK.
 - [ ] 10-13 és korábbi napok sorban, napi kapuval (ma 10-01-ig).
-- [ ] **Döntés (user)**: ma **2026-10-01-ig** haladunk, ott szünet; **szeptembert holnap folytatjuk** (cél至 augusztus 1, a 26-27 szezon kezdete).
+- [ ] **Döntés (user)**: ma **2026-10-01-ig** haladunk, ott szünet; **szeptembert holnap folytatjuk** (cél: augusztus 1, a 26–27. szezon kezdete).
 
 ## S121 — Felhasználói észrevételek: verseny-besorolások
 
@@ -263,4 +263,70 @@ A SOAP (soccerway) tiltás ellenére a tiltás **előtt** betöltött soccerway-
 - [x] **Champions League logó gyökere**: az API (`/v1/day`, `/v1/competitions`) már hivatkozott a logóra (`/v1/asset/assets/c1/e2/...webp`), de a végpont **HTTP 404**-t adott — a tényleges bájtok a repo `data/raw/assets/` alatt voltak, miközben a daemon a `~/Library/Application Support/FootballAppV2/agent/data/raw/assets/` könyvtárból olvas (`DATA_DIR` a `run.sh`-ben). **1077 asset fájl hiányzott** az agent könyvtárból (4056 → 5136) — `rsync`-vel átmásolva. Az asset URL most **HTTP 200, image/webp**; a Versenyek oldalon a `🏳️` fallback eltűnt.
 - [x] **FC Porto / FC Porto U21 logó**: a külön `Porto` entitásnak volt v1-megapack logója (`assets/7c/3a/...webp`), de az `FC Porto` (01a1fc05-055b…) és `FC Porto U21` (01a1f823-968e…) entitásoknak nem. Asset-másolással (nem entitás-összevonással) hozzárendelve ugyanazzal a `storage_key`-el, `ops.audit_event`-tel auditálva. Az API-n mindkét meccsen `logo: True` (Champions League: Feyenoord–FC Porto; Premier League International Cup: Ipswich U21–FC Porto U21).
 - [ ] Megjegyzés: a jövőbeni asset-importoknál a `DATA_DIR`-et az agent könyvtárára kell beállítani (vagy a bájtokat oda másolni), különben újra 404 lesz. Külön szelet/üzemeltetési javítás.
+
+## Frontend — becsült meccsóra a napi listán
+
+Branch: `feat/estimated-match-clock`; külön worktree: `/Users/susleczandras/Documents/Code/football-app-v2-estimated-match-clock`. Backend, adatbázis, daemon és ingest nem változott.
+
+### Változás
+
+- [x] Pontos kezdésű `scheduled`, `confirmed`, `live` vagy `halftime` meccsnél a kezdés után a kezdésoszlop a kezdési időpont helyett becsült percet mutat: `0'`–`44'`, 15 valós percig `HT`, majd `45'`–`89'`, végül `90+`.
+- [x] A becslés legfeljebb a kezdés után 3 óráig él; ezután visszatér a szokásos időpont és állapotjelzés. A háromórás korlát a tényleges perc megjelenítésére is érvényes, jövőbeli perces `live` rekord sem mutat órát. Lezárt, elhalasztott, törölt és `date_only` meccs nem kap becslést.
+- [x] Backend `halftime` státusz mindig HT a becslési ablakban; tényleges percszám, ha elérhető, felülírja a becslést.
+- [x] A perc mellett „becsült” minősítés, a fázis sorban `ÉLŐ`/`FÉLIDŐ`; a szűrők és csoportosítás nem változnak.
+- [x] Egyetlen lista-szintű 30 másodperces időzítő frissíti a kártyákat.
+- [x] VoiceOver: nap után becsült/valós perc, magyar HT és `90+` = „90. perc vagy ráadás”; óra esetén a kezdési időpont nem kerül a címkébe.
+- [x] Determinisztikus, kérésidőponthoz igazított UI-fixture és XCUITest a valódi kártyakimenetre; a tester app indítás után explicit aktiválást kap, hogy másik futó app-példány ne zavarja a betöltést.
+
+Érintett fájlok: `MatchCardModel.swift`, `MatchListView.swift`, `AccessibilityLabels.swift`, a hozzájuk tartozó modell-/Core-tesztek, `FootballAppUITests.swift`, `scripts/ui-fixture-server.py`, `scripts/run-ui-tests.sh`, `tests/fixtures/ui/clock-day.json`.
+
+### Futott ellenőrzések
+
+- [x] `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test --package-path apps/FootballAppCore` (záró újrafuttatás 16:25): **128 Swift Testing + 2 XCTest = 130/130**, 0 failure.
+- [x] `./scripts/run-ui-tests.sh` (záró újrafuttatás 16:25–16:27): app unit **83/83**, UI **12/12**, mindkettő 0 failure; a UI-szett **97,375 másodperc**.
+- [x] `PYTHONPYCACHEPREFIX=/tmp/football-clock-pycache python3 -m py_compile scripts/ui-fixture-server.py`: exit 0.
+- [x] `bash -n scripts/run-ui-tests.sh`: exit 0.
+- [x] `git diff --check`: exit 0.
+- [x] A 10 módosított/új fájl CJK-karakter-vizsgálata a záró állapotban: 0 találat; a magyar óra- és VoiceOver-szövegek visszaolvasva.
+- [x] Valódi macOS ablak: `12'` + „becsült” + Élő; HT + „becsült” + Félidő; jövőbeli meccsnél valódi kezdés és Ütemezett. 30 másodperc után `12'` → `13'`, a HT változatlan. AX-címkék tartalmazzák a „becsült 12. perc”/„becsült félidő” minősítést és a publikációs állapotot.
+- [x] A rendezés-menü tesztje a valódi macOS AX-attribútum (`MenuButton.title`) szerint javított, production kód nem változott.
+- [x] A review után a célzott clock UI-teszt tisztás környezetben **1/1**, majd szándékosan versenytárs app-példány mellett is **1/1** zöld; a teljes UI-sett újra **12/12**.
+
+### Blokkoló alapkapu
+
+- [x] `./scripts/db-check.sh` a fő checkout `.env`-jének csak olvasó használatával (15:39-kor): `football_v2_dev` **OK** (54 tábla, 6 szabály, 12 079 367 üzleti sor, 69 903 worker sor).
+- [x] Újra ellenőrizve 16:25-kor: `football_v2_dev` **OK** (54 tábla, 6 szabály, 12 080 205 üzleti sor, 70 167 worker sor); `football_v2_test` továbbra is **PIROS** (10 üzleti, 0 worker sor).
+- [x] `./scripts/check-foundation.sh` ugyanilyen környezetben: exit 1, ugyanaz a `football_v2_test` blokkolás; a Rust formázási/lint/testszakasz ezért nem indult.
+- [x] A blokkolás ellenére külön `cargo fmt --all --check`: exit 0.
+- [x] Külön `cargo clippy -p football-domain -p football-storage --all-targets -- -D warnings`: exit 0, 17,52 másodperc.
+- [x] Adatbázist nem érintő `cargo test -p football-domain -- --test-threads=1`: **59/59**, 0 failure.
+- [x] `football_v2_test` **PIROS**: 10 üzleti sor, 0 worker sor. A storage-teszteket nem futattuk, mert ezek az adatbázist TRUNCATE-álnák; másik ügynök munkáját nem reseteltük.
+- [ ] A teljes alapkapu és commit ezért még nem zöld; commit/push nem készült.
+
+### Független ellenőrzés és zárás
+
+- [x] Független review: nincs Critical; két fontos kódhiba és egy dokumentálandó API-korlát azonosítva.
+- [x] **Fontos 1 — jelentett perc:** a régi `live` + `minute` ág a 6 órás élő-ablakot használta, ezért 180–359 perc között is mutatott órát, jövőbeli perces `live` rekordot is. Vörös teszt: 2 `XCTAssertNil` hiba (180 perc és −1 másodperc). Javítás: minden óra felső `elapsed < 180 perc` guardja; célzott teszt **1/1**.
+- [x] **Fontos 2 — `90+` felolvasása:** a „90. perc vagy hosszabbítás” téves volt. Vörös Core-teszt után javítva: „90. perc vagy ráadás”; célzott teszt **1/1**.
+- [x] **Fontos 3 — API-korlát:** a napi `DayMatch` és a `/v1/day` válasz nem tartalmaz `minute` mezőt, ezért a valós perc jelenleg modellszinten előkészített, de a napi feedből még nem érhető el. Backendérintés tiltása miatt nem változott; `MatchCardModel.from` továbbra is `minute: nil`-t ad.
+- [x] Minor javítások: a fázisteszt fix UTC időpontot használ; a clock UI-teszt a pillanatnyi perc helyett `becsült \d{1,2}\. perc` mintát ellenőriz.
+- [x] A review által látott UI-timeout reprodukálható volt: egy korábban elhagyott app-példány tiltotta a tesztcél aktiválását, ezért a SwiftUI `.task` nem töltött. A launch helper explicit `app.activate()` hívása után a célzott teszt versenytárs app mellett is zöld; a teljes UI-szett **12/12**.
+- [x] A frontend review tényhibái javítva és regresszióval lezárva. A merge továbbra is a `football_v2_test` alapkapu-blokkolásához kötött.
+
+### Következő frontend kutatás
+
+- [x] **1. javaslat — követhető meccslánc a részletezőből (M):** a forma, H2H és következő-meccs sorok jelenleg csak szöveg/help (`MatchDetailSheet.swift:788-796,833-856,910-927`), de a DTO-k már tartalmazzák a `matchId`-t (`MatchDetailModels.swift:236-301`), és a részletező UUID alapján betölthető (`MatchDetailService.swift:18-22`). Koppintással és visszalépéssel közvetlenül feloldható lenne a régi/közelgő ellenfelek története.
+- [x] **2. javaslat — csapat- és versenylap időutazása (M):** a csapatlista ma alapján tölt (`TeamsModel.swift:41`), a lapoknak nincs dátumvezérlése (`TeamSheet.swift:34`), pedig a szolgáltatások `date`/`window` paramétert fogadnak. A forma/next és a tabella viszont nem teljesen dátumfüggő, ezért külön „aktuális” jelölés kell.
+- [x] **3. javaslat — keresésből közvetlen entitáslap (S):** a csapat-/versenytalálatoknál a callback elveti a talált UUID-t, csak fült vált (`HomeView.swift:96-107`); a meglévő sheetek közvetlenül újranyithatók.
+- [x] Ajánlott sorrend: **1 → 3 → 2**. Az 1-es köti össze a már importált történelmi adatokat a részletezővel backend-módosítás nélkül; a 3-as gyors polish, a 2-es nagyobb és pontosabb as-of jelzést igényel.
+
+### Nem ellenőrzött
+
+- A valódi szűk ablakméretű kártya külön képi bizonyítéka nem készült.
+- A 30 másodperces ticket és a pontos 180:00 lejárat nincs automatizált UI-tesztben; a ticket kézzel igazolt, a 180:00 határ unit-tesztelve.
+- A tényleges perc teljes napi API → kártya útvonala nem ellenőrizhető, mert a backend még nem ad `minute` mezőt.
+
+### Visszaállás
+
+A változások commit nélkül egy külön branch/worktree-ben maradnak; a branch elvetésével a `dacb16d` alapállapot visszaállítható. Adatbázis- vagy migráció-visszaállítás nem szükséges.
 
