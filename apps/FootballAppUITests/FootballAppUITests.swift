@@ -318,6 +318,55 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(waitForGone(sheet, timeout: 10), "Escape nem zárta be a részletezőt")
     }
 
+    func testMatchDetailResearchTimestampUsesCalendarMonth() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+
+        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        card.click()
+
+        let insight = element("match.insight", in: app)
+        XCTAssertTrue(insight.waitForExistence(timeout: 20), "a research-blokk nem jelent meg")
+        let text = insight.label + (insight.value as? String ?? "")
+        XCTAssertTrue(text.contains("2026. 11. 22."), "hibás research időbélyeg: \(text)")
+        XCTAssertFalse(text.contains("2026. 44."), "a hónap helyett perceket ír ki: \(text)")
+    }
+
+    func testMatchDetailSectionNavigationReachesResearch() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+
+        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        card.click()
+
+        let overview = element("match.detail.section.overview", in: app)
+        XCTAssertTrue(overview.waitForExistence(timeout: 20), "a szekciósáv nem jelent meg")
+        let navigation = app.descendants(matching: .any)
+            .matching(NSPredicate(format: "label == %@", "Meccsrészletező szekciók"))
+            .firstMatch
+        XCTAssertTrue(navigation.exists, "a szekciósáv akadálymentes címkéje hiányzik")
+        for section in ["overview", "events", "stats", "odds", "research"] {
+            XCTAssertTrue(element("match.detail.section.\(section)", in: app).exists,
+                          "hiányzó szekciógomb: \(section)")
+        }
+
+        let research = element("match.insight", in: app)
+        XCTAssertTrue(research.waitForExistence(timeout: 10), "a research-blokk nem jelent meg")
+        XCTAssertFalse(research.isHittable, "a research a nyitó nézetben látható maradt")
+
+        let researchButton = element("match.detail.section.research", in: app)
+        researchButton.click()
+        XCTAssertTrue(waitForHittable(research, timeout: 10), "a Research gomb nem görgetette elő a blokkot")
+        XCTAssertTrue(waitForSelected(researchButton, timeout: 10),
+                      "a Research gomb nem hirdeti meg a kiválasztott állapotot")
+
+        let sheet = element("match.detail", in: app)
+        app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitForGone(sheet, timeout: 10), "Escape nem zárta be a részletezőt")
+    }
+
     // MARK: - Segédek
 
     /// A fókuszált kártya az AX-fában `selected` jelzést kap (ezt hirdeti a VoiceOver is).
@@ -363,6 +412,14 @@ final class FootballAppUITests: XCTestCase {
     private func waitForGone(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
         let expectation = XCTNSPredicateExpectation(
             predicate: NSPredicate(format: "exists == false"),
+            object: element
+        )
+        return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed
+    }
+
+    private func waitForHittable(_ element: XCUIElement, timeout: TimeInterval) -> Bool {
+        let expectation = XCTNSPredicateExpectation(
+            predicate: NSPredicate(format: "isHittable == true"),
             object: element
         )
         return XCTWaiter().wait(for: [expectation], timeout: timeout) == .completed

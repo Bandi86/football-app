@@ -49,7 +49,7 @@ struct MatchDetailSheet: View {
 
             content
         }
-        .frame(minWidth: 720, minHeight: 620)
+        .frame(minWidth: 960, minHeight: 720)
         .background(AppTheme.background)
         .accessibilityIdentifier("match.detail")
         .task(id: matchId) { await model.load(matchId: matchId) }
@@ -463,120 +463,280 @@ struct MatchDetailContent: View {
         return counters.contains { $0 != nil } || detail.homeXg != nil || detail.awayXg != nil
     }
 
-    var body: some View {
-        ScrollView {
-            VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
-                ScoreboardHero(
-                    home: detail.homeName,
-                    away: detail.awayName,
-                    homeLogo: detail.homeLogo,
-                    awayLogo: detail.awayLogo,
-                    homeElo: detail.homeElo,
-                    awayElo: detail.awayElo,
-                    homePosition: detail.homePosition,
-                    awayPosition: detail.awayPosition,
-                    score: scoreText,
-                    note: scoreNote,
-                    statusLabel: MatchRowView.statusLabel(for: detail.status),
-                    isLive: isLive,
-                    gateState: detail.gateState,
-                    logos: logos
-                )
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @State private var selectedSection: Section = .overview
 
-                metaGrid
+    private enum Section: String, CaseIterable {
+        case overview
+        case events
+        case stats
+        case odds
+        case research
 
-                if detail.homeHt != nil || detail.homeEt != nil || detail.homePens != nil {
-                    periodChips
-                }
-
-                if let incidents = detail.incidents, !incidents.isEmpty {
-                    MatchTimeline(
-                        homeName: detail.homeName,
-                        awayName: detail.awayName,
-                        incidents: incidents
-                    )
-                } else if TimelineEmptyStateRules.shouldShowTimelineEmptyState(
-                    status: detail.status,
-                    incidents: detail.incidents
-                ) {
-                    MatchTimelineEmptyState()
-                }
-
-                if !(detail.homeForm ?? []).isEmpty || !(detail.awayForm ?? []).isEmpty {
-                    FormStrip(
-                        homeName: detail.homeName,
-                        awayName: detail.awayName,
-                        homeForm: detail.homeForm ?? [],
-                        awayForm: detail.awayForm ?? []
-                    )
-                    .accessibilityIdentifier("match.detail.form")
-                }
-
-                if let headToHead = detail.headToHead, !headToHead.isEmpty {
-                    HeadToHeadList(entries: headToHead)
-                        .accessibilityIdentifier("match.detail.h2h")
-                }
-
-                if let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
-                    StandingsSlice(
-                        homeName: detail.homeName,
-                        awayName: detail.awayName,
-                        rows: tableSlice,
-                        store: logos
-                    )
-                    .accessibilityIdentifier("match.detail.table")
-                }
-
-                if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
-                    NextMatchesStrip(
-                        homeName: detail.homeName,
-                        awayName: detail.awayName,
-                        homeNext: detail.homeNext ?? [],
-                        awayNext: detail.awayNext ?? []
-                    )
-                    .accessibilityIdentifier("match.detail.next")
-                }
-
-                if hasStats {
-                    StatsDuel(
-                        homeName: detail.homeName,
-                        awayName: detail.awayName,
-                        rows: statRows,
-                        source: detail.statsSource
-                    )
-                    .accessibilityIdentifier("match.detail.stats")
-                }
-
-                if let odds = detail.odds {
-                    OddsMatrix(
-                        home: odds.home,
-                        draw: odds.draw,
-                        away: odds.away,
-                        bttsYes: odds.bttsYes,
-                        bttsNo: odds.bttsNo,
-                        over25: odds.over25,
-                        under25: odds.under25,
-                        source: detail.oddsSource,
-                        capturedAt: detail.oddsCapturedAt
-                    )
-                    .accessibilityIdentifier("match.detail.odds")
-                }
-
-                if let insight = detail.insight {
-                    MatchInsightView(insight: insight)
-                }
-
-                VerificationStrip(
-                    gateState: detail.gateState,
-                    ruleSetVersion: detail.gateRuleSetVersion,
-                    evaluatedAt: detail.gateEvaluatedAt,
-                    blockers: detail.gateBlockers
-                )
-                .accessibilityIdentifier("match.detail.verification")
+        var title: String {
+            switch self {
+            case .overview: return "Áttekintés"
+            case .events: return "Események"
+            case .stats: return "Statisztika"
+            case .odds: return "Odds"
+            case .research: return "Research"
             }
-            .padding(AppTheme.Spacing.xl)
-            .frame(maxWidth: 860, alignment: .leading)
-            .frame(maxWidth: .infinity)
+        }
+
+        var symbol: String {
+            switch self {
+            case .overview: return "rectangle.grid.1x2"
+            case .events: return "clock.arrow.circlepath"
+            case .stats: return "chart.bar.xaxis"
+            case .odds: return "percent"
+            case .research: return "sparkles"
+            }
+        }
+
+        var anchorID: String { "match.detail.anchor.\(rawValue)" }
+        var controlID: String { "match.detail.section.\(rawValue)" }
+    }
+
+    var body: some View {
+        VStack(spacing: 0) {
+            ScrollViewReader { proxy in
+                sectionNavigation(proxy: proxy)
+                Rectangle().fill(AppTheme.hairline).frame(height: 1)
+                ScrollView {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
+                        detailSection(.overview) {
+                            overviewContent
+                        }
+                        if isAvailable(.events) {
+                            detailSection(.events) {
+                                eventsContent
+                            }
+                        }
+                        if isAvailable(.stats) {
+                            detailSection(.stats) {
+                                statsContent
+                            }
+                        }
+                        if isAvailable(.odds) {
+                            detailSection(.odds) {
+                                oddsContent
+                            }
+                        }
+                        if isAvailable(.research) {
+                            detailSection(.research) {
+                                researchContent
+                            }
+                        }
+                    }
+                    .padding(AppTheme.Spacing.xl)
+                    .frame(maxWidth: 920, alignment: .leading)
+                    .frame(maxWidth: .infinity, alignment: .center)
+                }
+            }
+        }
+    }
+
+    private func sectionNavigation(proxy: ScrollViewProxy) -> some View {
+        HStack(spacing: AppTheme.Spacing.s) {
+            ForEach(Section.allCases, id: \.self) { section in
+                Button {
+                    selectedSection = section
+                    withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
+                        proxy.scrollTo(section.anchorID, anchor: .top)
+                    }
+                } label: {
+                    HStack(spacing: 5) {
+                        Image(systemName: section.symbol)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(AppTheme.accent)
+                        Text(section.title)
+                            .font(.appLabel(10))
+                            .foregroundStyle(AppTheme.primaryText)
+                    }
+                    .padding(.horizontal, 10)
+                    .frame(minHeight: 32)
+                    .background(
+                        selectedSection == section ? AppTheme.accent.opacity(0.18) : AppTheme.surface,
+                        in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip, style: .continuous)
+                    )
+                    .overlay {
+                        RoundedRectangle(cornerRadius: AppTheme.Radius.chip, style: .continuous)
+                            .stroke(selectedSection == section ? AppTheme.accent.opacity(0.5) : .clear, lineWidth: 1)
+                    }
+                    .opacity(isAvailable(section) ? 1 : 0.4)
+                }
+                .buttonStyle(.plain)
+                .disabled(!isAvailable(section))
+                .accessibilityIdentifier(section.controlID)
+                .accessibilityLabel(section.title)
+                .accessibilityAddTraits(selectedSection == section ? .isSelected : [])
+            }
+            Spacer(minLength: 0)
+        }
+        .padding(.horizontal, AppTheme.Spacing.xl)
+        .padding(.vertical, 10)
+        .background(AppTheme.background)
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Meccsrészletező szekciók")
+        .accessibilityIdentifier("match.detail.sections")
+    }
+
+    private func detailSection<Content: View>(
+        _ section: Section,
+        @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
+            content()
+        }
+        .id(section.anchorID)
+    }
+
+    private func isAvailable(_ section: Section) -> Bool {
+        switch section {
+        case .overview:
+            return true
+        case .events:
+            if !(detail.incidents ?? []).isEmpty
+                || !(detail.homeForm ?? []).isEmpty
+                || !(detail.awayForm ?? []).isEmpty
+                || !(detail.headToHead ?? []).isEmpty
+                || !(detail.homeNext ?? []).isEmpty
+                || !(detail.awayNext ?? []).isEmpty {
+                return true
+            }
+            return TimelineEmptyStateRules.shouldShowTimelineEmptyState(
+                status: detail.status,
+                incidents: detail.incidents
+            )
+        case .stats:
+            return hasStats || !(detail.tableSlice ?? []).isEmpty
+        case .odds:
+            return detail.odds?.hasAnyValue == true
+        case .research:
+            return detail.insight != nil
+        }
+    }
+
+    @ViewBuilder
+    private var overviewContent: some View {
+        ScoreboardHero(
+            home: detail.homeName,
+            away: detail.awayName,
+            homeLogo: detail.homeLogo,
+            awayLogo: detail.awayLogo,
+            homeElo: detail.homeElo,
+            awayElo: detail.awayElo,
+            homePosition: detail.homePosition,
+            awayPosition: detail.awayPosition,
+            score: scoreText,
+            note: scoreNote,
+            statusLabel: MatchRowView.statusLabel(for: detail.status),
+            isLive: isLive,
+            gateState: detail.gateState,
+            logos: logos
+        )
+
+        metaGrid
+
+        if detail.homeHt != nil || detail.homeEt != nil || detail.homePens != nil {
+            periodChips
+        }
+
+        VerificationStrip(
+            gateState: detail.gateState,
+            ruleSetVersion: detail.gateRuleSetVersion,
+            evaluatedAt: detail.gateEvaluatedAt,
+            blockers: detail.gateBlockers
+        )
+        .accessibilityIdentifier("match.detail.verification")
+    }
+
+    @ViewBuilder
+    private var eventsContent: some View {
+        if let incidents = detail.incidents, !incidents.isEmpty {
+            MatchTimeline(
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                incidents: incidents
+            )
+        } else if TimelineEmptyStateRules.shouldShowTimelineEmptyState(
+            status: detail.status,
+            incidents: detail.incidents
+        ) {
+            MatchTimelineEmptyState()
+        }
+
+        if !(detail.homeForm ?? []).isEmpty || !(detail.awayForm ?? []).isEmpty {
+            FormStrip(
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                homeForm: detail.homeForm ?? [],
+                awayForm: detail.awayForm ?? []
+            )
+            .accessibilityIdentifier("match.detail.form")
+        }
+
+        if let headToHead = detail.headToHead, !headToHead.isEmpty {
+            HeadToHeadList(entries: headToHead)
+                .accessibilityIdentifier("match.detail.h2h")
+        }
+
+        if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
+            NextMatchesStrip(
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                homeNext: detail.homeNext ?? [],
+                awayNext: detail.awayNext ?? []
+            )
+            .accessibilityIdentifier("match.detail.next")
+        }
+    }
+
+    @ViewBuilder
+    private var statsContent: some View {
+        if let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
+            StandingsSlice(
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                rows: tableSlice,
+                store: logos
+            )
+            .accessibilityIdentifier("match.detail.table")
+        }
+
+        if hasStats {
+            StatsDuel(
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                rows: statRows,
+                source: detail.statsSource
+            )
+            .accessibilityIdentifier("match.detail.stats")
+        }
+    }
+
+    @ViewBuilder
+    private var oddsContent: some View {
+        if let odds = detail.odds, odds.hasAnyValue {
+            OddsMatrix(
+                home: odds.home,
+                draw: odds.draw,
+                away: odds.away,
+                bttsYes: odds.bttsYes,
+                bttsNo: odds.bttsNo,
+                over25: odds.over25,
+                under25: odds.under25,
+                source: detail.oddsSource,
+                capturedAt: detail.oddsCapturedAt
+            )
+            .accessibilityIdentifier("match.detail.odds")
+        }
+    }
+
+    @ViewBuilder
+    private var researchContent: some View {
+        if let insight = detail.insight {
+            MatchInsightView(insight: insight)
         }
     }
 

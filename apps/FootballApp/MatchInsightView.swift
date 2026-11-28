@@ -11,9 +11,13 @@ struct MatchInsightView: View {
     private static let timeFormatter: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "hu_HU")
-        formatter.dateFormat = "yyyy. mm. dd. HH:mm"
+        formatter.dateFormat = "yyyy. MM. dd. HH:mm"
         return formatter
     }()
+
+    var showsOddsMarkets: Bool {
+        !(insight.oddsMarkets?.marketsRaw?.isEmpty ?? true)
+    }
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
@@ -110,7 +114,7 @@ struct MatchInsightView: View {
                             row(standings.away?.team ?? "Vendég", "\(standings.away?.position.map { "\($0)." } ?? "–") \(standings.away?.points.map(String.init) ?? "–") pont", identifier: "match.insight.standing")
                         }
                     }
-                    if let markets = insight.oddsMarkets?.marketsRaw {
+                    if showsOddsMarkets, let markets = insight.oddsMarkets?.marketsRaw {
                         section("Fogadási piacok (\(markets.count))") {
                             ForEach(markets.keys.sorted().prefix(8), id: \.self) { market in
                                 let items = markets[market] ?? [:]

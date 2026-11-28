@@ -37,6 +37,10 @@ public struct OddsSnapshot: Decodable, Equatable, Sendable {
     public let over25: Double?
     public let under25: Double?
 
+    public var hasAnyValue: Bool {
+        [home, draw, away, bttsYes, bttsNo, over25, under25].contains { $0 != nil }
+    }
+
     enum CodingKeys: String, CodingKey {
         case home, draw, away
         case bttsYes = "btts_yes"
