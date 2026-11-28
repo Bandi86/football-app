@@ -118,6 +118,11 @@ public enum AccessibilityLabels {
         }
         let kickoff = kickoffParts.joined(separator: hasClock ? ", " : " ")
         var parts = [home + " – " + away]
+        // A ranking-/TBD-helyettesítők nem valódi csapatok: a VoiceOver
+        // címkében jelezzük, hogy a pár még eldőltlen.
+        if let pairNote = PlaceholderTeamRule.note(home: home, away: away) {
+            parts.append(pairNote)
+        }
         parts.append(contentsOf: [kickoff, statusLabel(for: status), score,
                                   publishLabel(publishState)].filter { !$0.isEmpty })
         if let round, !round.isEmpty {

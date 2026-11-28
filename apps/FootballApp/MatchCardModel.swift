@@ -246,6 +246,16 @@ struct MatchCardModel: Identifiable {
     /// él — „EREDMÉNY VÁRHATÓ", nem „Élő".
     var displayStatus: String { displayStatus(at: Date()) }
 
+    /// Ranking-/TBD-helyettesítőnél a pár még nem dőlt el; ezt külön jelezzük,
+    /// ne csapatnévként olvastassuk fel a kártyán.
+    static func unresolvedPairNote(home: String, away: String) -> String? {
+        PlaceholderTeamRule.note(home: home, away: away)
+    }
+
+    var unresolvedPairNote: String? {
+        Self.unresolvedPairNote(home: home, away: away)
+    }
+
     func displayStatus(at now: Date) -> String {
         if let clock = clock(at: now) {
             return clock.text == "HT" ? "halftime" : "live"

@@ -377,6 +377,23 @@ final class MatchCardModelTests: XCTestCase {
         XCTAssertEqual(card.kickoffNote, "időpont egyeztetés alatt")
     }
 
+    func testPlaceholderPairIsFlaggedInTheCardModel() throws {
+        let matches = try decode("""
+        {"date":"2026-11-28","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000302","kickoff_at":"2026-11-28T00:00:00Z",
+           "kickoff_precision":"date_only",
+           "status":"scheduled","home":"5th ranked","away":"4th ranked",
+           "home_score":null,"away_score":null,"publish_state":"provisional_publish","blockers":[]}
+        ]}
+        """)
+        let card = MatchCardModel.from(matches[0])
+        XCTAssertEqual(card.unresolvedPairNote, "pár még eldőltlen")
+        XCTAssertFalse(card.hasExactKickoff)
+        XCTAssertEqual(card.timeDisplay, "")
+
+        XCTAssertNil(MatchCardModel.unresolvedPairNote(home: "Ferencváros", away: "Újpest"))
+    }
+
     func testNumericRoundLabelBecomesHungarianRound() throws {
         let matches = try decode("""
         {"date":"2026-11-20","timezone":"Europe/Budapest","matches":[

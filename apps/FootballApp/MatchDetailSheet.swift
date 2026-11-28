@@ -721,6 +721,14 @@ struct MatchDetailContent: View {
             logos: logos
         )
 
+        if let note = MatchCardModel.unresolvedPairNote(home: detail.homeName,
+                                                        away: detail.awayName) {
+            Text(note)
+                .font(.appLabel(10))
+                .foregroundStyle(AppTheme.secondaryText)
+                .accessibilityIdentifier("\(accessibilityPrefix).unresolved-pair")
+        }
+
         metaGrid
 
         if detail.homeHt != nil || detail.homeEt != nil || detail.homePens != nil {
@@ -897,8 +905,11 @@ struct MatchDetailContent: View {
                 .accessibilityLabel("Csapat megnyitása: \(detail.awayName)")
                 .accessibilityIdentifier("\(accessibilityPrefix).link.away.team")
             }
-            gridRow("Időpont", Self.kickoff.string(from: detail.kickoffAt) +
-                    (detail.kickoffPrecision == "date_only" ? " (csak dátum)" : ""))
+            // A `date_only` sorok kickoffAt-je csak ingest-placeholder;
+            // óraként olvasni félrevezető, még a „(csak dátum)" toldalékkal is.
+            gridRow("Időpont", detail.kickoffPrecision == "date_only"
+                    ? "időpont egyeztetés alatt (csak dátum ismert)"
+                    : Self.kickoff.string(from: detail.kickoffAt))
             if let round = detail.roundLabel {
                 gridRow("Forduló", MatchCardModel.roundText(for: round) ?? round)
             }

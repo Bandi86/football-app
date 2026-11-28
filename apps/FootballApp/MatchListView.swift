@@ -512,6 +512,12 @@ private struct MatchItemRow: View {
         VStack(alignment: .leading, spacing: 4) {
             teamLine(match.home, logo: match.homeLogo, weight: .semibold)
             teamLine(match.away, logo: match.awayLogo, weight: .medium)
+            if let note = match.unresolvedPairNote {
+                Text(note)
+                    .font(.appLabel(9))
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .accessibilityIdentifier("match.unresolved-pair.\(match.id)")
+            }
         }
         .lineLimit(1)
         .minimumScaleFactor(0.8)
