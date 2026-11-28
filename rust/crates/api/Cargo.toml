@@ -11,6 +11,7 @@ chrono.workspace = true
 chrono-tz.workspace = true
 football-domain = { path = "../domain" }
 football-ingest = { path = "../ingest" }
+football-kittybot = { path = "../kittybot" }
 football-storage = { path = "../storage" }
 football-worker = { path = "../worker" }
 hex.workspace = true

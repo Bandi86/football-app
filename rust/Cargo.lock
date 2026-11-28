@@ -777,6 +777,7 @@ dependencies = [
  "chrono-tz",
  "football-domain",
  "football-ingest",
+ "football-kittybot",
  "football-storage",
  "football-worker",
  "hex",
@@ -847,6 +848,18 @@ dependencies = [
  "tracing",
  "uuid",
  "wiremock",
+]
+
+[[package]]
+name = "football-kittybot"
+version = "0.1.0"
+dependencies = [
+ "anyhow",
+ "chrono",
+ "serde",
+ "serde_json",
+ "sqlx",
+ "uuid",
 ]
 
 [[package]]
@@ -930,6 +943,7 @@ dependencies = [
  "football-domain",
  "football-identity",
  "football-ingest",
+ "football-kittybot",
  "football-prediction",
  "football-storage",
  "football-verification",

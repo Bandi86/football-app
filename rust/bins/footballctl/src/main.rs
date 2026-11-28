@@ -68,6 +68,34 @@ enum IssuesAction {
 }
 
 #[derive(Subcommand)]
+enum KittyBotAction {
+    /// Kiválasztás és rögzítés egy napra (virtuális egységek).
+    Generate {
+        #[arg(long)]
+        date: NaiveDate,
+        #[arg(long, default_value_t = 24)]
+        fresh_hours: i64,
+    },
+    /// Lezárás: eredményekből nyeremény, portfólió és tanulási napló.
+    Settle {
+        #[arg(long)]
+        date: NaiveDate,
+    },
+    /// Olvasó összefoglaló.
+    Day {
+        #[arg(long)]
+        date: NaiveDate,
+    },
+    /// Szabály-replay: a régi napokat a jelenlegi szabállyal újraszámolja.
+    Replay {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+    },
+}
+
+#[derive(Subcommand)]
 enum DedupeAction {
     /// Duplikált kanonikus meccsek merge-e egy napon (dry-run alapból).
     Matches {
@@ -227,6 +255,11 @@ enum Command {
         model_version: Option<String>,
         #[arg(long, default_value_t = false)]
         apply: bool,
+    },
+    /// Kitti Bot: teszt fogadórendszer kiválasztás, validáció, portfólió.
+    KittyBot {
+        #[command(subcommand)]
+        action: KittyBotAction,
     },
     /// S170: hiányjelek rögzítése az ops.issue táblába.
     Issues {
@@ -1678,6 +1711,60 @@ async fn main() -> Result<()> {
                 println!("  kihagyva: {skip}");
             }
         }
+        Command::KittyBot { action } => match action {
+            KittyBotAction::Generate { date, fresh_hours } => {
+                let slips =
+                    football_kittybot::repository::generate_day(&pool, date, fresh_hours).await?;
+                println!("kittibot generate {date}: {} szelvény", slips.len());
+                for slip in slips {
+                    println!(
+                        "  odds={:.2} stake={:.2} prob={:.3} lábak={}",
+                        slip.combined_odds,
+                        slip.stake,
+                        slip.combined_probability,
+                        slip.legs.len()
+                    );
+                }
+            }
+            KittyBotAction::Settle { date } => {
+                let n = football_kittybot::repository::settle_day(&pool, date).await?;
+                let day = football_kittybot::repository::fetch_day(&pool, date).await?;
+                println!(
+                    "kittibot settle {date}: {n} szelvény, portfólió={:.2}, napi P/L={:.2}",
+                    day.as_ref().map(|d| d.portfolio).unwrap_or(0.0),
+                    day.as_ref().map(|d| d.day_profit).unwrap_or(0.0)
+                );
+            }
+            KittyBotAction::Replay { from, to } => {
+                let rows = football_kittybot::repository::replay(&pool, from, to).await?;
+                println!("kittibot replay {from}..{to}: {} nap", rows.len());
+                for r in rows {
+                    println!(
+                        "  {} stored={}/{} replay={}/{} payout={:.0}/{:.0}",
+                        r.date,
+                        r.stored_slips,
+                        r.stored_payout,
+                        r.replay_slips,
+                        r.replay_payout,
+                        r.stored_payout,
+                        r.replay_payout
+                    );
+                }
+            }
+            KittyBotAction::Day { date } => {
+                let day = football_kittybot::repository::fetch_day(&pool, date).await?;
+                match day {
+                    Some(d) => println!(
+                        "kittibot {date}: status={} portfólió={:.2} szelvény={} tanulság={}",
+                        d.status,
+                        d.portfolio,
+                        d.slips.len(),
+                        d.lessons.len()
+                    ),
+                    None => println!("kittibot {date}: nincs adat"),
+                }
+            }
+        },
         Command::TipplapReplay { from, to, apply } => {
             let data_dir =
                 PathBuf::from(std::env::var("DATA_DIR").unwrap_or_else(|_| "./data".to_string()));

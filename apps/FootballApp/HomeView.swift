@@ -28,6 +28,7 @@ enum AppTab: Equatable {
     case ops
     case competitions
     case teams
+    case kittiBot
 }
 
 struct HomeView: View {
@@ -94,6 +95,8 @@ struct HomeView: View {
                     TeamsView()
                 case .day:
                     dayContent(model: model, width: geometry.size.width)
+                case .kittiBot:
+                    KittiBotView()
                 }
             }
         }
@@ -513,6 +516,7 @@ private struct TopNavigationBar: View {
                 pill("Versenyek", tab: .competitions, identifier: "competitions", active: selected == .competitions) { onSelect(.competitions) }
                 pill("Csapatok", tab: .teams, identifier: "teams", active: selected == .teams) { onSelect(.teams) }
                 pill("Üzemeltetés", tab: .ops, identifier: "ops", active: selected == .ops) { onSelect(.ops) }
+                pill("Kitti Bot", tab: .kittiBot, identifier: "kittiBot", active: selected == .kittiBot) { onSelect(.kittiBot) }
             }
 
             Button {

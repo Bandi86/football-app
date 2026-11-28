@@ -14,8 +14,8 @@ async fn migrated_test_database_is_reachable() {
         .await
         .expect("a táblaszám lekérdezhető");
     assert_eq!(
-        tables, 60,
-        "a 0001–0028 migráció után 55 terméktábla és a _sqlx_migrations várható"
+        tables, 66,
+        "a 0001–0033 migráció után 66 tábla várható (60 korábban + 6 kitti_bot tábla a 0033-ból)"
     );
 
     pool.close().await;

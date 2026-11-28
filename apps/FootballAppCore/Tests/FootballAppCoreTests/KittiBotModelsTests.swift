@@ -1,0 +1,46 @@
+import XCTest
+@testable import FootballAppCore
+
+final class KittiBotModelsTests: XCTestCase {
+    private let sample = """
+    {
+      "date": "2026-11-28",
+      "status": "ready",
+      "portfolio": 5000.0,
+      "day_profit": 0.0,
+      "drawdown": 0.0,
+      "rule_version": "kittybot-2026-11-29.1",
+      "slips": [{
+        "slip_id": "24f990bb-d4a4-4b4a-8254-b97da001ab63",
+        "slip": {
+          "date": "2026-11-28",
+          "legs": [{
+            "match_id": "01a1fc05-881c-7399-b7bb-ad70beb34d6f",
+            "home": "Charleroi", "away": "Beveren",
+            "market": "ou", "outcome": "over", "line": 2.5,
+            "odds": 1.62, "model_probability": 0.895, "edge": 0.10,
+            "source_url": "https://www.fotmob.com/match/5811820",
+            "observed_at": "2026-11-28T07:56:00Z", "reason": "test"
+          }],
+          "combined_odds": 1.62, "combined_probability": 0.895,
+          "kelly_raw": 0.2, "kelly_fraction": 0.04, "stake": 200.0,
+          "rule_version": "kittybot-2026-11-29.1",
+          "kind": "core", "experiment_reason": "", "theme": "mixed"
+        },
+        "status": "open", "payout": 0.0, "effective_odds": null, "settled_at": null, "legs": []
+      }],
+      "ledger": [], "lessons": []
+    }
+    """
+
+    func testDecodesSlipAndLeg() throws {
+        let day = try APIDecoding.makeDecoder().decode(KittiBotDayDTO.self, from: Data(sample.utf8))
+        XCTAssertEqual(day.portfolio, 5000)
+        XCTAssertEqual(day.slips.count, 1)
+        XCTAssertEqual(day.slips[0].slip.legs[0].market, "ou")
+        XCTAssertEqual(day.slips[0].slip.legs[0].sourceUrl, "https://www.fotmob.com/match/5811820")
+        XCTAssertEqual(day.ruleVersion, "kittybot-2026-11-29.1")
+        XCTAssertEqual(day.slips[0].slip.kind, "core")
+        XCTAssertEqual(day.slips[0].slip.theme, "mixed")
+    }
+}
