@@ -20,7 +20,7 @@ enum MatchFilter: String, CaseIterable, Identifiable {
     /// már jelzi a hiányzó címereket), a `withheld` pedig üzemeltetési részlet,
     /// nem napi_listázási szűrő — mindkettő kimarad innen (S205).
     static let homeFilters: [MatchFilter] = [
-        .all, .upcoming, .live, .finished, .openPast,
+        .all, .upcoming, .live, .finished, .postponed, .openPast,
         .missingKickoff, .missingResult, .missingOdds, .missingCompetitionLogo,
     ]
 
@@ -159,6 +159,11 @@ struct MatchListView: View {
     let leagues: [LeagueGroup]
     let logos: LogoStore
     let focusedMatch: String?
+    /// S220: a kijelölt meccs a jobb oldali részletező panelhez. `nil` esetén
+    /// a panel üres állapotot mutat (később más tartalom jöhet ide).
+    var selectedMatchID: UUID? = nil
+    /// A panel bezárása — a kijelölés törlése a gazdában.
+    var onClearSelection: () -> Void = {}
     let onSelect: (String) -> Void
     /// A kedvenc versenyek kulcsai (a szekciófejléc csillagához).
     var favorites: Set<String> = []
@@ -177,7 +182,7 @@ struct MatchListView: View {
     private static let wideLayoutThreshold: CGFloat = 800
     /// Teljes képernyőn bal oldal a meccslista, jobb oldal üres hely a
     /// későbbi tartalomnak; keskeny ablaknál a lista teljes szélességű.
-    private static let twoColumnThreshold: CGFloat = 1200
+    static let twoColumnThreshold: CGFloat = 1200
 
     /// S213: a bal oszlop pontosan akkora, amekkora a kártya tartalmához kell;
     /// a maradék a jobb oldali panelé. Pure függvény, ezért pixelre tesztelhető.
@@ -246,13 +251,16 @@ struct MatchListView: View {
                             .frame(width: twoColumns ? columns.list : nil,
                                    alignment: .leading)
                             if twoColumns {
-                                // Üres jobb oszlop — későbbi tartalom helye.
-                                RoundedRectangle(cornerRadius: 19, style: .continuous)
-                                    .strokeBorder(AppTheme.hairline)
-                                    .frame(width: columns.side,
-                                           height: geometry.size.height - 32)
-                                    .allowsHitTesting(false)
-                                    .accessibilityIdentifier("home.sidepanel")
+                                // S220: a jobb panel a kijelölt meccs teljes
+                                // részletezését mutatja — ugyanaz a tartalom,
+                                // mint a sheetben, csak beágyazva.
+                                MatchDetailPanel(
+                                    matchID: selectedMatchID,
+                                    onClose: onClearSelection
+                                )
+                                .frame(width: columns.side,
+                                       height: geometry.size.height - 32)
+                                .accessibilityIdentifier("home.sidepanel")
                             }
                         }
                         .padding(.horizontal, Self.listHorizontalPadding)
@@ -502,19 +510,40 @@ struct MatchItemRow: View {
 
     // MARK: - Kártyaelemek
 
-    /// Látható réteg tudatosan egyszerű (S207): csak a kezdési időpont,
-    /// lezárt meccsnél `FT`, élőnél a becsült óra. A dátum, a fázis és a
-    /// minuta a VoiceOver AX-címkében továbbra is megvan.
+    /// S214: minden kártyán látszik az állapot — elhalasztott, élő, lezárt,
+    /// következik vagy eredmény várható. A dátum és a részletes fázis továbbra
+    /// is csak a VoiceOver AX-címkében van, hogy a sor kompakt maradjon.
+    private var statusBadge: (text: String, color: Color) {
+        if match.status == "postponed" {
+            return ("ELHALASZTOTT", AppTheme.accent)
+        }
+        if clock != nil || match.isLive {
+            return ("ÉLŐ", AppTheme.liveGreen)
+        }
+        if match.isFinished {
+            return ("LEZÁRT", AppTheme.secondaryText)
+        }
+        if match.kickoffAt < now {
+            return ("VÁRHATÓ", AppTheme.accent)
+        }
+        return ("KÖVETKEZIK", AppTheme.secondaryText)
+    }
+
     private var kickoffColumn: some View {
-        VStack(alignment: .leading, spacing: 2) {
+        let badge = statusBadge
+        return VStack(alignment: .leading, spacing: 2) {
+            Text(badge.text)
+                // A hosszabb állapotszöveg (ELHALASZTOTT) kisebb betűvel fér
+                // el a fix 76 pt-es kezdés-oszlopban — ne vágja le.
+                .font(.system(size: badge.text.count > 10 ? 7.5 : 9, weight: .bold))
+                .tracking(badge.text.count > 10 ? 0 : 0.3)
+                .foregroundStyle(badge.color)
+                .lineLimit(1)
+                .accessibilityIdentifier("match.status.\(match.id)")
             if match.status == "postponed" {
-                // S212: az elhalasztott meccs nem a kezdési idővel, hanem
-                // kifejezett állapottal jelenik meg a kártyán.
-                Text("ELHALASZTOTT")
-                    .font(.system(size: 7.5, weight: .bold))
-                    .foregroundStyle(AppTheme.accent)
-                    .lineLimit(1)
-                    .accessibilityIdentifier("match.postponed.\(match.id)")
+                // Elhalasztott meccsnél az eredeti időpont félrevezető lenne.
+                Text(" ")
+                    .font(.system(size: 12))
             } else if match.isFinished {
                 // A lezárt meccsnél a kezdési idő és az FT egyaránt látszik
                 // (S209) — a dátum viszont továbbra is csak az AX-címkében.
