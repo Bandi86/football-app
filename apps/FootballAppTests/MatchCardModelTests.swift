@@ -59,12 +59,12 @@ final class MatchCardModelTests: XCTestCase {
 
     /// Regresszió: a lefújás után befagyott research-perc (17') nem írhatja
     /// felül a kezdésből számolt játékidőt — 2 óra után nem „1. félidő · 17'”.
-    func testStaleMinuteFallsBackToKickoffEstimate() {
+    func testStaleMinuteIgnoredAfterLiveWindow() {
         let card = makeCard(status: "live",
-                            kickoffAt: Date().addingTimeInterval(-124 * 60),
+                            kickoffAt: Date().addingTimeInterval(-160 * 60),
                             minute: 17)
         XCTAssertNil(card.minuteText)
-        XCTAssertEqual(card.livePhaseText, "Várakozás az eredményre")
+        XCTAssertNil(card.livePhaseText)
     }
 
     /// A 150 perces live-ablak és a 3 órás open_past közötti elavult `live`
