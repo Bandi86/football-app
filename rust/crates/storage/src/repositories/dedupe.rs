@@ -36,6 +36,9 @@ pub struct DuplicateMatchRow {
     pub home_branch: String,
     pub away_branch: String,
     pub kickoff_at: DateTime<Utc>,
+    /// A kezdés pontossága; `date_only` esetén a kickoff placeholder
+    /// (00:00 UTC), ezért a kickoff-különbségre épülő ablak ott nem elég.
+    pub kickoff_precision: String,
     pub created_at: DateTime<Utc>,
     pub provenance_count: i64,
     pub has_result: bool,
@@ -110,6 +113,7 @@ const MATCH_ROW_SELECT: &str = "SELECT
             h.branch AS home_branch,
             a.branch AS away_branch,
             m.kickoff_at,
+            m.kickoff_precision,
             m.created_at,
             (SELECT count(*) FROM fact.provenance p
               WHERE p.subject_kind = 'match' AND p.subject_id = m.id)::bigint AS provenance_count,
@@ -253,8 +257,7 @@ fn variant_pair(
     if a.match_id == b.match_id || !competitions_compatible(a, b, allow_cross_competition) {
         return false;
     }
-    let delta = (a.kickoff_at - b.kickoff_at).num_minutes().abs();
-    if delta > 12 * 60 {
+    if !kickoff_within_window(a, b, 12) {
         return false;
     }
     let same_teams = (a.home_team_id == b.home_team_id && a.away_team_id == b.away_team_id)
@@ -453,6 +456,42 @@ pub async fn is_variant_same_match(
     Ok(variant_pair_mergeable(&s, &d, allow_cross_competition))
 }
 
+/// A párosítás idő-ablaka órában. Ha valamelyik sor `date_only`, a kickoff a
+/// nap placeholder ideje (00:00 UTC), a valódi kezdéstől akár ~20 órára is
+/// eshet — ilyenkor 36 óra a határ, hogy ugyanaz a fixture (két forrás, két
+/// verseny-entitás alatt) még összekerüljön. A név- és verseny-ország-
+/// egyezés továbbra is kötelező, ezért ez nem lazítja a valódi párosítást.
+fn window_hours(precision_a: &str, precision_b: &str, hours: i64) -> i64 {
+    if precision_a == "date_only" || precision_b == "date_only" {
+        hours.max(36)
+    } else {
+        hours
+    }
+}
+
+fn kickoff_within_window(s: &DuplicateMatchRow, d: &DuplicateMatchRow, hours: i64) -> bool {
+    let limit = window_hours(&s.kickoff_precision, &d.kickoff_precision, hours);
+    (s.kickoff_at - d.kickoff_at).num_minutes().abs() <= limit * 60
+}
+
+#[cfg(test)]
+mod window_hours_tests {
+    use super::window_hours;
+
+    #[test]
+    fn exact_rows_keep_their_window() {
+        assert_eq!(window_hours("exact", "exact", 2), 2);
+        assert_eq!(window_hours("exact", "exact", 12), 12);
+    }
+
+    #[test]
+    fn date_only_rows_get_a_whole_day_window() {
+        assert_eq!(window_hours("date_only", "exact", 2), 36);
+        assert_eq!(window_hours("exact", "date_only", 12), 36);
+        assert_eq!(window_hours("date_only", "date_only", 2), 36);
+    }
+}
+
 fn variant_pair_mergeable(
     s: &DuplicateMatchRow,
     d: &DuplicateMatchRow,
@@ -461,7 +500,7 @@ fn variant_pair_mergeable(
     if !competitions_compatible(s, d, allow_cross_competition) {
         return false;
     }
-    if (s.kickoff_at - d.kickoff_at).num_minutes().abs() > 12 * 60 {
+    if !kickoff_within_window(s, d, 12) {
         return false;
     }
     let same_teams = (s.home_team_id == d.home_team_id && s.away_team_id == d.away_team_id)
@@ -517,8 +556,8 @@ fn strict_variant_pair_mergeable(
     // egy része nyáron is CEST-eltolást használt novemberben (mért adathiba a
     // 2026-11-17-es U17/U19 sorokon), mások 30-60 perces kerekítéssel adnak
     // kezdést (pl. egyiptomi kupa 16:00 vs 17:00 ugyanarra a fixture-re).
-    let delta = (s.kickoff_at - d.kickoff_at).num_minutes().abs();
-    if delta > 120 {
+    // `date_only` sornál a placeholder kickoff miatt 36 óra az ablak.
+    if !kickoff_within_window(s, d, 2) {
         return false;
     }
     let normal = names_strictly_same(&s.home_name, &d.home_name)
@@ -1734,6 +1773,7 @@ mod tests {
             home_branch: "senior".to_string(),
             away_branch: "youth".to_string(),
             kickoff_at: at(20, 18),
+            kickoff_precision: "exact".to_string(),
             created_at: at(20, 10),
             provenance_count: 1,
             has_result: false,

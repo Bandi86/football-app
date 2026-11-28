@@ -53,7 +53,9 @@ def psql(url: str | None, sql: str, db: str | None = None) -> list[list[str]]:
     if result.returncode != 0:
         sys.exit(f"psql hiba: {result.stderr.strip()}")
     rows = []
-    for line in result.stdout.splitlines():
+    # Csak valódi sorvégre bontunk (a splitlines() a nevekben levó vezérló
+    # karakterekre is vágna, pl. form feed).
+    for line in result.stdout.split("\n"):
         if line:
             rows.append(line.split("\x1f"))
     return rows
@@ -196,6 +198,18 @@ def tokens_subset(a: str, b: str) -> bool:
     return True
 
 
+# Korosztály-jelölő: az U18/U21 csapat NEM kaphatja meg a felnőtt csapat
+# címerát, és fordítva. A korábbi fuzzy ág ezt nem nézte, ezért a Blackburn
+# Rovers felnőtt logója az U18/U21 sorokra került, a felnőtt csapat pedig
+# logó nélkül maradt.
+AGE_GROUP = re.compile(r"\b(u\s?\d{2}|reserves?|youth)\b")
+
+
+def age_bucket(folded: str) -> str:
+    """`''` a felnőtt csapat, egyébként a korosztály-jelölő szövege."""
+    return " ".join(match.group(0).replace(" ", "") for match in AGE_GROUP.finditer(folded))
+
+
 def resolve(
     index: dict[tuple[str, str], list[str]],
     name: str,
@@ -216,41 +230,61 @@ def resolve(
         # AFC Elite East/West, vagy a research + v1 külön sora) — mindegyik
         # ugyanazt a logót kapja, ahogy az `exact` ág is teszi.
         return list(same_name[0]), None
-    if not same_name:
-        # Rövidített tokenegyezés (Ath Bilbao ~ Athletic Bilbao): országon belül,
-        # csak egyértelmű találatnál fogadjuk el.
-        prefixed = [
-            ids[0]
+    if same_name:
+        return [], "több országban is létezik, ország nélkül nem dönthető el"
+
+    bucket = age_bucket(folded)
+    pool = [
+        (candidate, ids)
+        for candidate, candidate_family, ids in fuzzy_index
+        if candidate_family == family and age_bucket(candidate) == bucket
+    ]
+    if not pool:
+        # A forrás néha ország nélkül adja a klubot (XX), a fixture-út viszont
+        # országgal hozta létre ugyanazt a csapatot (pl. Stoke / Stoke City).
+        # Ilyenkor az ismeretlen országú sorok is szóba jönnek — a név-egyezés
+        # és az egyértelműség továbbra is kötelező.
+        pool = [
+            (candidate, ids)
             for candidate, candidate_family, ids in fuzzy_index
-            if candidate_family == family and len(ids) == 1 and tokens_match(folded, candidate)
+            if (candidate_family == family or candidate_family == "XX" or family == "XX")
+            and age_bucket(candidate) == bucket
         ]
-        if prefixed:
-            return sorted(set(prefixed)), None
-        subset = [
-            ids[0]
-            for candidate, candidate_family, ids in fuzzy_index
-            if candidate_family == family
-            and len(ids) == 1
-            and tokens_subset(folded, candidate)
-        ]
-        if subset:
-            return sorted(set(subset)), None
-        # Fuzzy fallback: azonos ország-családon belül, magas hasonlósággal,
-        # csak egyértelmű legjobb találatot fogadunk el.
-        best: list[tuple[float, str]] = []
-        for candidate, candidate_family, ids in fuzzy_index:
-            if candidate_family != family or len(ids) != 1:
-                continue
-            ratio = difflib.SequenceMatcher(None, folded, candidate).ratio()
-            if ratio >= 0.86:
-                best.append((ratio, ids[0]))
-        if not best:
-            return [], "nincs név-egyezés"
-        best.sort(reverse=True)
-        if len(best) == 1 or best[0][0] - best[1][0] >= 0.05:
-            return [best[0][1]], None
-        return [], "több hasonló jelölt"
-    return [], "több országban is létezik, ország nélkül nem dönthető el"
+
+    # A v1 név lehet hosszabb is (`Blackburn Rovers` vs `Blackburn`), ezért a
+    # részhalmaz-egyezést mindkét irányban próbáljuk, és a legközelebbi jelöltet
+    # választjuk (legkevesebb extra token). Csak egyértelmű győztesnél írunk.
+    scored: list[tuple[int, str, list[str]]] = []
+    folded_tokens = len(folded.split())
+    for candidate, ids in pool:
+        if tokens_match(folded, candidate):
+            scored.append((0, candidate, ids))
+        elif tokens_subset(folded, candidate):
+            scored.append((len(candidate.split()) - folded_tokens, candidate, ids))
+        elif tokens_subset(candidate, folded):
+            scored.append((folded_tokens - len(candidate.split()), candidate, ids))
+    if scored:
+        best_score = min(score for score, _, _ in scored)
+        winners = [(candidate, ids) for score, candidate, ids in scored if score == best_score]
+        names = {candidate for candidate, _ in winners}
+        if len(names) != 1:
+            return [], "több hasonló jelölt"
+        target = names.pop()
+        return sorted({entity_id for candidate, ids in winners if candidate == target for entity_id in ids}), None
+
+    # Fuzzy fallback: azonos ország-családon és korosztályon belül, magas
+    # hasonlósággal, csak egyértelmű legjobb találatot fogadunk el.
+    best: list[tuple[float, str, list[str]]] = []
+    for candidate, ids in pool:
+        ratio = difflib.SequenceMatcher(None, folded, candidate).ratio()
+        if ratio >= 0.86:
+            best.append((ratio, candidate, ids))
+    if not best:
+        return [], "nincs név-egyezés"
+    best.sort(key=lambda row: row[0], reverse=True)
+    if len(best) == 1 or best[0][0] - best[1][0] >= 0.05:
+        return sorted(best[0][2]), None
+    return [], "több hasonló jelölt"
 
 
 def main() -> None:

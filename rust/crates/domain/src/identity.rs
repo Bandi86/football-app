@@ -1076,3 +1076,112 @@ mod cup_name_tests {
         assert!(!looks_like_cup_competition("LaLiga 2"));
     }
 }
+
+/// Megjelenítési név tisztítása a forrásból jövő névhez.
+///
+/// A nyers forrásnevek néha vezérlő- vagy formázókaraktert tartalmaznak (mért
+/// eset: `NK Jadran Luka Polc\u{0c}e`, form feed a szó közepén). Ezek a
+/// megjelenítést és a sor-alapú exportokat is elrontják, ezért itt kivágjuk
+/// őket, és a whitespace-t egyetlen szóközre vonjuk össze.
+pub fn sanitize_display_name(raw: &str) -> String {
+    let mut out = String::with_capacity(raw.len());
+    let mut last_space = false;
+    for ch in raw.chars() {
+        // A sortörések és tabok szóközzé válnak (nehogy összeolvadjanak a szavak).
+        if matches!(ch, '\n' | '\r' | '\t' | '\u{000b}' | '\u{2028}' | '\u{2029}') {
+            if !out.is_empty() && !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+            continue;
+        }
+        // Egyéb vezérlőkarakter (mért eset: form feed a szó közepén) kiesik.
+        if ch.is_control() || ch == '\u{feff}' {
+            continue;
+        }
+        if ch.is_whitespace() {
+            if !out.is_empty() && !last_space {
+                out.push(' ');
+                last_space = true;
+            }
+            continue;
+        }
+        out.push(ch);
+        last_space = false;
+    }
+    out.trim().to_string()
+}
+
+/// Igaz, ha a név nem csapat, hanem helyezés-/sorsolás-placeholder.
+///
+/// Mért eset (2026-11-25, Liga MX Apertura negyeddöntő): a forrás a
+/// bracket-meccsekhez `5th ranked` / `4th ranked` nevet ad, és az ingest
+/// ezt valódi csapatként hozta létre. Az ilyen fixture nem játszható meg,
+/// ezért kimarad az ingestből (a későbbi, feltöltött fixture majd bejön).
+pub fn is_placeholder_team_name(raw: &str) -> bool {
+    let name = raw.trim().to_lowercase();
+    if name.is_empty() {
+        return true;
+    }
+    // A `Winners FC` valódi klub, ezért a `winner`/`loser` csak önmagában
+    // vagy `… of …` szerkezetben placeholder.
+    matches!(
+        name.as_str(),
+        "tbd" | "tba" | "n/a" | "na" | "-" | "?" | "winner" | "winners" | "loser" | "losers"
+    ) || name.starts_with("tbd")
+        || name.ends_with(" ranked")
+        || name.starts_with("winner of ")
+        || name.starts_with("loser of ")
+        || name.starts_with("runner-up")
+        || name.starts_with("runner up")
+        || name.ends_with(" place")
+        || name.starts_with("group ")
+}
+
+#[cfg(test)]
+mod placeholder_team_name_tests {
+    use super::is_placeholder_team_name;
+
+    #[test]
+    fn ranked_and_bracket_placeholders_are_recognised() {
+        assert!(is_placeholder_team_name("5th ranked"));
+        assert!(is_placeholder_team_name("4th Ranked"));
+        assert!(is_placeholder_team_name("TBD"));
+        assert!(is_placeholder_team_name("Winner of Group A"));
+        assert!(is_placeholder_team_name("Runner-up 2"));
+        assert!(is_placeholder_team_name("  "));
+    }
+
+    #[test]
+    fn real_club_names_are_kept() {
+        assert!(!is_placeholder_team_name("Chivas"));
+        assert!(!is_placeholder_team_name("5th Avenue FC"));
+        assert!(!is_placeholder_team_name("Winners FC"));
+        assert!(!is_placeholder_team_name("Deportivo TBD"));
+    }
+}
+
+#[cfg(test)]
+mod sanitize_display_name_tests {
+    use super::sanitize_display_name;
+
+    #[test]
+    fn control_char_is_removed_from_the_middle_of_a_word() {
+        assert_eq!(
+            sanitize_display_name("NK Jadran Luka Polc\u{0c}e"),
+            "NK Jadran Luka Polce"
+        );
+    }
+
+    #[test]
+    fn newlines_and_repeated_whitespace_collapse() {
+        assert_eq!(sanitize_display_name("  Real\n\tMadrid  "), "Real Madrid");
+        assert_eq!(sanitize_display_name("A\u{2028}B"), "A B");
+    }
+
+    #[test]
+    fn clean_names_are_unchanged() {
+        assert_eq!(sanitize_display_name("Ferencváros"), "Ferencváros");
+        assert_eq!(sanitize_display_name("Paris Saint-Germain"), "Paris Saint-Germain");
+    }
+}

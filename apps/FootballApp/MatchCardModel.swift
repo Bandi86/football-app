@@ -122,6 +122,18 @@ struct MatchCardModel: Identifiable {
     /// `live` státusz nem élő meccs, hanem elavult — eredmény várható.
     static let liveWindow: TimeInterval = 150 * 60
 
+    /// Mennyivel maradhat el a forrás játékperce a kezdésből számolt időtől.
+    /// A research a lefújás után már nem frissíti a percet, a befagyott érték
+    /// (pl. 17') pedig órákig „1. félidő"-t mutatna — e fölött a becslés a hiteles.
+    static let staleMinuteTolerance = 30
+
+    /// A forrás-perc csak akkor hihető, ha nincs jóval elmaradva a valós
+    /// játékidőtől. Ismeretlen kezdésnél (date_only) nincs mihez mérni.
+    static func minuteIsPlausible(minute: Int, elapsedMin: Int?) -> Bool {
+        guard let elapsedMin else { return true }
+        return elapsedMin - minute <= staleMinuteTolerance
+    }
+
     /// Hiányzó eredmény: lezárt (`finished`) meccs, amelynek nincs végeredménye.
     /// Ez nem azonos a lejárt, de nyitott meccsekkel.
     static func isMissingResult(status: String, finalScore: MatchScore?) -> Bool {
@@ -132,11 +144,15 @@ struct MatchCardModel: Identifiable {
     /// meccs státusza még nyitott — a hiány-panel `open_past` fogalma.
     static func isOpenPast(status: String, kickoffAt: Date, now: Date) -> Bool {
         guard openStatuses.contains(status) else { return false }
-        return kickoffAt < now.addingTimeInterval(-openPastThreshold)
+        // Élő/félidős sornál a live-ablak lejárta a határ: enélkül a 150 perc
+        // és 3 óra közötti elavult `live` meccs egyik szűrőbe sem esne bele.
+        let threshold = ["live", "halftime"].contains(status) ? liveWindow : openPastThreshold
+        return kickoffAt < now.addingTimeInterval(-threshold)
     }
 
-    /// Ténylegesen élő: élő/félidős státusz, és a kezdés óta legfeljebb 6 óra
-    /// telt el. Az ennél régebbi „élő" sor a backend elavult státusza.
+    /// Ténylegesen élő: élő/félidős státusz, és a kezdés óta legfeljebb
+    /// `liveWindow` (150 perc) telt el. Az ennél régebbi „élő" sor a backend
+    /// elavult státusza.
     static func isLiveNow(status: String, kickoffAt: Date, now: Date) -> Bool {
         guard ["live", "halftime"].contains(status) else { return false }
         return now.timeIntervalSince(kickoffAt) <= liveWindow
@@ -169,8 +185,19 @@ struct MatchCardModel: Identifiable {
         return nil
     }
 
-    /// Az élő minutaszám; csak ténylegesen élő meccsnél jelenik meg.
-    var minuteText: String? { isLive ? minute.map { "\($0)'" } : nil }
+    /// Az élő minutaszám; csak ténylegesen élő meccsnél jelenik meg, és csak
+    /// akkor, ha a forrás-perc nincs elavulva a kezdésből számolt időhöz képest.
+    var minuteText: String? {
+        guard isLive, let minute else { return nil }
+        guard Self.minuteIsPlausible(minute: minute, elapsedMin: elapsedMinute) else { return nil }
+        return "\(minute)'"
+    }
+
+    /// A kezdésből számolt eltelt játékpercek; csak pontos kezdésnél értelmes.
+    private var elapsedMinute: Int? {
+        guard hasExactKickoff else { return nil }
+        return max(0, Int(Date().timeIntervalSince(kickoffAt) / 60))
+    }
 
     /// Élő meccs fázisa és játékideje, a kezdésből számolva (45 + 15 + 45,
     /// majd várakozás az eredményre). Ha a forrás adott minute-ot, azt használjuk.
@@ -178,14 +205,13 @@ struct MatchCardModel: Identifiable {
     var livePhaseText: String? {
         if isResultPending { return "Várakozás az eredményre" }
         guard isLive else { return nil }
-        // A research pontos játékideje, ha rendelkezésre áll.
-        if let m = minute {
+        // A research pontos játékideje, ha rendelkezésre áll és nem elavult.
+        if let m = minute, Self.minuteIsPlausible(minute: m, elapsedMin: elapsedMinute) {
             if m <= 45 { return "1. félidő · \(m)'" }
             if m <= 90 { return "2. félidő · \(m)'" }
             return "Hosszabbítás · \(m)'"
         }
-        guard hasExactKickoff else { return nil }
-        let elapsedMin = max(0, Int(Date().timeIntervalSince(kickoffAt) / 60))
+        guard let elapsedMin = elapsedMinute else { return nil }
         if elapsedMin < 45 { return "1. félidő · \(elapsedMin)'" }
         if elapsedMin < 60 { return "Félidő · 15' szünet" }
         if elapsedMin < 105 { return "2. félidő · \(elapsedMin - 15)'" }

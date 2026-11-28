@@ -235,6 +235,15 @@ impl Canonicalizer {
         let mut team_ids: std::collections::HashMap<String, Uuid> =
             std::collections::HashMap::new();
         for team in &day.teams {
+            // Helyezés-placeholder (`5th ranked`): nem hozunk létre csapatot rá.
+            if football_domain::identity::is_placeholder_team_name(&team.name) {
+                tracing::debug!(
+                    source = %day.source_code,
+                    team = %team.name,
+                    "helyezés-placeholder csapatnév: kihagyva"
+                );
+                continue;
+            }
             match team.id {
                 // Fixture-út: az id-hint kanonikus; a seed-ref a demóhoz tartozik.
                 Some(_) => {
@@ -341,6 +350,27 @@ impl Canonicalizer {
                     home = %fixture_match.home_source_entity_id,
                     away = %fixture_match.away_source_entity_id,
                     "azonos csapat mindkét oldalon: a meccs kimarad"
+                );
+                continue;
+            }
+            // Bracket-placeholder (`5th ranked`, `Winner of Group A`): nem
+            // valódi fixture, a későbbi, feltöltött meccs majd bejön.
+            let home_display = team_names
+                .get(fixture_match.home_source_entity_id.as_str())
+                .copied()
+                .unwrap_or_default();
+            let away_display = team_names
+                .get(fixture_match.away_source_entity_id.as_str())
+                .copied()
+                .unwrap_or_default();
+            if football_domain::identity::is_placeholder_team_name(home_display)
+                || football_domain::identity::is_placeholder_team_name(away_display)
+            {
+                tracing::debug!(
+                    source = %day.source_code,
+                    home = home_display,
+                    away = away_display,
+                    "helyezés-placeholder csapat: a meccs kimarad"
                 );
                 continue;
             }
@@ -843,7 +873,9 @@ async fn upsert_entity(
     )
     .bind(id)
     .bind(kind)
-    .bind(name)
+    // A forrásnév vezérlőkaraktert hozhat (mért eset: form feed a névben);
+    // a kanonikus névbe nem kerülhet be, mert elrontja az exportokat.
+    .bind(football_domain::identity::sanitize_display_name(name))
     .execute(&mut **tx)
     .await?;
     Ok(())
@@ -943,7 +975,7 @@ async fn upsert_team(
     )
     .bind(team_id)
     .bind(country_id)
-    .bind(&team.name)
+    .bind(football_domain::identity::sanitize_display_name(&team.name))
     .bind(&team.gender)
     .bind(&team.age_group)
     .bind(&team.branch)

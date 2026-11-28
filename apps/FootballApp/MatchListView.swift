@@ -17,7 +17,11 @@ enum MatchFilter: String, CaseIterable, Identifiable {
     var id: String { rawValue }
 
     /// A főoldali szűrősor egy helyen mutatja az összes szűrőt.
-    static let homeFilters = allCases
+    /// A főoldali chip-sor: a logó-hiány szűrők a hiány-panelbe kerültek, itt
+    /// nem foglalják a helyet.
+    static let homeFilters: [MatchFilter] = allCases.filter {
+        $0 != .missingLogo && $0 != .missingCompetitionLogo
+    }
 
     var title: String {
         switch self {
@@ -242,14 +246,14 @@ private struct LeagueSectionView: View {
         VStack(spacing: 0) {
             HStack(spacing: 16) {
                 if let logo = league.logo {
-                    CompetitionLogo(path: logo, store: logos, fallbackFlag: league.countryCode, size: 40)
+                    CompetitionLogo(path: logo, store: logos, fallbackFlag: league.countryCode, size: 38)
                 } else {
                     Text(league.flag)
-                        .font(.system(size: 25))
+                        .font(.system(size: 24))
                 }
                 VStack(alignment: .leading, spacing: 2) {
                     Text(league.name)
-                        .font(.appText(16, weight: .semibold))
+                        .font(.appText(15, weight: .semibold))
                         .foregroundStyle(AppTheme.primaryText)
                     HStack(spacing: 8) {
                         Text(league.subtitle)
@@ -274,7 +278,7 @@ private struct LeagueSectionView: View {
                 if let onToggleCollapse {
                     Button(action: onToggleCollapse) {
                         Image(systemName: isCollapsed ? "chevron.right" : "chevron.down")
-                            .font(.system(size: 11, weight: .semibold))
+                            .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(AppTheme.secondaryText)
                             .frame(width: 18, height: 20)
                     }
@@ -434,34 +438,34 @@ private struct MatchItemRow: View {
         VStack(alignment: .leading, spacing: 3) {
             if !match.dayLabel.isEmpty {
                 Text(match.dayLabel)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .font(.system(size: 10, weight: .medium).monospacedDigit())
                     .foregroundStyle(AppTheme.secondaryText)
                     .lineLimit(1)
             }
             if let note = match.kickoffNote {
                 Text(note)
-                    .font(.system(size: 9.5, weight: .medium))
+                    .font(.system(size: 9, weight: .medium))
                     .foregroundStyle(AppTheme.secondaryText)
                     .lineLimit(2)
             } else {
                 Text(match.timeDisplay)
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
                     .foregroundStyle(AppTheme.primaryText)
             }
             if let phase = match.phaseLabel {
                 HStack(spacing: 4) {
                     if match.isLive { LiveDot() }
                     Text(phase)
-                        .font(.system(size: 9.5, weight: .bold))
+                        .font(.system(size: 9, weight: .bold))
                         .tracking(0.6)
                         .foregroundStyle(match.isLive ? AppTheme.liveGreen : AppTheme.secondaryText)
                     if let phase = match.livePhaseText {
                         Text(phase)
-                            .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                            .font(.system(size: 9, weight: .bold).monospacedDigit())
                             .foregroundStyle(AppTheme.liveGreen)
                     } else if let minute = match.minuteText {
                         Text(minute)
-                            .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                            .font(.system(size: 9, weight: .bold).monospacedDigit())
                             .foregroundStyle(AppTheme.liveGreen)
                     }
                 }
@@ -484,19 +488,19 @@ private struct MatchItemRow: View {
 
     private func teamLine(_ name: String, logo: String?, weight: Font.Weight) -> some View {
         HStack(spacing: 12) {
-            CrestLogo(name: name, path: logo, store: logos, size: 26)
+            CrestLogo(name: name, path: logo, store: logos, size: 25)
             Text(name)
-                .font(.appText(16, weight: weight))
+                .font(.appText(15, weight: weight))
                 .foregroundStyle(AppTheme.primaryText.opacity(weight == .semibold ? 1 : 0.9))
         }
     }
 
     private var scoreColumn: some View {
         Text(match.scoreText)
-            .font(.scoreboard(19, weight: .bold))
+            .font(.scoreboard(18, weight: .bold))
             .foregroundStyle(match.finalScore == nil ? AppTheme.secondaryText : AppTheme.primaryText)
             .lineLimit(1)
-            .frame(minWidth: 56, alignment: .trailing)
+            .frame(minWidth: 52, alignment: .trailing)
     }
 
     /// Csak az 1X2 három pillje; BTTS, 2,5 és a piacok a részletes nézetben.
@@ -515,10 +519,10 @@ private struct MatchItemRow: View {
     private func oddsPill(_ pill: OddsPill) -> some View {
         HStack(spacing: 4) {
             Text(pill.label)
-                .font(.system(size: 10, weight: .semibold))
+                .font(.system(size: 9, weight: .semibold))
                 .foregroundStyle(pill.isWinner ? AppTheme.accent : AppTheme.secondaryText)
             Text(pill.value)
-                .font(.system(size: 12.5, weight: pill.isWinner ? .bold : .medium).monospacedDigit())
+                .font(.system(size: 11.5, weight: pill.isWinner ? .bold : .medium).monospacedDigit())
                 .foregroundStyle(pill.isWinner ? AppTheme.accent : AppTheme.primaryText.opacity(0.85))
         }
         .padding(.horizontal, 8)

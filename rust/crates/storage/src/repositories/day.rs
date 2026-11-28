@@ -132,6 +132,10 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
              JOIN ops.source s ON s.id = o2.source_id
              WHERE p.subject_id = m.id AND s.code = 'research'
                AND o2.normalized_payload->>'status_minute' IS NOT NULL
+               -- Csak friss pillanatkép: a research a meccs percét a lefújás
+               -- után már nem frissíti, a befagyott érték (pl. 17') viszont
+               -- órákig „1. félidő”-t mutatna a kliensen.
+               AND o2.observed_at >= now() - interval '15 minutes'
              ORDER BY o2.observed_at DESC
              LIMIT 1
          ) sm ON true
@@ -275,8 +279,14 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
         )
         SELECT
             count(*) FILTER (WHERE kickoff_precision = 'date_only') AS missing_kickoff,
-            count(*) FILTER (WHERE kickoff_at < now() - interval '3 hours'
-                AND status NOT IN ('finished','postponed','canceled','abandoned','awarded')) AS open_past,
+            -- Élő/félidős sornál a live-ablak (150 perc) a határ, hogy a
+            -- badge egyezzen a kliens „Lejárt, nyitott” szűrőjével; minden más
+            -- nyitott státuszra a 3 órás szabály érvényes.
+            count(*) FILTER (WHERE (
+                (status IN ('live','halftime') AND kickoff_at < now() - interval '150 minutes')
+                OR (status NOT IN ('live','halftime','finished','postponed','canceled','abandoned','awarded')
+                    AND kickoff_at < now() - interval '3 hours')
+            )) AS open_past,
             count(*) FILTER (WHERE status = 'finished' AND home_ft IS NULL) AS missing_result,
             count(*) FILTER (WHERE NOT has_home_logo OR NOT has_away_logo) AS missing_team_logo,
             count(*) FILTER (WHERE NOT has_comp_logo) AS missing_competition_logo,

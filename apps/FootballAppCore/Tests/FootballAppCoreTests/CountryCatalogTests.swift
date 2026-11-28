@@ -153,6 +153,15 @@ import Testing
         #expect(CountryCatalog.hungarianName(forISO2: "ZZ") == nil)
     }
 
+    @Test func iocThreeLetterAliasesResolveToTheRightFlag() {
+        // A forrás Tajvanra `TAI`-t ad (IOC-kód), nem `TWN`-t: korábban emiatt
+        // fehér zászló jelent meg a tajvani liga fejlécében.
+        let taiwan = CountryCatalog.display(code: "TAI", name: "Taiwan")
+        #expect(taiwan.flag == "🇹🇼")
+        #expect(taiwan.name == "Tajvan")
+        #expect(CountryCatalog.display(code: "TWN", name: nil).flag == "🇹🇼")
+    }
+
     @Test func catalogCoversTheWholeISOAlpha2Set() {
         // A teljes ISO 3166-1 készlet + Koszovó (XK); a zászló mindegyikre számolható.
         #expect(CountryCatalog.hungarianNames.count >= 250)

@@ -110,7 +110,7 @@ struct HomeHeader: View {
                 }
             }
             .padding(.horizontal, 24)
-            .padding(.vertical, 2)
+            .padding(.vertical, 6)
         }
         .background {
             LinearGradient(
@@ -125,20 +125,20 @@ struct HomeHeader: View {
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("home.header")
         .padding(.horizontal, 48)
-        .padding(.top, 2)
-        .padding(.bottom, 2)
+        .padding(.top, 6)
+        .padding(.bottom, 6)
     }
 
     // MARK: - Dátum blokk
 
     private func dateBlock(phase: DayPhase, palette: HeaderPalette) -> some View {
-        VStack(alignment: .leading, spacing: 1) {
+        VStack(alignment: .leading, spacing: 2) {
             HStack(alignment: .center, spacing: 6) {
                 Image(systemName: palette.symbolName)
                     .font(.system(size: 11, weight: .semibold))
                     .foregroundStyle(Color(hex: palette.accentHex))
                 Text(phase.greeting)
-                    .font(.appText(11, weight: .semibold))
+                    .font(.appText(12, weight: .semibold))
                     .foregroundStyle(AppTheme.primaryText)
                 if let relativeLabel {
                     Text(relativeLabel)
@@ -156,7 +156,7 @@ struct HomeHeader: View {
 
             HStack(alignment: .firstTextBaseline, spacing: 8) {
                 Text(Self.bigDate.string(from: date))
-                    .font(.scoreboard(24))
+                    .font(.scoreboard(25))
                     .tracking(-0.6)
                     .lineLimit(1)
                     .minimumScaleFactor(0.55)

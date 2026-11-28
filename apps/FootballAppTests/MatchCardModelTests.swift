@@ -57,6 +57,25 @@ final class MatchCardModelTests: XCTestCase {
         XCTAssertEqual(MatchCardModel.from(matches[0]).livePhaseText, "1. félidő · 20'")
     }
 
+    /// Regresszió: a lefújás után befagyott research-perc (17') nem írhatja
+    /// felül a kezdésből számolt játékidőt — 2 óra után nem „1. félidő · 17'”.
+    func testStaleMinuteFallsBackToKickoffEstimate() {
+        let card = makeCard(status: "live",
+                            kickoffAt: Date().addingTimeInterval(-124 * 60),
+                            minute: 17)
+        XCTAssertNil(card.minuteText)
+        XCTAssertEqual(card.livePhaseText, "Várakozás az eredményre")
+    }
+
+    /// A 150 perces live-ablak és a 3 órás open_past közötti elavult `live`
+    /// sornak a „Lejárt, nyitott” szűrőben kell megjelennie.
+    func testStaleLiveIsOpenPastAfterLiveWindow() {
+        let kickoff = Date().addingTimeInterval(-160 * 60)
+        let card = makeCard(status: "live", kickoffAt: kickoff, minute: nil)
+        XCTAssertFalse(card.isLive)
+        XCTAssertTrue(MatchCardModel.isOpenPast(status: "live", kickoffAt: kickoff, now: Date()))
+    }
+
     // MARK: - Kezdés formázása
 
     func testKickoffFormattingIsHungarianDayAndTime() {

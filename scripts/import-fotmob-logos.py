@@ -110,7 +110,9 @@ def missing_teams(start: str, end: str) -> list[tuple[str, str]]:
         text=True,
     )
     rows = []
-    for line in result.stdout.splitlines():
+    # Csak valódi sorvégre bontunk (a splitlines() a nevekben levó vezérlő
+    # karakterekre is vágna, pl. form feed).
+    for line in result.stdout.split("\n"):
         if "\t" in line:
             team_id, name = line.split("\t", 1)
             rows.append((team_id, name))

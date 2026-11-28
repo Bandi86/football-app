@@ -66,7 +66,9 @@ def similar_name(team_name: str, candidate: str) -> bool:
 
 def psql(dsn: str, sql: str) -> list[list[str]]:
     out = subprocess.run(["psql", dsn, "-tAF", "\t", "-c", sql], capture_output=True, text=True, check=True).stdout
-    return [line.split("\t") for line in out.splitlines() if line.strip()]
+    # Csak valódi sorvégre bontunk: a `splitlines()` a nevekben elóforduló
+    # vezérló karakterekre (pl. form feed) is vágna, és eltörné a sorokat.
+    return [line.split("\t") for line in out.split("\n") if line.strip()]
 
 
 def main() -> int:
