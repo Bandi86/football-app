@@ -735,6 +735,15 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var overviewContent: some View {
+        IntroBlock(
+            preview: detail.insight?.previewHu,
+            competition: detail.competitionName,
+            round: detail.roundLabel,
+            kickoff: Self.kickoff.string(from: detail.kickoffAt),
+            status: MatchRowView.statusLabel(for: detail.status),
+            accessibilityPrefix: accessibilityPrefix
+        )
+
         ScoreboardHero(
             home: detail.homeName,
             away: detail.awayName,
@@ -765,6 +774,28 @@ struct MatchDetailContent: View {
             blockers: detail.gateBlockers
         )
         .accessibilityIdentifier("\(accessibilityPrefix).verification")
+
+        AvailabilityBlock(
+            injuries: detail.insight?.injuries?.items ?? [],
+            homeName: detail.homeName,
+            awayName: detail.awayName,
+            homeLogo: detail.homeLogo,
+            awayLogo: detail.awayLogo,
+            logos: logos,
+            accessibilityPrefix: accessibilityPrefix
+        )
+
+        KeyPlayersBlock(
+            micro: micro,
+            incidents: detail.incidents,
+            homeName: detail.homeName,
+            awayName: detail.awayName,
+            homeLogo: detail.homeLogo,
+            awayLogo: detail.awayLogo,
+            logos: logos,
+            accessibilityPrefix: accessibilityPrefix,
+            onSelectPlayer: onSelectPlayer
+        )
     }
 
     @ViewBuilder

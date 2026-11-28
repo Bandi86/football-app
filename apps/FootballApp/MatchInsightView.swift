@@ -37,31 +37,6 @@ struct MatchInsightView: View {
             .accessibilityIdentifier("match.insight")
             .accessibilityLabel("Research adat, rögzítve \(Self.timeFormatter.string(from: insight.capturedAt)). A számított tartalom nem ellenőrzött.")
 
-            if let preview = insight.previewHu {
-                section("Előnézet") {
-                    if let title = preview.title, !title.isEmpty {
-                        Text(title)
-                            .font(.appText(13, weight: .semibold))
-                            .foregroundStyle(AppTheme.primaryText)
-                    }
-                    ForEach(Array((preview.sections ?? []).prefix(6).enumerated()), id: \.offset) { _, item in
-                        if let heading = item.heading, let text = item.text {
-                            VStack(alignment: .leading, spacing: 2) {
-                                Text(heading).font(.appLabel(9)).foregroundStyle(AppTheme.accent)
-                                Text(text).font(.appText(12)).foregroundStyle(AppTheme.secondaryText)
-                            }
-                            .accessibilityIdentifier("match.insight.preview.section")
-                        }
-                    }
-                    if preview.verified == false {
-                        Text("Generált előnézet — nem ellenőrzött forrásállítás.")
-                            .font(.appText(10))
-                            .foregroundStyle(AppTheme.warning)
-                            .accessibilityIdentifier("match.insight.preview.warning")
-                    }
-                }
-            }
-
             if let report = insight.matchReportHu, let text = report.text, !text.isEmpty {
                 section("Magyar riport") {
                     if let title = report.title, !title.isEmpty {
@@ -103,18 +78,6 @@ struct MatchInsightView: View {
                         .font(.appText(10))
                         .foregroundStyle(AppTheme.warning)
                         .accessibilityIdentifier("match.insight.prediction.warning")
-                }
-            }
-
-            if let injuries = insight.injuries?.items, !injuries.isEmpty {
-                section("Hiányzók") {
-                    ForEach(Array(injuries.prefix(6).enumerated()), id: \.offset) { _, injury in
-                        row(
-                            injury.name ?? "Ismeretlen játékos",
-                            [injury.type, injury.expectedReturn].compactMap { $0 }.joined(separator: " · "),
-                            identifier: "match.insight.injury"
-                        )
-                    }
                 }
             }
 
