@@ -775,6 +775,7 @@ dependencies = [
  "axum",
  "chrono",
  "chrono-tz",
+ "football-ai",
  "football-domain",
  "football-ingest",
  "football-kittybot",
