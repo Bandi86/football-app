@@ -88,10 +88,9 @@ pub async fn candidates(
         if members.len() < 2 {
             continue;
         }
-        let competitions: std::collections::HashSet<Uuid> = members.iter().map(|r| r.6).collect();
-        if competitions.len() < 2 {
-            continue;
-        }
+        // S229b: a versenyek száma nem feltétel. Az entitás-merge (névvariáns)
+        // után ugyanabban a versenyben is megjelenhet a duplikátum — ilyenkor
+        // a `duplicate_kickoff_groups`/`duplicate_fixture_groups` kapu jelez.
         // A rendezési kulcs: (eredmény, ország, fordított UUID) — a max
         // így az alacsonyabb UUID-t választja egyenlő eredmény/orzág mellett.
         let winner = members

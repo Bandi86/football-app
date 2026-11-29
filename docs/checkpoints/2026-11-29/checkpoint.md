@@ -133,6 +133,34 @@
   jelöltje — külön szelet/döntés, a mostani ablak csak az észlelt eseteket
   rendezte.
 
+## S229b — névvariáns entitások és az általuk felszínre hozott duplikátumok
+
+- [x] **Bizonyítékos entitás-merge (7 pár):** az `identity merge-team
+  --via-alias` kötelező bizonyíték-szöveggel, dry-run után — áldozat →
+  túlélő: Hertha Wels → WSPG Wels (pending alias `FC Hertha Wels`),
+  Rapid Wien 2 → Rapid Wien II (pending alias), Macara → CSD Macará,
+  Kapfenberg → Kapfenberger SV, ASK Voitsberg → Voitsberg,
+  SKN St. Pölten → St. Pölten, Colon Santa FE → Colón. Mind azonos
+  kontextusú (ország/nem/kor), nem fuzzy; a merge az archívumba és auditba
+  kerül, az áldozat neve reviewed aliasként a túlélőre.
+- [x] Az `identity duplicates` a merge után: **nincs duplikált
+  csapat-entitás**.
+- [x] **Felszínre került duplikátum:** a merge-ek 7 azonos versenyű (osztrák
+  2. Liga) párt tettek láthatóvá, amikor a csapat-ID-k egyeztek. A
+  `duplicates-resolve` kiterjesztése (S229b: a verseny-szám feltétel
+  elhagyása) + új storage-teszt. A 6 két-eredményes pár eredménye egyezett.
+- [x] **Éles:** globális dry-run 17 pár → `--apply` **17 sor / 17 audit event**
+  (a 7 osztrák + 10 korábbi történelmi pár). Biztonsági mérés: 16 párnál
+  mindkét oldalon volt eredmény, **eltérő eredmény 0** — adatvesztés nincs.
+- [x] **Kapu (mért):** `check-foundation` 0 · workspace **777 passed /
+  0 failed** · clippy 0 · fmt 0 · build 0 · diff 0 · integritás 11-25…11-29:
+  duplikátum kickoff 0, fixture 0, cross-source 0, `OK` · mindkét
+  `daily-check` **EXIT=0 ZÖLD**.
+- [ ] **Nem érintett:** az `XX`/ország nélküli entitások (pl. `Liga de Quito`
+  EC helyett XX, `Colón (Santa Fe)` XX, `SV Kapfenberg` XX) — a merge
+  kontextus-ellenőrzése ezeket kizárja; ezek a C szelet (árva ország) részei.
+  Ugyanígy a női VB/barátságos XX-párok.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés

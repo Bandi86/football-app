@@ -247,6 +247,54 @@ async fn legacy_canceled_placeholder_gets_protection_flag() {
 }
 
 #[tokio::test]
+async fn same_competition_duplicate_is_resolved() {
+    // S229b: entitás-merge után két sor ugyanabban a versenyben is
+    // duplikátum lehet (pl. az osztrák 2. Liga a Wels/St. Pölten merge után).
+    let pool = test_pool().await;
+    let (original, _) = seed_min_match(&pool).await;
+    let (season_id, home, away, kickoff, competition_id): (Uuid, Uuid, Uuid, DateTime<Utc>, Uuid) =
+        sqlx::query_as(
+            "SELECT season_id, home_team_id, away_team_id, kickoff_at, competition_id
+           FROM core.match WHERE id=$1",
+        )
+        .bind(original)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id,home_ft,away_ft) VALUES ($1,2,0)")
+        .bind(original)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let dup = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.match
+         (id,competition_id,season_id,home_team_id,away_team_id,kickoff_at,
+          kickoff_precision,status,competition_timezone)
+         VALUES ($1,$2,$3,$4,$5,$6,'exact','scheduled','UTC')",
+    )
+    .bind(dup)
+    .bind(competition_id)
+    .bind(season_id)
+    .bind(home)
+    .bind(away)
+    .bind(kickoff)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let candidates = duplicate_fix::candidates(&pool, None, None).await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].winner_id, original);
+    assert_eq!(candidates[0].loser_id, dup);
+
+    let (_, rows) = duplicate_fix::apply(&pool, None, None).await.unwrap();
+    assert_eq!(rows, 1);
+    assert_eq!(status_of(&pool, dup).await, "canceled");
+}
+
+#[tokio::test]
 async fn exact_duplicate_prefers_result_over_country() {
     // S229: az eredményt hordozó exact sor nyer, még ha nincs is országa.
     let pool = test_pool().await;
