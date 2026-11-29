@@ -282,10 +282,17 @@
   build tiszta; új UI-teszt (`testMatchDetailHeroComesBeforeIntro…`)
   **passed (5,4 mp)**; teljes harness 26 tesztből 5 régi, A/B-vel
   bázison is reprodukált hibával — az új tesztek zöldek.
-- [ ] **Nem ellenőrzött:** a tényleges képernyőkép és AX-fa olvasása a
-  futó appból — a harness termináljának továbbra sincs Accessibility/
-  Screen Recording joga (`ax-probe` üres, `app-window-shot` sikertelen).
-  A vizuális kidolgozottságot a fixture-alapú UI-teszt és a build fedi.
+- [x] **Valódi macOS ellenőrzés (megoldódott az ablakpozíció és a jogok): az
+  app ablaka korábban x=-2286-on volt; `System Events`-zel {80,80}-ra
+  helyezve, majd `screencapture -x` és `ax-probe` már működött.
+  `FOOTBALL_UI_MATCH_ID=…` közvetlen indítással a Everton–Liverpool
+  részlete: `/tmp/fb-detail-direct.png` — a hero elöl van a két 46 pt-es
+  címerrel, nagy `13:00` kezdéssel, verseny/forduló Ütemezett + ellenőrzött
+  jelekkel, ELO-val és stadionnal; a bevezető lejjebb került.
+  `ax-press "Egymás ellen"` után `/tmp/fb-h2h.png` — az összesítő
+  13 gól / BTTS 60% / over2,5 60% / szöglet-lap 10,80–4,00, mind
+  coverage-számlálóval és magyar magyarázó lábléccel.
+  Az AX-fában mind a 8 szekcióButton azonosítható (`match.detail.section.*`).
 
 ## Nem ellenőrzött / fennmaradó kockázat
 
