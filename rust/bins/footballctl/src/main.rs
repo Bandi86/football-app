@@ -244,6 +244,9 @@ enum Command {
         as_of: Option<NaiveDate>,
         #[arg(long, default_value_t = false)]
         apply: bool,
+        /// S232: a Dixon–Coles rho illesztése a becslési ablakból.
+        #[arg(long, default_value_t = false)]
+        fit_rho: bool,
     },
     /// S211: hiányzó fordulószámok pótlása research obszervációkból.
     RoundsBackfill {
@@ -801,8 +804,13 @@ async fn main() -> Result<()> {
             WorkerAction::Tick => worker_tick(&pool, &store, &data_dir).await?,
         },
         Command::Identity { action } => identity_command(&pool, action).await?,
-        Command::PredictionFit { date, as_of, apply } => {
-            prediction_fit::run(&pool, date, as_of, apply).await?;
+        Command::PredictionFit {
+            date,
+            as_of,
+            apply,
+            fit_rho,
+        } => {
+            prediction_fit::run(&pool, date, as_of, apply, fit_rho).await?;
         }
         Command::RoundsBackfill { apply } => {
             rounds::run(&pool, apply).await?;

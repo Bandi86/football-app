@@ -212,6 +212,28 @@
   Accessibility/Screen Recording joga (`ax-press`, `app-window-shot`
   üres/képtelen). A Home-teszt és a fixture-harness fedi a logikát.
 
+## S232 — hosszabb backtest és `rho` illesztés (pénteki hátralék 1/3)
+
+- [x] **Gyökérok a korábbi 146 mintás méréshez:** a CLI kimenetét
+  `| head -2`-vel vágva a folyamat SIGPIPE-t kapott, és a predikciók
+  egy része nem íródott. Újra, fájlba irányítva: 5 napra
+  **1277 minta** (150 helyett) — ez a valódi 5 napos backtest.
+- [x] **`fit_rho` (tiszta Rust, 3 új teszt):** momentum-módszer a 0:0
+  és 1:1 cellákból, `[-0,2; 0,2]` korláttal, `V1_MIN_RHO_SAMPLES=200`
+  és `-0.05` fail-closed fallbackel. A CLI opcionális `--fit-rho`
+  kapcsolója külön `-rho` modellverziót ír, így a régi mérések
+  összehasonlíthatók maradnak. Illesztett érték: **-0,0151**.
+- [x] **Mérés (rögzítve `analytics.measurement`-ben):** fix rho 1X2 Brier
+  **0,2100**, illesztett **0,2097**; piac **0,2021** mindkettőnél.
+  btts 0,2556/0,2557, ou 0,2398/0,2398 — az illesztés gyakorlatilag
+  súlytalan, és a modell 1X2-n továbbra is **rosszabb a piacnál**.
+  A shadowban döntése változatlan; nem aktiválunk modellt.
+- [x] **Kapu:** fmt 0 · clippy 0 · build 0 · `check-foundation` 0 ·
+  predikció egységtesztek **26/0** · teljes workspace egy futásban
+  **756 passed / 1 failed** — az időzítés-érzékeny worker lock-teszt
+  izoláltan **5/5 zöld** (flaky, nem regresszió).
+- [ ] Fennmaradó pénteki tételek: S9 AI-gomb, 25/75 widget-lezárás.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés

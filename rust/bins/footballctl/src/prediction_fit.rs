@@ -16,6 +16,7 @@ pub async fn run(
     date: NaiveDate,
     as_of: Option<NaiveDate>,
     apply: bool,
+    fit_rho: bool,
 ) -> Result<()> {
     let cutoff = match as_of {
         Some(day) => day
@@ -24,11 +25,44 @@ pub async fn run(
             .context("érvénytelen as-of dátum")?,
         None => Utc::now(),
     };
-    let model_version = match as_of {
+    let mut model_version = match as_of {
         Some(day) => format!("{MODEL_VERSION}-bt-{day}"),
         None => MODEL_VERSION.to_owned(),
     };
     let history = analytics::scored_matches_before(pool, cutoff, 365).await?;
+    let scored: Vec<fit::ScoredMatch> = history
+        .iter()
+        .map(|m: &ScoredMatchRow| fit::ScoredMatch {
+            kickoff_at: m.kickoff_at,
+            home: m.home,
+            away: m.away,
+            home_goals: m.home_goals,
+            away_goals: m.away_goals,
+        })
+        .collect();
+    // S232: az illesztett rho külön modellverziót kap, hogy a régi fix
+    // -0.05-ös sorok és mérések változatlanul összehasonlíthatók maradjanak.
+    let rho = if fit_rho {
+        let (hg, ag) = scored
+            .iter()
+            .fold((0.0, 0.0), |(h, a), m| (h + m.home_goals, a + m.away_goals));
+        let n = scored.len() as f64;
+        let fitted = (n > 0.0)
+            .then(|| {
+                fit::fit_rho(
+                    &scored,
+                    (hg / n).max(0.05),
+                    (ag / n).max(0.05),
+                    fit::V1_MIN_RHO_SAMPLES,
+                )
+            })
+            .flatten()
+            .unwrap_or(fit::V1_RHO_FALLBACK);
+        model_version.push_str("-rho");
+        fitted
+    } else {
+        fit::V1_RHO_FALLBACK
+    };
     let upcoming = analytics::upcoming_matches(pool, date, cutoff).await?;
     if upcoming.is_empty() {
         println!("Nincs jövőbeli meccs a(z) {date} napon.");
@@ -40,19 +74,10 @@ pub async fn run(
         history.len(),
         upcoming.len()
     );
+    println!("  rho={rho:.4} (illesztett: {fit_rho})");
 
     let mut written = 0usize;
     for match_row in &upcoming {
-        let scored: Vec<fit::ScoredMatch> = history
-            .iter()
-            .map(|m: &ScoredMatchRow| fit::ScoredMatch {
-                kickoff_at: m.kickoff_at,
-                home: m.home,
-                away: m.away,
-                home_goals: m.home_goals,
-                away_goals: m.away_goals,
-            })
-            .collect();
         let Some(params) = fit::fit_lambdas(
             match_row.home,
             match_row.away,
@@ -64,7 +89,7 @@ pub async fn run(
             println!("  {} — nincs elég as-of adat, kimarad", match_row.id);
             continue;
         };
-        let Some(matrix) = goals::goal_matrix(params.lambda_home, params.lambda_away, -0.05, 14)
+        let Some(matrix) = goals::goal_matrix(params.lambda_home, params.lambda_away, rho, 14)
         else {
             continue;
         };

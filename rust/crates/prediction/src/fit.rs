@@ -156,6 +156,56 @@ pub fn fit_lambdas(
 pub const V1_K: f64 = 4.0;
 pub const V1_HALF_LIFE_DAYS: f64 = 180.0;
 
+/// A Dixon–Coles korrekció biztonságos tartománya és a korábbi fix érték.
+pub const V1_RHO_CLAMP: f64 = 0.20;
+pub const V1_RHO_FALLBACK: f64 = -0.05;
+pub const V1_MIN_RHO_SAMPLES: usize = 200;
+
+/// S232: `rho` illesztése momentum-módszerrel, kizárólag a becslési
+/// ablakból. A két legérzékenyebb cella (0:0 és 1:1) megfigyelt gyakoriságát
+/// hasonlítja a Poisson-várhatóhoz, majd a két becslés átlagát adja vissza.
+/// Fail-closed: kevés minta, nem pozitív lambda vagy nem véges eredmény
+/// esetén `None` — ilyenkor a hívó a dokumentált `-0.05` fallbacket használja.
+pub fn fit_rho(
+    matches: &[ScoredMatch],
+    lambda_home: f64,
+    lambda_away: f64,
+    min_samples: usize,
+) -> Option<f64> {
+    if matches.len() < min_samples
+        || !lambda_home.is_finite()
+        || lambda_home <= 0.0
+        || !lambda_away.is_finite()
+        || lambda_away <= 0.0
+    {
+        return None;
+    }
+    let p_h0 = crate::goals::poisson_pmf(lambda_home, 0)?;
+    let p_h1 = crate::goals::poisson_pmf(lambda_home, 1)?;
+    let p_a0 = crate::goals::poisson_pmf(lambda_away, 0)?;
+    let p_a1 = crate::goals::poisson_pmf(lambda_away, 1)?;
+    let exp00 = p_h0 * p_a0;
+    let exp11 = p_h1 * p_a1;
+    let n = matches.len() as f64;
+    let obs00 = matches
+        .iter()
+        .filter(|m| m.home_goals == 0.0 && m.away_goals == 0.0)
+        .count() as f64
+        / n;
+    let obs11 = matches
+        .iter()
+        .filter(|m| m.home_goals == 1.0 && m.away_goals == 1.0)
+        .count() as f64
+        / n;
+    let rho00 = -(obs00 - exp00) / (exp00 * lambda_home * lambda_away);
+    let rho11 = (exp11 - obs11) / exp11;
+    let rho = (rho00 + rho11) / 2.0;
+    if !rho.is_finite() {
+        return None;
+    }
+    Some(rho.clamp(-V1_RHO_CLAMP, V1_RHO_CLAMP))
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -242,5 +292,57 @@ mod tests {
         let away = Uuid::now_v7();
         assert!(fit_lambdas(home, away, at(10), &[], 0.0, V1_K).is_none());
         assert!(fit_lambdas(home, away, at(10), &[], V1_HALF_LIFE_DAYS, -1.0).is_none());
+    }
+
+    fn rho_sample(n: usize, boost00: f64, boost11: f64) -> Vec<ScoredMatch> {
+        let home = Uuid::now_v7();
+        let away = Uuid::now_v7();
+        let lh = 1.4;
+        let la = 1.1;
+        let exp00 =
+            crate::goals::poisson_pmf(lh, 0).unwrap() * crate::goals::poisson_pmf(la, 0).unwrap();
+        let exp11 =
+            crate::goals::poisson_pmf(lh, 1).unwrap() * crate::goals::poisson_pmf(la, 1).unwrap();
+        let n00 = ((n as f64) * exp00 * boost00).round() as usize;
+        let n11 = ((n as f64) * exp11 * boost11).round() as usize;
+        (0..n)
+            .map(|i| {
+                let goals = if i < n00 {
+                    (0.0, 0.0)
+                } else if i < n00 + n11 {
+                    (1.0, 1.0)
+                } else {
+                    (3.0, 2.0)
+                };
+                match_at((i % 28 + 1) as u32, home, away, goals.0, goals.1)
+            })
+            .collect()
+    }
+
+    #[test]
+    fn rho_fit_recovers_zero_from_independent_cells() {
+        let matches = rho_sample(2000, 1.0, 1.0);
+        let rho = fit_rho(&matches, 1.4, 1.1, V1_MIN_RHO_SAMPLES).unwrap();
+        assert!(rho.abs() < 0.02, "rho={rho}");
+    }
+
+    #[test]
+    fn rho_fit_detects_extra_draws_and_zero_zero() {
+        // Több 0:0 ÉS több 1:1 → mindkét momentum-becslés negatív.
+        let matches = rho_sample(2000, 1.6, 1.4);
+        let rho = fit_rho(&matches, 1.4, 1.1, V1_MIN_RHO_SAMPLES).unwrap();
+        assert!(rho < -0.02, "rho={rho}");
+        assert!(rho >= -V1_RHO_CLAMP);
+    }
+
+    #[test]
+    fn rho_fit_is_fail_closed_on_small_or_invalid_input() {
+        let matches = rho_sample(2000, 1.0, 1.0);
+        assert!(fit_rho(&matches[..10], 1.4, 1.1, V1_MIN_RHO_SAMPLES).is_none());
+        assert!(fit_rho(&matches, -1.0, 1.1, V1_MIN_RHO_SAMPLES).is_none());
+        // Extrém cellák: a korlátozás miatt nem robban ki.
+        let extreme = rho_sample(2000, 6.0, 0.01);
+        let rho = fit_rho(&extreme, 1.4, 1.1, V1_MIN_RHO_SAMPLES).unwrap();
+        assert!(rho.abs() <= V1_RHO_CLAMP + f64::EPSILON);
     }
 }
