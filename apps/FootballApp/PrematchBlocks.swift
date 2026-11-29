@@ -168,8 +168,6 @@ struct IntroBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AppTheme.Spacing.m)
-        .background(AppTheme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(accessibilityPrefix).block.intro")
     }
@@ -231,8 +229,6 @@ struct AvailabilityBlock: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AppTheme.Spacing.m)
-        .background(AppTheme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(accessibilityPrefix).block.availability")
     }
@@ -319,8 +315,6 @@ struct KeyPlayersBlock: View {
                 .foregroundStyle(AppTheme.tertiaryText)
         }
         .frame(maxWidth: .infinity, alignment: .leading)
-        .padding(AppTheme.Spacing.m)
-        .background(AppTheme.surface.opacity(0.6), in: RoundedRectangle(cornerRadius: 12, style: .continuous))
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(accessibilityPrefix).block.keyplayers")
     }

@@ -576,6 +576,7 @@ struct MatchDetailContent: View {
     private enum Section: String, CaseIterable {
         case overview
         case events
+        case h2h
         case stats
         case lineups
         case shots
@@ -586,6 +587,7 @@ struct MatchDetailContent: View {
             switch self {
             case .overview: return "Áttekintés"
             case .events: return "Események"
+            case .h2h: return "Egymás ellen"
             case .stats: return "Statisztika"
             case .lineups: return "Felállás"
             case .shots: return "Lövések"
@@ -598,6 +600,7 @@ struct MatchDetailContent: View {
             switch self {
             case .overview: return "rectangle.grid.1x2"
             case .events: return "clock.arrow.circlepath"
+            case .h2h: return "arrow.left.arrow.right"
             case .stats: return "chart.bar.xaxis"
             case .lineups: return "sportsball"
             case .shots: return "scope"
@@ -620,6 +623,9 @@ struct MatchDetailContent: View {
                         detailSection(.overview) { overviewContent }
                         if isAvailable(.events) {
                             detailSection(.events) { eventsContent }
+                        }
+                        if isAvailable(.h2h) {
+                            detailSection(.h2h) { h2hContent }
                         }
                         if isAvailable(.stats) {
                             detailSection(.stats) { statsContent }
@@ -646,6 +652,7 @@ struct MatchDetailContent: View {
     }
 
     private func sectionNavigation(proxy: ScrollViewProxy) -> some View {
+        ScrollView(.horizontal, showsIndicators: false) {
         HStack(spacing: AppTheme.Spacing.s) {
             ForEach(Section.allCases, id: \.self) { section in
                 Button {
@@ -686,6 +693,8 @@ struct MatchDetailContent: View {
             Spacer(minLength: 0)
         }
         .padding(.horizontal, AppTheme.Spacing.xl)
+        .frame(minWidth: .infinity)
+        }
         .padding(.vertical, 10)
         .background(AppTheme.background)
         .accessibilityElement(children: .contain)
@@ -709,15 +718,17 @@ struct MatchDetailContent: View {
             return true
         case .events:
             return !(detail.incidents ?? []).isEmpty
-                || !(detail.homeForm ?? []).isEmpty
-                || !(detail.awayForm ?? []).isEmpty
-                || !(detail.headToHead ?? []).isEmpty
-                || !(detail.homeNext ?? []).isEmpty
-                || !(detail.awayNext ?? []).isEmpty
                 || TimelineEmptyStateRules.shouldShowTimelineEmptyState(
                     status: detail.status,
                     incidents: detail.incidents
                 )
+        case .h2h:
+            return detail.h2hSummary != nil
+                || !(detail.headToHead ?? []).isEmpty
+                || !(detail.homeForm ?? []).isEmpty
+                || !(detail.awayForm ?? []).isEmpty
+                || !(detail.homeNext ?? []).isEmpty
+                || !(detail.awayNext ?? []).isEmpty
         case .stats:
             return hasStats || !(detail.tableSlice ?? []).isEmpty
         case .lineups:
@@ -735,31 +746,18 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var overviewContent: some View {
-        IntroBlock(
-            preview: detail.insight?.previewHu,
-            competition: detail.competitionName,
-            round: detail.roundLabel,
-            kickoff: Self.kickoff.string(from: detail.kickoffAt),
-            status: MatchRowView.statusLabel(for: detail.status),
-            accessibilityPrefix: accessibilityPrefix
+        // S233: a csapatcímeres hero elöl — a bevezető csak utána jön.
+        MatchHeroHeader(
+            detail: detail,
+            scoreText: scoreText,
+            scoreNote: scoreNote,
+            isLive: isLive,
+            logos: logos,
+            accessibilityPrefix: accessibilityPrefix,
+            onSelectTeam: onSelectTeam,
+            onSelectCompetition: onSelectCompetition
         )
 
-        ScoreboardHero(
-            home: detail.homeName,
-            away: detail.awayName,
-            homeLogo: detail.homeLogo,
-            awayLogo: detail.awayLogo,
-            homeElo: detail.homeElo,
-            awayElo: detail.awayElo,
-            homePosition: detail.homePosition,
-            awayPosition: detail.awayPosition,
-            score: scoreText,
-            note: scoreNote,
-            statusLabel: MatchRowView.statusLabel(for: detail.status),
-            isLive: isLive,
-            gateState: detail.gateState,
-            logos: logos
-        )
 
         if let note = MatchCardModel.unresolvedPairNote(home: detail.homeName,
                                                         away: detail.awayName) {
@@ -783,27 +781,90 @@ struct MatchDetailContent: View {
         )
         .accessibilityIdentifier("\(accessibilityPrefix).verification")
 
-        AvailabilityBlock(
-            injuries: detail.insight?.injuries?.items ?? [],
+        DetailSectionCard(title: "Bevezető", symbol: "text.alignleft",
+                          accessibilityID: "\(accessibilityPrefix).block.intro.card") {
+            IntroBlock(
+                preview: detail.insight?.previewHu,
+                competition: detail.competitionName,
+                round: detail.roundLabel,
+                kickoff: Self.kickoff.string(from: detail.kickoffAt),
+                status: MatchRowView.statusLabel(for: detail.status),
+                accessibilityPrefix: accessibilityPrefix
+            )
+        }
+
+        DetailSectionCard(title: "Hiányzók, sérülések", symbol: "cross.case",
+                          note: "Forrás-tény",
+                          accessibilityID: "\(accessibilityPrefix).block.availability.card") {
+            AvailabilityBlock(
+                injuries: detail.insight?.injuries?.items ?? [],
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                homeLogo: detail.homeLogo,
+                awayLogo: detail.awayLogo,
+                logos: logos,
+                accessibilityPrefix: accessibilityPrefix
+            )
+        }
+
+        DetailSectionCard(title: "Kulcsjátékosok", symbol: "star",
+                          warning: "Forrás szerinti szerep — nem megerősített kezdő",
+                          accessibilityID: "\(accessibilityPrefix).block.keyplayers.card") {
+            KeyPlayersBlock(
+                micro: micro,
+                incidents: detail.incidents,
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                homeLogo: detail.homeLogo,
+                awayLogo: detail.awayLogo,
+                logos: logos,
+                accessibilityPrefix: accessibilityPrefix,
+                onSelectPlayer: onSelectPlayer
+            )
+        }
+
+        SeasonComparisonBlock(
+            stats: detail.insight?.seasonStats,
             homeName: detail.homeName,
             awayName: detail.awayName,
-            homeLogo: detail.homeLogo,
-            awayLogo: detail.awayLogo,
-            logos: logos,
+            generatedAt: detail.insight?.capturedAt,
             accessibilityPrefix: accessibilityPrefix
         )
+    }
 
-        KeyPlayersBlock(
-            micro: micro,
-            incidents: detail.incidents,
-            homeName: detail.homeName,
-            awayName: detail.awayName,
-            homeLogo: detail.homeLogo,
-            awayLogo: detail.awayLogo,
-            logos: logos,
-            accessibilityPrefix: accessibilityPrefix,
-            onSelectPlayer: onSelectPlayer
+    @ViewBuilder
+    private var h2hContent: some View {
+        HeadToHeadSummaryBlock(
+            summary: detail.h2hSummary,
+            accessibilityPrefix: accessibilityPrefix
         )
+        if let headToHead = detail.headToHead, !headToHead.isEmpty {
+            HeadToHeadList(
+                entries: headToHead,
+                accessibilityPrefix: accessibilityPrefix,
+                onSelectMatch: onSelectMatch
+            )
+        }
+        if !(detail.homeForm ?? []).isEmpty || !(detail.awayForm ?? []).isEmpty {
+            FormStrip(
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                homeForm: detail.homeForm ?? [],
+                awayForm: detail.awayForm ?? [],
+                accessibilityPrefix: accessibilityPrefix,
+                onSelectMatch: onSelectMatch
+            )
+        }
+        if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
+            NextMatchesStrip(
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                homeNext: detail.homeNext ?? [],
+                awayNext: detail.awayNext ?? [],
+                accessibilityPrefix: accessibilityPrefix,
+                onSelectMatch: onSelectMatch
+            )
+        }
     }
 
     @ViewBuilder
@@ -821,35 +882,6 @@ struct MatchDetailContent: View {
             MatchTimelineEmptyState()
         }
 
-        if !(detail.homeForm ?? []).isEmpty || !(detail.awayForm ?? []).isEmpty {
-            FormStrip(
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                homeForm: detail.homeForm ?? [],
-                awayForm: detail.awayForm ?? [],
-                accessibilityPrefix: accessibilityPrefix,
-                onSelectMatch: onSelectMatch
-            )
-        }
-
-        if let headToHead = detail.headToHead, !headToHead.isEmpty {
-            HeadToHeadList(
-                entries: headToHead,
-                accessibilityPrefix: accessibilityPrefix,
-                onSelectMatch: onSelectMatch
-            )
-        }
-
-        if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
-            NextMatchesStrip(
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                homeNext: detail.homeNext ?? [],
-                awayNext: detail.awayNext ?? [],
-                accessibilityPrefix: accessibilityPrefix,
-                onSelectMatch: onSelectMatch
-            )
-        }
     }
 
     @ViewBuilder
@@ -919,7 +951,14 @@ struct MatchDetailContent: View {
             MarketOddsList(response: markets)
         }
         if let prediction {
-            PredictionCard(prediction: prediction, market: detail.odds)
+            DetailSectionCard(
+                title: "Saját predikció",
+                symbol: "brain",
+                warning: "NEM ELLENŐRZÖTT · SHADOW MODELL",
+                accessibilityID: "\(accessibilityPrefix).block.prediction"
+            ) {
+                PredictionCard(prediction: prediction, market: detail.odds)
+            }
         }
     }
 

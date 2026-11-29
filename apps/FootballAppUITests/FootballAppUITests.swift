@@ -462,6 +462,27 @@ final class FootballAppUITests: XCTestCase {
 
     /// A redesignált meccs-részletező a gazdag szakaszokat (statisztika,
     /// odds-mátrix, ellenőrzés) a fixture-adatból jeleníti meg.
+    /// S233: a részletező a csapatcímeres heroval kezd, és a H2H/szezon
+    /// blokkok külön, azonosítható szekciókban vannak.
+    func testMatchDetailHeroComesBeforeIntroAndHasDedicatedSections() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        card.click()
+        XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
+                      "a részletező nem nyílt meg")
+
+        let hero = element("match.detail.hero", in: app)
+        XCTAssertTrue(hero.waitForExistence(timeout: 10), "a csapatcímeres hero hiányzik")
+        XCTAssertTrue(element("match.detail.hero.home", in: app).exists, "a hazai oldal hiányzik")
+        XCTAssertTrue(element("match.detail.hero.away", in: app).exists, "a vendég oldal hiányzik")
+        XCTAssertTrue(element("match.detail.hero.score", in: app).exists, "az eredmény hiányzik")
+        XCTAssertTrue(element("match.detail.block.intro", in: app).exists, "a bevezető hiányzik")
+        XCTAssertTrue(element("match.detail.section.h2h", in: app).exists, "a H2H szekció hiányzik")
+        XCTAssertTrue(element("match.detail.block.season", in: app).exists, "a szezon-összehasonlítás hiányzik")
+    }
+
     func testMatchDetailShowsRichSections() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()

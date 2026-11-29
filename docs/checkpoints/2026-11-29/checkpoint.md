@@ -254,6 +254,39 @@
   valódi macOS-en (a UI-teszt csak a lap megnyitását fedi, a
   fixture-szerver nem szolgálja ki az AI végpontot).
 
+## S233 — Meccsrészletező új infoarchitektúrája (csak ez a terület)
+
+- [x] **Kutatás/inspiráció:** FotMob, Sofascore, ESPN meccslapjai — közös
+  minta: a két csapat címere + eredmény/kezdési idő a legnagyobb elem,
+  és a bevezető csak utána jön; a jövőbeli meccsnél nem hamis 0:0, hanem
+  nagy kezdési idő szerepel. A `swiftui-macos-client` skill (Theme,
+  akadálymentesség, Swift 6, kapu) végig alkalmazva.
+- [x] **Hero elöl:** új `MatchHeroHeader` — verseny/szezon/forduló +
+  publikációs pill + státusz, két 46 pt-es csapatcímér kattintható névvel,
+  ELO/helyezés, középen nagy eredmény vagy HH:mm kezdés, stadion/időjárás.
+  A régi `ScoreboardHero` kikerült a betöltött nézetből; az `IntroBlock`
+  az ellenőrzési sáv után került.
+- [x] **8 görgethető szekció:** Áttekintés · Események · Egymás ellen ·
+  Statisztika · Felállás · Lövések · Odds · Research. A H2H, forma és
+  következő meccsek külön szakaszba kerültek, nem az Események alá.
+- [x] **Új blokkok:** `SeasonComparisonBlock` (csak nem-null mezők,
+  „–" a hiányra, forrás + pillanatkép idő) és `HeadToHeadSummaryBlock`
+  (S221 `h2h_summary`, minden szám mellett coverage). A shadow predikció
+  kiemelt kártya „NEM ELLENŐRZÖTT · SHADOW MODELL" jelzéssel.
+- [x] **Egységes kártya:** `DetailSectionCard` ikonos címsorral, forrás-
+  vagy figyelmeztető megjegyzéssel; minden blokk saját AX-azonosítót és
+  magyar címkét kap. `reduceMotion` és Theme-színek tisztelete megmaradt.
+- [x] **Tiszta formázás a Core-ban:** `DetailPresentation.seasonRows` és
+  `.h2hMetrics` + 4 új teszt (hiány vs. nulla, coverage, üres bemenet).
+- [x] **Kapu (mért):** Core **9/0** (új suite is), app unit **115/0**,
+  build tiszta; új UI-teszt (`testMatchDetailHeroComesBeforeIntro…`)
+  **passed (5,4 mp)**; teljes harness 26 tesztből 5 régi, A/B-vel
+  bázison is reprodukált hibával — az új tesztek zöldek.
+- [ ] **Nem ellenőrzött:** a tényleges képernyőkép és AX-fa olvasása a
+  futó appból — a harness termináljának továbbra sincs Accessibility/
+  Screen Recording joga (`ax-probe` üres, `app-window-shot` sikertelen).
+  A vizuális kidolgozottságot a fixture-alapú UI-teszt és a build fedi.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés
