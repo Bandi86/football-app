@@ -161,6 +161,28 @@
   kontextus-ellenőrzése ezeket kizárja; ezek a C szelet (árva ország) részei.
   Ugyanígy a női VB/barátságos XX-párok.
 
+## S229c — árva ország / XX entitások maradékai
+
+- [x] A felhasználó által jelzett `Sloga Doboj – Radnik Bijeljina`
+  „nemzetközi" sora a `Premijer Liga` (ország nélkül) alatt volt;
+  az A szeletben a kanonikus `Premier League [BA]` sor javára leállításra
+  került. A versenynek 2 sora van, mindkettő `canceled` — **nincs aktív
+  megjelenített sor**.
+- [x] Két további, kanonikus-ID alapú csoportosítás elől kimaradt XX-duplikátum:
+  `Deportivo Moron – Colón (Santa Fe)` (`date_only`, XX) és
+  `CSD Macará – Liga de Quito` (XX) — mindkettő elavalt, eredmény nélküli,
+  és egy-egy lezárt/eredményes pár duplikátuma. Tudatos, auditált revízióval
+  `canceled` + `duplicate_placeholder=true` (2 `ops.audit_event`,
+  `winner_id` a kanonikus sor). Törlés nem történt.
+- [x] A női barátságosok / VB-párok duplikátumai az A szelet rendezése után
+  **0**-ra csökkentek; a többi XX-entitás (pl. `SV Kapfenberg` barátságosai)
+  külön napokon lévő, nem duplikátum sor.
+- [x] Integritás 11-25…11-29: duplikátum 0 / `OK`; `daily-check 11-28` és
+  `11-29` egyaránt **EXIT=0 ZÖLD**.
+- [ ] A teljes DB-ben továbbra is ~150 aktív meccs van ország nélküli
+  versenyben — ezek többsége legitim nemzetközi kupa (AFC, CONCACAF, Euro
+  selejtezők), nem hiba; páronkénti felülvizsgálat külön szelet.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés
