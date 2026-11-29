@@ -182,6 +182,15 @@ struct MatchHeroHeader: View {
                          id: detail.awayTeamId, isHome: false)
             }
 
+            HeroFormOddsStrip(
+                homeForm: detail.homeForm ?? [],
+                awayForm: detail.awayForm ?? [],
+                odds: detail.odds,
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                accessibilityPrefix: accessibilityPrefix
+            )
+
             if let venue = detail.venue?.displayText ?? detail.weather?.displayText {
                 Text(venue)
                     .font(.appLabel(10))

@@ -575,6 +575,7 @@ struct MatchDetailContent: View {
     /// megjelenik a sávban, ha az adata nincs — ilyenkor letiltott, halvány gomb.
     private enum Section: String, CaseIterable {
         case overview
+        case prematch
         case events
         case h2h
         case stats
@@ -586,6 +587,7 @@ struct MatchDetailContent: View {
         var title: String {
             switch self {
             case .overview: return "Áttekintés"
+            case .prematch: return "Pre-match"
             case .events: return "Események"
             case .h2h: return "Egymás ellen"
             case .stats: return "Statisztika"
@@ -599,6 +601,7 @@ struct MatchDetailContent: View {
         var symbol: String {
             switch self {
             case .overview: return "rectangle.grid.1x2"
+            case .prematch: return "chart.line.uptrend.xyaxis"
             case .events: return "clock.arrow.circlepath"
             case .h2h: return "arrow.left.arrow.right"
             case .stats: return "chart.bar.xaxis"
@@ -623,6 +626,9 @@ struct MatchDetailContent: View {
                         detailSection(.overview) { overviewContent }
                         if isAvailable(.events) {
                             detailSection(.events) { eventsContent }
+                        }
+                        if isAvailable(.prematch) {
+                            detailSection(.prematch) { prematchContent }
                         }
                         if isAvailable(.h2h) {
                             detailSection(.h2h) { h2hContent }
@@ -716,6 +722,8 @@ struct MatchDetailContent: View {
         switch section {
         case .overview:
             return true
+        case .prematch:
+            return detail.homePrematch != nil || detail.awayPrematch != nil
         case .events:
             return !(detail.incidents ?? []).isEmpty
                 || TimelineEmptyStateRules.shouldShowTimelineEmptyState(
@@ -828,6 +836,17 @@ struct MatchDetailContent: View {
             homeName: detail.homeName,
             awayName: detail.awayName,
             generatedAt: detail.insight?.capturedAt,
+            accessibilityPrefix: accessibilityPrefix
+        )
+    }
+
+    @ViewBuilder
+    private var prematchContent: some View {
+        PrematchMetricsBlock(
+            home: detail.homePrematch,
+            away: detail.awayPrematch,
+            homeName: detail.homeName,
+            awayName: detail.awayName,
             accessibilityPrefix: accessibilityPrefix
         )
     }

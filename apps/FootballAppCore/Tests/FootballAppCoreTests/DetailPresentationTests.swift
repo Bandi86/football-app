@@ -35,7 +35,7 @@ final class DetailPresentationTests: XCTestCase {
     func testH2HMetricsCarryCoverageAndHideUnknownStats() {
         let summary = H2HSummary(
             matches: 5, withStats: 2, totalGoals: 13, bttsPct: 60,
-            over25Pct: nil, cornersAvg: 9.8, cardsAvg: 4.8)
+            over25Pct: nil as Double?, cornersAvg: 9.8, cardsAvg: 4.8)
         let rows = DetailPresentation.h2hMetrics(summary)
         XCTAssertEqual(rows.count, 3)
         XCTAssertEqual(rows[0].value, "13")
@@ -43,6 +43,29 @@ final class DetailPresentationTests: XCTestCase {
         XCTAssertEqual(rows[1].value, "60%")
         XCTAssertTrue(rows[2].coverage.contains("2/5"))
         XCTAssertFalse(rows.contains { $0.label == "2,5 felett" })
+    }
+
+    func testPrematchRowsGroupMetricsAndUseCoverage() {
+        func stats(matches: Int, with: Int, xg: Double?) -> PrematchStats {
+            PrematchStats(
+                matches: matches, withStats: with, goalsFor: 7, goalsAgainst: 6,
+                goalsForAvg: 1.4, goalsAgainstAvg: 1.2, xgFor: xg, xgAgainst: nil as Double?,
+                xgForAvg: xg, xgAgainstAvg: nil as Double?, shotsForAvg: 12, shotsAgainstAvg: nil as Double?,
+                shotsOnTargetForAvg: nil as Double?, cornersForAvg: 5, cornersAgainstAvg: nil as Double?,
+                yellowForAvg: 2, yellowAgainstAvg: nil as Double?, redForAvg: nil as Double?, foulsForAvg: nil as Double?,
+                bttsPct: 60, over25Pct: nil as Double?, cleanSheetPct: nil as Double?)
+        }
+        let rows = DetailPresentation.prematchRows(
+            home: stats(matches: 5, with: 5, xg: 8.4),
+            away: stats(matches: 5, with: 3, xg: nil))
+        XCTAssertEqual(rows.first?.group, "Gólok")
+        XCTAssertTrue(rows.contains { $0.label == "Szöglet / meccs" && $0.home == "5,00" })
+        let xg = rows.first { $0.label == "Összes xG" }
+        XCTAssertEqual(xg?.home, "8,40")
+        XCTAssertEqual(xg?.away, "–")
+        XCTAssertTrue(xg?.coverage.contains("5/5") == true)
+        XCTAssertTrue(Set(rows.map { $0.group }).contains("Támadás"))
+        XCTAssertTrue(DetailPresentation.prematchRows(home: nil, away: nil).isEmpty)
     }
 
     func testH2HMetricsWithoutSummaryAreEmpty() {

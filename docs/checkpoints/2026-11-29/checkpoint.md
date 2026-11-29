@@ -294,6 +294,35 @@
   coverage-számlálóval és magyar magyarázó lábléccel.
   Az AX-fában mind a 8 szekcióButton azonosítható (`match.detail.section.*`).
 
+## S234 — pre-match metrikák, forma és 1X2 a heroban
+
+- [x] **Gyökérok a „források nem működnek" jelzésnek:** a kiválasztott
+  jövőbeli meccshez nincs `fact.match_link` sor (4787 sor van globálisan,
+  de ehhez az ID-hez 0) és nincs research `insight` sem — ez adatlefedettség,
+  nem renderelési hiba; a panel ezt őszintén jelzi, nem talál ki linket.
+- [x] **Hero sáv:** az utolsó 5 meccs W/D/L + eredmény chipjei a két
+  csapatnál, középen az 1X2 odds számok (pl. 4,50 / 3,80 / 1,75) —
+  `match.detail.hero.formOdds`, AX-címkék minden chiphez.
+- [x] **Backend:** új `home_prematch`/`away_prematch` a `/v1/match` válaszban;
+  tiszta `football_domain::prematch::summarize_prematch` (3 teszt) a
+  lejátszott meccsekből: összes/átlag gól, összes/átlag xG, lövés,
+  kapura lövés, szöglet, sárga/piros lap, szabálytalanság, BTTS/over/
+  clean-sheet %. A statisztikai átlagok `with_stats/matches` coverage-t
+  hordanak; a hiány `null`/`–`, nem 0. Az xG SQL NUMERIC → float8 cast
+  kellett (500-as hiba javítva).
+- [x] **Új „Pre-match" fül:** csoportosított kétoszlopos tábla (Gólok,
+  Támadás, Védekezés, Fegyelmi, Trend) + „PASSZOK · NINCS ADAT" magyarázat
+  — a forrás nem ad csapat-szintű passzadatot, nem becsülünk.
+- [x] **Kapu (mért):** Rust **786/0**, clippy 0, fmt 0, build 0,
+  `check-foundation` 0; Core **10/0** (új `prematchRows` teszt), app unit
+  **115/0**; új UI-teszt (`testPrematchMetricsAndHeroFormOddsStrip`)
+  **passed (8 mp)**; kontrakt-fixture 73 kulcs, Rust+Swift round-trip zöld.
+- [x] **Valódi macOS:** `/tmp/fb-s234-loaded.png` — Everton form
+  L 0:4 / W 3:1 / W 1:0 / W 3:1 / L 0:2, középen 4,50 / 3,80 / 1,75,
+  Liverpool W 3:0 / W 4:0 / D 1:1 / D 1:1 / W 3:1.
+  `/tmp/fb-s234-prem.png` — a Pre-match tábla minden csoportja olvashatóan,
+  coverage-számlálóval és a passzhiány őszinte jelzésével.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés

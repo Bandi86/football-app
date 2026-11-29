@@ -1,5 +1,97 @@
 import Foundation
 
+/// S234: egy csapat utolsó öt meccséből számolt pre-match mutatók.
+/// A gólalapú értékek minden form-meccsből, a statisztikai átlagok csak
+/// azokból jönnek, amelyekhez volt rögzített `match_stats` sor.
+public struct PrematchStats: Decodable, Equatable, Sendable {
+    public let matches: Int
+    public let withStats: Int
+    public let goalsFor: Int?
+    public let goalsAgainst: Int?
+    public let goalsForAvg: Double?
+    public let goalsAgainstAvg: Double?
+    public let xgFor: Double?
+    public let xgAgainst: Double?
+    public let xgForAvg: Double?
+    public let xgAgainstAvg: Double?
+    public let shotsForAvg: Double?
+    public let shotsAgainstAvg: Double?
+    public let shotsOnTargetForAvg: Double?
+    public let cornersForAvg: Double?
+    public let cornersAgainstAvg: Double?
+    public let yellowForAvg: Double?
+    public let yellowAgainstAvg: Double?
+    public let redForAvg: Double?
+    public let foulsForAvg: Double?
+    public let bttsPct: Double?
+    public let over25Pct: Double?
+    public let cleanSheetPct: Double?
+
+    public init(
+        matches: Int = 0, withStats: Int = 0,
+        goalsFor: Int? = nil, goalsAgainst: Int? = nil,
+        goalsForAvg: Double? = nil, goalsAgainstAvg: Double? = nil,
+        xgFor: Double? = nil, xgAgainst: Double? = nil,
+        xgForAvg: Double? = nil, xgAgainstAvg: Double? = nil,
+        shotsForAvg: Double? = nil, shotsAgainstAvg: Double? = nil,
+        shotsOnTargetForAvg: Double? = nil,
+        cornersForAvg: Double? = nil, cornersAgainstAvg: Double? = nil,
+        yellowForAvg: Double? = nil, yellowAgainstAvg: Double? = nil,
+        redForAvg: Double? = nil, foulsForAvg: Double? = nil,
+        bttsPct: Double? = nil, over25Pct: Double? = nil, cleanSheetPct: Double? = nil
+    ) {
+        self.matches = matches; self.withStats = withStats
+        self.goalsFor = goalsFor; self.goalsAgainst = goalsAgainst
+        self.goalsForAvg = goalsForAvg; self.goalsAgainstAvg = goalsAgainstAvg
+        self.xgFor = xgFor; self.xgAgainst = xgAgainst
+        self.xgForAvg = xgForAvg; self.xgAgainstAvg = xgAgainstAvg
+        self.shotsForAvg = shotsForAvg; self.shotsAgainstAvg = shotsAgainstAvg
+        self.shotsOnTargetForAvg = shotsOnTargetForAvg
+        self.cornersForAvg = cornersForAvg; self.cornersAgainstAvg = cornersAgainstAvg
+        self.yellowForAvg = yellowForAvg; self.yellowAgainstAvg = yellowAgainstAvg
+        self.redForAvg = redForAvg; self.foulsForAvg = foulsForAvg
+        self.bttsPct = bttsPct; self.over25Pct = over25Pct; self.cleanSheetPct = cleanSheetPct
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case matches, withStats = "with_stats"
+        case goalsFor = "goals_for", goalsAgainst = "goals_against"
+        case goalsForAvg = "goals_for_avg", goalsAgainstAvg = "goals_against_avg"
+        case xgFor = "xg_for", xgAgainst = "xg_against"
+        case xgForAvg = "xg_for_avg", xgAgainstAvg = "xg_against_avg"
+        case shotsForAvg = "shots_for_avg", shotsAgainstAvg = "shots_against_avg"
+        case shotsOnTargetForAvg = "shots_on_target_for_avg"
+        case cornersForAvg = "corners_for_avg", cornersAgainstAvg = "corners_against_avg"
+        case yellowForAvg = "yellow_for_avg", yellowAgainstAvg = "yellow_against_avg"
+        case redForAvg = "red_for_avg", foulsForAvg = "fouls_for_avg"
+        case bttsPct = "btts_pct", over25Pct = "over25_pct"
+        case cleanSheetPct = "clean_sheet_pct"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        matches = try c.decodeIfPresent(Int.self, forKey: .matches) ?? 0
+        withStats = try c.decodeIfPresent(Int.self, forKey: .withStats) ?? 0
+        func d(_ key: CodingKeys) throws -> Double? {
+            try c.decodeIfPresent(Double.self, forKey: key)
+        }
+        func i(_ key: CodingKeys) throws -> Int? {
+            try c.decodeIfPresent(Int.self, forKey: key)
+        }
+        goalsFor = try i(.goalsFor); goalsAgainst = try i(.goalsAgainst)
+        goalsForAvg = try d(.goalsForAvg); goalsAgainstAvg = try d(.goalsAgainstAvg)
+        xgFor = try d(.xgFor); xgAgainst = try d(.xgAgainst)
+        xgForAvg = try d(.xgForAvg); xgAgainstAvg = try d(.xgAgainstAvg)
+        shotsForAvg = try d(.shotsForAvg); shotsAgainstAvg = try d(.shotsAgainstAvg)
+        shotsOnTargetForAvg = try d(.shotsOnTargetForAvg)
+        cornersForAvg = try d(.cornersForAvg); cornersAgainstAvg = try d(.cornersAgainstAvg)
+        yellowForAvg = try d(.yellowForAvg); yellowAgainstAvg = try d(.yellowAgainstAvg)
+        redForAvg = try d(.redForAvg); foulsForAvg = try d(.foulsForAvg)
+        bttsPct = try d(.bttsPct); over25Pct = try d(.over25Pct)
+        cleanSheetPct = try d(.cleanSheetPct)
+    }
+}
+
 /// Egy kanonikus meccs teljes, ellenőrzött képe (S10).
 public struct MatchDetail: Decodable, Equatable, Sendable {
     public let id: UUID
@@ -80,6 +172,9 @@ public struct MatchDetail: Decodable, Equatable, Sendable {
     public let headToHead: [HeadToHeadEntry]?
     /// S221: a H2H-listából számolt összesítő (coverage mezővel).
     public let h2hSummary: H2HSummary?
+    /// S234: csapatonkénti pre-match mutatók az utolsó öt meccsből.
+    public let homePrematch: PrematchStats?
+    public let awayPrematch: PrematchStats?
     /// A két csapat következő meccsei (legfeljebb 3-3).
     public let homeNext: [NextMatchEntry]?
     public let awayNext: [NextMatchEntry]?
@@ -159,6 +254,8 @@ public struct MatchDetail: Decodable, Equatable, Sendable {
         case awayForm = "away_form"
         case headToHead = "head_to_head"
         case h2hSummary = "h2h_summary"
+        case homePrematch = "home_prematch"
+        case awayPrematch = "away_prematch"
         case homeNext = "home_next"
         case awayNext = "away_next"
         case homePosition = "home_position"

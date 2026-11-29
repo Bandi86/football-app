@@ -4,6 +4,7 @@ pub mod manual_edit;
 pub mod match_state;
 pub mod ops;
 pub mod policy;
+pub mod prematch;
 pub mod trust;
 pub mod verification;
 

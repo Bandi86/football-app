@@ -483,6 +483,25 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(element("match.detail.block.season", in: app).exists, "a szezon-összehasonlítás hiányzik")
     }
 
+    /// S234: a hero alján forma + 1X2 odds, külön Pre-match szekcióval.
+    func testPrematchMetricsAndHeroFormOddsStrip() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        card.click()
+        XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
+                      "a részletező nem nyílt meg")
+        XCTAssertTrue(element("match.detail.hero.formOdds", in: app).exists, "a forma/odds sáv hiányzik")
+        XCTAssertTrue(element("match.detail.hero.odds", in: app).exists, "az 1X2 odds hiányzik")
+
+        let tab = element("match.detail.section.prematch", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "a Pre-match fül hiányzik")
+        tab.click()
+        XCTAssertTrue(element("match.detail.block.prematch", in: app).waitForExistence(timeout: 10),
+                      "a pre-match metrika blokk hiányzik")
+    }
+
     func testMatchDetailShowsRichSections() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()

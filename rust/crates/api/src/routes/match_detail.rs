@@ -63,6 +63,8 @@ pub async fn match_detail(
         detail.away_form = extras.away_form;
         detail.head_to_head = extras.head_to_head;
         detail.h2h_summary = extras.h2h_summary;
+        detail.home_prematch = extras.home_prematch;
+        detail.away_prematch = extras.away_prematch;
         detail.home_next = extras.home_next;
         detail.away_next = extras.away_next;
         detail.home_position = extras.home_position;

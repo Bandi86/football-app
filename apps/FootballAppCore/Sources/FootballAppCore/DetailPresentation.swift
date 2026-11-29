@@ -57,6 +57,52 @@ public enum DetailPresentation {
         return candidates.compactMap { pair($0.0, $0.1) }
     }
 
+    /// S234: pre-match metrikák csapatonként, kétoldalas megjelenítéshez.
+    public struct PrematchRow: Equatable, Sendable {
+        public let label: String
+        public let home: String
+        public let away: String
+        public let coverage: String
+        public let group: String
+        public init(label: String, home: String, away: String, coverage: String, group: String) {
+            self.label = label; self.home = home; self.away = away
+            self.coverage = coverage; self.group = group
+        }
+    }
+
+    /// A hiány „–", nem 0. A statisztikai sorok coverage-e a `with_stats`.
+    public static func prematchRows(home: PrematchStats?, away: PrematchStats?) -> [PrematchRow] {
+        guard let home, let away else { return [] }
+        let all = "\(home.matches) meccs"
+        let stat = "\(home.withStats)/\(home.matches) meccs"
+        func row(_ group: String, _ label: String, _ pick: (PrematchStats) -> String?,
+                 _ coverage: String) -> PrematchRow? {
+            let h = pick(home), a = pick(away)
+            guard h != nil || a != nil else { return nil }
+            return PrematchRow(label: label, home: h ?? "–", away: a ?? "–",
+                               coverage: coverage, group: group)
+        }
+        let spec: [(String, String, (PrematchStats) -> String?, String)] = [
+            ("Gólok", "Összes gól", { $0.goalsFor.map(intText) }, all),
+            ("Gólok", "Gól / meccs", { $0.goalsForAvg.map(doubleText) }, all),
+            ("Gólok", "Kapott gól / meccs", { $0.goalsAgainstAvg.map(doubleText) }, all),
+            ("Támadás", "Összes xG", { $0.xgFor.map(doubleText) }, stat),
+            ("Támadás", "xG / meccs", { $0.xgForAvg.map(doubleText) }, stat),
+            ("Támadás", "Lövés / meccs", { $0.shotsForAvg.map(doubleText) }, stat),
+            ("Támadás", "Kapura lövés / meccs", { $0.shotsOnTargetForAvg.map(doubleText) }, stat),
+            ("Támadás", "Szöglet / meccs", { $0.cornersForAvg.map(doubleText) }, stat),
+            ("Védekezés", "Kapott xG / meccs", { $0.xgAgainstAvg.map(doubleText) }, stat),
+            ("Védekezés", "Kapott szöglet / meccs", { $0.cornersAgainstAvg.map(doubleText) }, stat),
+            ("Fegyelmi", "Sárga lap / meccs", { $0.yellowForAvg.map(doubleText) }, stat),
+            ("Fegyelmi", "Piros lap / meccs", { $0.redForAvg.map(doubleText) }, stat),
+            ("Fegyelmi", "Szabálytalanság / meccs", { $0.foulsForAvg.map(doubleText) }, stat),
+            ("Trend", "BTTS", { $0.bttsPct.map(doubleText) }, all),
+            ("Trend", "2,5 felett", { $0.over25Pct.map(doubleText) }, all),
+            ("Trend", "Clean sheet", { $0.cleanSheetPct.map(doubleText) }, all)
+        ]
+        return spec.compactMap { row($0.0, $0.1, $0.2, $0.3) }
+    }
+
     public struct H2HMetric: Equatable, Sendable {
         public let label: String
         public let value: String

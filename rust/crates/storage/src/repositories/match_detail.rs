@@ -88,6 +88,12 @@ pub struct MatchDetailRow {
     /// Régi válaszokból hiányozhat → `null`.
     #[serde(default)]
     pub h2h_summary: Option<H2HSummary>,
+    /// S234: a hazai csapat utolsó öt meccséből számolt pre-match mutatók.
+    #[serde(default)]
+    pub home_prematch: PrematchStats,
+    /// S234: a vendég csapat pre-match mutatói.
+    #[serde(default)]
+    pub away_prematch: PrematchStats,
     /// A hazai csapat következő legfeljebb három meccse.
     #[serde(default)]
     pub home_next: Vec<NextMatchEntry>,
@@ -585,6 +591,8 @@ impl From<MatchDetailDbRow> for MatchDetailRow {
             away_form: Vec::new(),
             head_to_head: Vec::new(),
             h2h_summary: None,
+            home_prematch: PrematchStats::default(),
+            away_prematch: PrematchStats::default(),
             home_next: Vec::new(),
             away_next: Vec::new(),
             home_position: None,
@@ -659,6 +667,171 @@ pub struct H2HSummary {
     pub cards_avg: Option<f64>,
 }
 
+/// S234: a csapat utolsó öt meccséből számolt pre-match mutatók.
+/// A gólalapú értékek minden form-meccsből, a statisztikai átlagok csak
+/// azokból a meccsekből jönnek, amelyekhez volt `fact.match_stats` sor.
+#[derive(
+    Debug, Clone, PartialEq, Default, serde::Serialize, serde::Deserialize, utoipa::ToSchema,
+)]
+pub struct PrematchStats {
+    pub matches: usize,
+    pub with_stats: usize,
+    pub goals_for: Option<i32>,
+    pub goals_against: Option<i32>,
+    pub goals_for_avg: Option<f64>,
+    pub goals_against_avg: Option<f64>,
+    pub xg_for: Option<f64>,
+    pub xg_against: Option<f64>,
+    pub xg_for_avg: Option<f64>,
+    pub xg_against_avg: Option<f64>,
+    pub shots_for_avg: Option<f64>,
+    pub shots_against_avg: Option<f64>,
+    pub shots_on_target_for_avg: Option<f64>,
+    pub corners_for_avg: Option<f64>,
+    pub corners_against_avg: Option<f64>,
+    pub yellow_for_avg: Option<f64>,
+    pub yellow_against_avg: Option<f64>,
+    pub red_for_avg: Option<f64>,
+    pub fouls_for_avg: Option<f64>,
+    pub btts_pct: Option<f64>,
+    pub over25_pct: Option<f64>,
+    pub clean_sheet_pct: Option<f64>,
+}
+
+impl From<football_domain::prematch::PrematchSummary> for PrematchStats {
+    fn from(s: football_domain::prematch::PrematchSummary) -> Self {
+        Self {
+            matches: s.matches,
+            with_stats: s.with_stats,
+            goals_for: s.goals_for,
+            goals_against: s.goals_against,
+            goals_for_avg: s.goals_for_avg,
+            goals_against_avg: s.goals_against_avg,
+            xg_for: s.xg_for,
+            xg_against: s.xg_against,
+            xg_for_avg: s.xg_for_avg,
+            xg_against_avg: s.xg_against_avg,
+            shots_for_avg: s.shots_for_avg,
+            shots_against_avg: s.shots_against_avg,
+            shots_on_target_for_avg: s.shots_on_target_for_avg,
+            corners_for_avg: s.corners_for_avg,
+            corners_against_avg: s.corners_against_avg,
+            yellow_for_avg: s.yellow_for_avg,
+            yellow_against_avg: s.yellow_against_avg,
+            red_for_avg: s.red_for_avg,
+            fouls_for_avg: s.fouls_for_avg,
+            btts_pct: s.btts_pct,
+            over25_pct: s.over25_pct,
+            clean_sheet_pct: s.clean_sheet_pct,
+        }
+    }
+}
+
+/// A form-meccsek statisztikáit a legfrissebb rögzítésből olvassa;
+/// több forrás esetén a `captured_at` dönt (determinisztikus).
+pub async fn fetch_prematch_stats(pool: &PgPool, form: &[FormEntry]) -> Result<PrematchStats> {
+    #[derive(sqlx::FromRow)]
+    struct StatsDbRow {
+        match_id: Uuid,
+        home_shots: Option<i32>,
+        away_shots: Option<i32>,
+        home_shots_on_target: Option<i32>,
+        away_shots_on_target: Option<i32>,
+        home_corners: Option<i32>,
+        away_corners: Option<i32>,
+        home_yellow: Option<i32>,
+        away_yellow: Option<i32>,
+        home_red: Option<i32>,
+        away_red: Option<i32>,
+        home_fouls: Option<i32>,
+        away_fouls: Option<i32>,
+        home_xg: Option<f64>,
+        away_xg: Option<f64>,
+    }
+    let ids: Vec<Uuid> = form.iter().map(|f| f.match_id).collect();
+    let rows = sqlx::query_as::<_, StatsDbRow>(
+        "SELECT DISTINCT ON (match_id) match_id, home_shots, away_shots,
+                home_shots_on_target, away_shots_on_target, home_corners, away_corners,
+                home_yellow, away_yellow, home_red, away_red, home_fouls, away_fouls,
+                home_xg::float8 AS home_xg, away_xg::float8 AS away_xg
+           FROM fact.match_stats WHERE match_id = ANY($1)
+          ORDER BY match_id, captured_at DESC",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    let by_id: std::collections::HashMap<Uuid, StatsDbRow> =
+        rows.into_iter().map(|r| (r.match_id, r)).collect();
+    let mapped: Vec<football_domain::prematch::FormMatch> = form
+        .iter()
+        .map(|f| football_domain::prematch::FormMatch {
+            is_home: f.is_home,
+            team_goals: f.team_goals,
+            opponent_goals: f.opponent_goals,
+            stats: by_id.get(&f.match_id).map(|s| {
+                let (sf, sa) = if f.is_home {
+                    (s.home_shots.unwrap_or(0), s.away_shots.unwrap_or(0))
+                } else {
+                    (s.away_shots.unwrap_or(0), s.home_shots.unwrap_or(0))
+                };
+                let (stf, sta) = if f.is_home {
+                    (
+                        s.home_shots_on_target.unwrap_or(0),
+                        s.away_shots_on_target.unwrap_or(0),
+                    )
+                } else {
+                    (
+                        s.away_shots_on_target.unwrap_or(0),
+                        s.home_shots_on_target.unwrap_or(0),
+                    )
+                };
+                let (cf, ca) = if f.is_home {
+                    (s.home_corners.unwrap_or(0), s.away_corners.unwrap_or(0))
+                } else {
+                    (s.away_corners.unwrap_or(0), s.home_corners.unwrap_or(0))
+                };
+                let (yf, ya) = if f.is_home {
+                    (s.home_yellow.unwrap_or(0), s.away_yellow.unwrap_or(0))
+                } else {
+                    (s.away_yellow.unwrap_or(0), s.home_yellow.unwrap_or(0))
+                };
+                let (rf, ra) = if f.is_home {
+                    (s.home_red.unwrap_or(0), s.away_red.unwrap_or(0))
+                } else {
+                    (s.away_red.unwrap_or(0), s.home_red.unwrap_or(0))
+                };
+                let (ff, fa) = if f.is_home {
+                    (s.home_fouls.unwrap_or(0), s.away_fouls.unwrap_or(0))
+                } else {
+                    (s.away_fouls.unwrap_or(0), s.home_fouls.unwrap_or(0))
+                };
+                let (xf, xa) = if f.is_home {
+                    (s.home_xg.unwrap_or(0.0), s.away_xg.unwrap_or(0.0))
+                } else {
+                    (s.away_xg.unwrap_or(0.0), s.home_xg.unwrap_or(0.0))
+                };
+                football_domain::prematch::TeamStatsSnapshot {
+                    shots_for: sf,
+                    shots_against: sa,
+                    shots_on_target_for: stf,
+                    shots_on_target_against: sta,
+                    corners_for: cf,
+                    corners_against: ca,
+                    yellow_for: yf,
+                    yellow_against: ya,
+                    red_for: rf,
+                    red_against: ra,
+                    fouls_for: ff,
+                    fouls_against: fa,
+                    xg_for: xf,
+                    xg_against: xa,
+                }
+            }),
+        })
+        .collect();
+    Ok(football_domain::prematch::summarize_prematch(&mapped).into())
+}
+
 /// A részletező nézet kiegészítései: a két csapat utolsó meccsei és az
 /// egymás elleni találkozók. Minden lekérdezés a meccs kezdete előtti
 /// állapotra szűr, hogy jövőbeli információ ne szivárogjon vissza.
@@ -669,6 +842,9 @@ pub struct MatchExtras {
     pub head_to_head: Vec<HeadToHeadEntry>,
     /// S221: az egymás elleni meccsekből számolt, hiányt jelző összesítő.
     pub h2h_summary: Option<H2HSummary>,
+    /// S234: csapatonkénti pre-match mutatók az utolsó öt meccsből.
+    pub home_prematch: PrematchStats,
+    pub away_prematch: PrematchStats,
     /// A csapat helyezése a verseny aktuális tabelláján (ha van ilyen).
     pub home_position: Option<i64>,
     pub away_position: Option<i64>,
@@ -1003,6 +1179,8 @@ pub async fn fetch_match_extras(
     let away_form = fetch_team_form(pool, away_team_id, before, 5).await?;
     let head_to_head = fetch_head_to_head(pool, home_team_id, away_team_id, before, 5).await?;
     let h2h_summary = summarise_head_to_head(&head_to_head);
+    let home_prematch = fetch_prematch_stats(pool, &home_form).await?;
+    let away_prematch = fetch_prematch_stats(pool, &away_form).await?;
     let home_next = fetch_team_next(pool, home_team_id, before, 3).await?;
     let away_next = fetch_team_next(pool, away_team_id, before, 3).await?;
     // A tabella-pozíció nem kritikus: ha a verseny tabellája nem számolható,
@@ -1025,6 +1203,8 @@ pub async fn fetch_match_extras(
         away_form,
         head_to_head,
         h2h_summary,
+        home_prematch,
+        away_prematch,
         home_position,
         away_position,
         home_next,
