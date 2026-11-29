@@ -1,5 +1,6 @@
-//! S216: a cross-source duplikátum-rendezés csak placeholder sorokat érint,
-//! idempotens és auditálható.
+//! S216/S228/S229: a cross-source duplikátum-rendezés csak valódi
+//! duplikátumokat érint, determinisztikus győztest választ, idempotens
+//! és auditálható.
 
 use chrono::{DateTime, TimeZone, Utc};
 use football_storage::repositories::duplicate_fix;
@@ -68,6 +69,86 @@ async fn seed_placeholders(pool: &PgPool, match_id: Uuid) -> (Uuid, Vec<Uuid>) {
     (other_competition, losers)
 }
 
+/// Egy új, `exact` sor ugyanahhoz a csapatpárhoz/naphoz, más versennyel.
+#[allow(clippy::too_many_arguments)]
+async fn seed_exact_duplicate(
+    pool: &PgPool,
+    winner: Uuid,
+    with_result: bool,
+    with_country: bool,
+) -> Uuid {
+    let (season_id, home, away, kickoff): (Uuid, Uuid, Uuid, DateTime<Utc>) = sqlx::query_as(
+        "SELECT season_id, home_team_id, away_team_id, kickoff_at FROM core.match WHERE id=$1",
+    )
+    .bind(winner)
+    .fetch_one(pool)
+    .await
+    .unwrap();
+
+    let entity = Uuid::now_v7();
+    sqlx::query("INSERT INTO core.entity (id,kind,canonical_name) VALUES ($1,'competition','Duplicate Cup')")
+        .bind(entity)
+        .execute(pool)
+        .await
+        .unwrap();
+
+    let country_id = if with_country {
+        let c = Uuid::now_v7();
+        sqlx::query("INSERT INTO core.country (id,code,name) VALUES ($1,'FR','France')")
+            .bind(c)
+            .execute(pool)
+            .await
+            .unwrap();
+        Some(c)
+    } else {
+        None
+    };
+    let competition = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.competition (id,entity_id,country_id,name) VALUES ($1,$2,$3,'Duplicate Cup')",
+    )
+    .bind(competition)
+    .bind(entity)
+    .bind(country_id)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.match
+         (id,competition_id,season_id,home_team_id,away_team_id,kickoff_at,
+          kickoff_precision,status,competition_timezone)
+         VALUES ($1,$2,$3,$4,$5,$6,'exact','scheduled','UTC')",
+    )
+    .bind(id)
+    .bind(competition)
+    .bind(season_id)
+    .bind(home)
+    .bind(away)
+    .bind(kickoff)
+    .execute(pool)
+    .await
+    .unwrap();
+
+    if with_result {
+        sqlx::query("INSERT INTO core.match_result (match_id,home_ft,away_ft) VALUES ($1,2,1)")
+            .bind(id)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    id
+}
+
+async fn status_of(pool: &PgPool, id: Uuid) -> String {
+    sqlx::query_scalar("SELECT status FROM core.match WHERE id=$1")
+        .bind(id)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
 #[tokio::test]
 async fn duplicate_fix_only_cancels_placeholders_and_is_idempotent() {
     let pool = test_pool().await;
@@ -108,15 +189,14 @@ async fn duplicate_fix_only_cancels_placeholders_and_is_idempotent() {
     .await
     .unwrap();
     assert_eq!(audits, 2);
-
-    let second = duplicate_fix::apply(&pool, None, None).await.unwrap();
-    assert_eq!(second, (0, 0));
+    assert_eq!(
+        duplicate_fix::apply(&pool, None, None).await.unwrap(),
+        (0, 0)
+    );
 }
 
 #[tokio::test]
 async fn legacy_canceled_placeholder_gets_protection_flag() {
-    // S228: a korábbi S216-futások által már canceledre állított, de még nem
-    // jelölt sorok is megkapják a védelmet — státuszváltás nélkül, auditáltan.
     let pool = test_pool().await;
     let (winner_id, _) = seed_min_match(&pool).await;
     let (other_competition, _losers) = seed_placeholders(&pool, winner_id).await;
@@ -164,4 +244,54 @@ async fn legacy_canceled_placeholder_gets_protection_flag() {
         duplicate_fix::apply(&pool, None, None).await.unwrap(),
         (0, 0)
     );
+}
+
+#[tokio::test]
+async fn exact_duplicate_prefers_result_over_country() {
+    // S229: az eredményt hordozó exact sor nyer, még ha nincs is országa.
+    let pool = test_pool().await;
+    let (original, _) = seed_min_match(&pool).await; // HU ország, nincs eredmény
+    let with_result = seed_exact_duplicate(&pool, original, true, false).await;
+
+    let candidates = duplicate_fix::candidates(&pool, None, None).await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].winner_id, with_result);
+    assert_eq!(candidates[0].loser_id, original);
+
+    let (_, rows) = duplicate_fix::apply(&pool, None, None).await.unwrap();
+    assert_eq!(rows, 1);
+    assert_eq!(status_of(&pool, original).await, "canceled");
+    assert_eq!(status_of(&pool, with_result).await, "scheduled");
+}
+
+#[tokio::test]
+async fn exact_duplicate_prefers_country_when_both_have_results() {
+    // S229: két lezárt, azonos eredményű exact sor közül az országkódos nyer.
+    let pool = test_pool().await;
+    let (original, _) = seed_min_match(&pool).await;
+    // Az eredeti verseny országa nélkül = XX/árva; a másik FR lesz.
+    sqlx::query(
+        "UPDATE core.competition SET country_id=NULL
+          WHERE id=(SELECT competition_id FROM core.match WHERE id=$1)",
+    )
+    .bind(original)
+    .execute(&pool)
+    .await
+    .unwrap();
+    let other = seed_exact_duplicate(&pool, original, false, true).await; // ország, még nincs eredmény
+    sqlx::query("INSERT INTO core.match_result (match_id,home_ft,away_ft) VALUES ($1,1,0)")
+        .bind(original)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id,home_ft,away_ft) VALUES ($1,1,0)")
+        .bind(other)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let candidates = duplicate_fix::candidates(&pool, None, None).await.unwrap();
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].winner_id, other);
+    assert_eq!(candidates[0].loser_id, original);
 }

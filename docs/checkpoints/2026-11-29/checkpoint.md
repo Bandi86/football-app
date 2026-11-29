@@ -106,6 +106,33 @@
   (`01a22646-52aa…`, `01a22646-52ab…`) `detail` mezőjében a `winner_id`
   megvan. Törlés nem történt, más sor nem változott.
 
+## S229 — exact–exact cross-source duplikátumok (felhasználói jelzés)
+
+- [x] **Lelet:** a korábbi kemény szabály csak a `date_only` placeholderes
+  csoportokat mérte. A felhasználó által felsorolt esetek (Etoile Matoury–
+  Fleury 91, Sloga Doboj–Radnik, Colón–Deportivo Moron, francia kupa-párok,
+  Prva Liga / 1st League, női barátságosok) mind **két `exact` sor**, külön
+  versenyentitással. Összesen **22 ilyen csoport** a DB-ben, ebből 12 az
+  elmúlt 14 napban; a 15 két-eredményes csoportban a két végeredmény
+  **mindenhol egyezik** (0 konfliktus).
+- [x] **Integritás:** az `unresolved_duplicate_fixture_groups` most minden
+  `>1 versenyes` csoportot mér (a `date_only` feltétel eltávolításával), így ezek
+  is kemény hibát jeleznek.
+- [x] **Determinisztikus győztes (S229):** `date_only` sosem nyer; előnyben
+  az eredményt hordozó sor, majd az országkódos verseny (`XX`/ország nélküli
+  felett), végül az alacsonyabb UUID. A vesztesek `canceled` + jelölt,
+  audit eventtel — nem törlés, nem fuzzy merge. 4 új storage-teszt.
+- [x] **Éles:** globális dry-run 27 jelölt (teljes történelem); a felhasználói
+  esetek miatt a `2026-11-25..2026-11-29` ablakra szűkítettük:
+  **17 sor → 17 audit event**. A két `exact` győztes sor mindenhol érintetlen.
+- [x] **Kapu (mért):** `check-foundation` 0 (dev 66 / 12 900 058 sor,
+  test 66 / 0) · workspace **776 passed / 0 failed**, FAILED 0, panic 0 ·
+  clippy 0 · fmt 0 · build 0 · diff 0 · integritás 11-25…11-29: duplikátum **0**,
+  `OK — de ADATHIÁNY` · `daily-check 11-28` és `11-29` **EXIT=0 ZÖLD**.
+- [ ] **Nem érintett:** a globális dry-run további ~10 régi (11-25 előtti)
+  jelöltje — külön szelet/döntés, a mostani ablak csak az észlelt eseteket
+  rendezte.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés

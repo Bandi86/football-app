@@ -1,12 +1,23 @@
-//! S216: feloldatlan cross-source duplikátumok rendezése.
+//! S216/S229: feloldatlan cross-source duplikátumok rendezése.
 //!
-//! Csak a `date_only` placeholder sorokat állítja `canceled`re, a pontos
-//! kezdésű sort meghagyja. Nem töröl, nem fuzzy-merge-el: minden változás
-//! `ops.audit_event`ben rögzített és visszaállítható. A CLI alapból dry-run.
+//! Nem töröl, nem fuzzy-merge-el: minden változás `ops.audit_event`ben
+//! rögzített és visszaállítható. A CLI alapból dry-run.
 //!
-//! S228: a leállított sorokat `duplicate_placeholder=true`-vel is jelöli,
+//! S228: a leállított sorokat `duplicate_placeholder=true`vel is jelöli,
 //! hogy a későbbi ingest (`canonicalize::merge_status_guarded`) ne éleszthesse
 //! újra a duplikátumot a `canceled -> postponed` forrásjavítással.
+//!
+//! S229: a `date_only` placeholder csak az egyik eset volt. Ugyanaz a
+//! kanonikus csapatpár ugyanazon a napon két külön verseny alatt is
+//! duplikátum (pl. Coupe de France FR + XX, Prva Liga + 1st League).
+//! A győztes választása determinisztikus, nem név-fuzzy:
+//!   1. `date_only` sor sosem győztes;
+//!   2. az eredményt hordozó sor nyer;
+//!   3. az országkódos verseny nyer az `XX`/ország nélküli felett;
+//!   4. végül az alacsonyabb UUID nyer.
+//!
+//! A vesztesek `canceled`re kerülnek és megjelölésre, az `exact` győztes
+//! érintetlen marad.
 
 use anyhow::{Context, Result};
 use chrono::NaiveDate;
@@ -20,11 +31,24 @@ pub struct DuplicateResolution {
     pub winner_id: Uuid,
 }
 
-type RawRow = (Uuid, Uuid, Uuid, NaiveDate, String, String, Uuid, bool);
+/// id, home, away, nap, precision, status, competition_id, jelölve,
+/// van-e eredmény, van-e országkódos verseny.
+type RawRow = (
+    Uuid,
+    Uuid,
+    Uuid,
+    NaiveDate,
+    String,
+    String,
+    Uuid,
+    bool,
+    bool,
+    bool,
+);
 
-/// A rendezendő párok: a vesztes mindig `date_only` placeholder, a győztes
-/// a pontos kezdésű sor (több ilyen esetén a legalacsonyabb UUID).
-/// Ugyanaz a determinisztikus szabály, mint az integritási kapunál S215-ben.
+/// A rendezendő párok: egy kanonikus csapatpár + UTC-nap, több versennyel.
+/// A győztes kiválasztása a fenti S229 szabály; a többi sor vesztes
+/// (kivéve a már leállított és jelölt sorok — azok idempotensek).
 pub async fn candidates(
     pool: &PgPool,
     from: Option<NaiveDate>,
@@ -33,7 +57,11 @@ pub async fn candidates(
     let rows: Vec<RawRow> = sqlx::query_as(
         "SELECT m.id, m.home_team_id, m.away_team_id, m.kickoff_at::date,
                 m.kickoff_precision, m.status, m.competition_id,
-                m.duplicate_placeholder
+                m.duplicate_placeholder,
+                EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id),
+                EXISTS (SELECT 1 FROM core.competition c
+                          JOIN core.country co ON co.id = c.country_id
+                         WHERE c.id = m.competition_id AND co.code <> 'XX')
            FROM core.match m
           WHERE ($1::date IS NULL OR m.kickoff_at::date >= $1)
             AND ($2::date IS NULL OR m.kickoff_at::date <= $2)",
@@ -57,31 +85,35 @@ pub async fn candidates(
 
     let mut result = Vec::new();
     for members in groups.values() {
-        if members.len() < 2 || !members.iter().any(|r| r.4 == "date_only") {
+        if members.len() < 2 {
             continue;
         }
         let competitions: std::collections::HashSet<Uuid> = members.iter().map(|r| r.6).collect();
         if competitions.len() < 2 {
             continue;
         }
+        // A rendezési kulcs: (eredmény, ország, fordított UUID) — a max
+        // így az alacsonyabb UUID-t választja egyenlő eredmény/orzág mellett.
         let winner = members
             .iter()
             .filter(|r| r.4 == "exact")
-            .map(|r| r.0)
-            .min()
-            .or_else(|| members.iter().map(|r| r.0).min())
+            .max_by_key(|r| (r.8, r.9, std::cmp::Reverse(r.0)))
+            .or_else(|| {
+                members
+                    .iter()
+                    .max_by_key(|r| (r.8, r.9, std::cmp::Reverse(r.0)))
+            })
             .expect("nem üres csoport");
+
         for row in members
             .iter()
-            // Csak a placeholder sorokat állítjuk le; a két `exact` sor
-            // közül egyik sem érintett (az API úgyis egyet jelenít meg).
-            // S228: a már canceled, de még nem jelölt sorokat is felvállaljuk,
-            // hogy a korábbi S216-futások tartós védelmet kapjanak.
-            .filter(|r| r.4 == "date_only" && (r.5 != "canceled" || !r.7))
+            // S228: a már leállított és jelölt sorok idempotensek; a még
+            // nem jelölt canceled sorokat viszont most védjük (régi S216).
+            .filter(|r| r.0 != winner.0 && (r.5 != "canceled" || !r.7))
         {
             result.push(DuplicateResolution {
                 loser_id: row.0,
-                winner_id: winner,
+                winner_id: winner.0,
             });
         }
     }
@@ -119,9 +151,9 @@ pub async fn apply(
         .bind(Uuid::now_v7())
         .bind(resolution.loser_id)
         .bind(json!({
-            "reason": "S216: date_only placeholder duplikátum; a pontos kezdésű sor a kanonikus",
+            "reason": "S229: cross-source duplikátum; determinisztikus győztes (eredmény > ország > UUID)",
             "winner_id": resolution.winner_id,
-            "policy": "deterministic-id-rule",
+            "policy": "result-country-uuid-rule",
         }))
         .execute(&mut *tx)
         .await

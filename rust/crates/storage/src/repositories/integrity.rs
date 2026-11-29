@@ -13,11 +13,12 @@ pub struct IntegrityReport {
     pub duplicate_kickoff_groups: i64,
     /// Ugyanaz a verseny+szezon+csapat-pár+UTC-nap több sorban.
     pub duplicate_fixture_groups: i64,
-    /// S215: ugyanaz a KANONIKUS csapatpár ugyanazon UTC-napon több, külön
-    /// verseny alatt, és legalább egy sor `date_only` placeholder kezdéssel.
-    /// Ez a cross-source duplikátum, amit az id-alapú fixture-kulcs nem lát.
-    /// ID-alapú (nem név-fuzzy), ezért pl. az azonos nevű férfi/női csapat
-    /// nem kerül bele. Ezeket a napi kapu kemény hibának tekinti.
+    /// S215/S229: ugyanaz a KANONIKUS csapatpár ugyanazon UTC-napon több,
+    /// külön verseny alatt. Az S215 a `date_only` placeholder párokat
+    /// mérte; az S229 kiterjeszti a két `exact` sorra is (pl. Coupe de
+    /// France FR + XX, Prva Liga + 1st League) — egy klub egy napon legfeljebb
+    /// egy meccset játszhat. ID-alapú (nem név-fuzzy), ezért pl. az azonos
+    /// nevű férfi/női csapat nem kerül bele. Kemény hiba mindkét eset.
     pub unresolved_duplicate_fixture_groups: i64,
     /// S215: lejárt kezdésű, még `scheduled` státuszú meccs eredmény nélkül.
     /// Forráshiány jelzése: nem írunk eredményt, csak jelezzük a hiányt.
@@ -110,8 +111,8 @@ pub async fn report(
     .await
     .context("fixture duplikátumok számlálása")?;
 
-    // S215: cross-source duplikátum — azonos kanonikus csapatpár, azonos UTC
-    // nap, több verseny, és legalább egy `date_only` placeholder sor. Ez a
+    // S215/S229: cross-source duplikátum — azonos kanonikus csapatpár, azonos UTC
+    // nap, több verseny — S215 placeholder, S229 két exact sor. Ez a
     // paraguayi eset: a FotMob date_only sora és az ESPN pontos sora külön
     // kanonikus meccsként jelent meg. ID-alapú, tehát nem fuzzy név-egyezés.
     let unresolved_duplicates: i64 = sqlx::query_scalar(
@@ -123,7 +124,6 @@ pub async fn report(
               GROUP BY LEAST(home_team_id, away_team_id),
                        GREATEST(home_team_id, away_team_id), kickoff_at::date
              HAVING count(*) > 1
-                AND count(*) FILTER (WHERE kickoff_precision = 'date_only') > 0
                 AND count(DISTINCT competition_id) > 1
           ) x",
     )
