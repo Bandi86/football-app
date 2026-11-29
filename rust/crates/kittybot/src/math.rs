@@ -164,7 +164,19 @@ pub fn select_slips(
     }
     let mut pool: Vec<Candidate> = by_match.into_values().collect();
     pool.sort_by(|a, b| b.edge().total_cmp(&a.edge()));
-    pool.truncate(8);
+    // Csak a legnagyobb edge-ű lábakból merítve előfordulhat, hogy minden
+    // odds 2,4 felett van és két láb szorzata már túllépi az 5-ös sávot.
+    // Ezért a legjobb edge-űek mellé felvesszük a legalacsonyabb oddsú,
+    // még pozitív edge-ű lábakat is — ezek nélkül `no_bet` lenne a nap.
+    let mut shortlist = pool.iter().take(24).cloned().collect::<Vec<_>>();
+    let mut cheap: Vec<Candidate> = pool.iter().filter(|c| c.odds <= 2.10).cloned().collect();
+    cheap.sort_by(|a, b| a.odds.total_cmp(&b.odds));
+    for c in cheap.into_iter().take(12) {
+        if !shortlist.iter().any(|s| s.match_id == c.match_id) {
+            shortlist.push(c);
+        }
+    }
+    pool = shortlist;
     if pool.len() < 2 {
         return Vec::new();
     }
@@ -579,6 +591,28 @@ mod tests {
         assert!(raw > 0.0);
         assert!((frac - raw * KELLY_FRACTION).abs() < 1e-9);
         assert!((MIN_STAKE..=5_000.0 * MAX_STAKE_PCT + 1e-9).contains(&stake));
+    }
+
+    #[test]
+    fn high_odds_shortlist_still_finds_three_to_five_combination() {
+        let cs = vec![
+            cand(20, "1x2", "away", 3.90, 0.70),
+            cand(21, "1x2", "away", 3.50, 0.65),
+            cand(22, "1x2", "home", 1.30, 0.85),
+            cand(23, "1x2", "home", 1.40, 0.80),
+            cand(24, "1x2", "away", 3.20, 0.60),
+        ];
+        let slips = select_slips(
+            &cs,
+            chrono::NaiveDate::from_ymd_opt(2026, 11, 29).unwrap(),
+            5_000.0,
+            config_for(5_000.0, 0.0, 0.0),
+        );
+        assert!(
+            !slips.is_empty(),
+            "két alacsony oddsú láb nélkül a sáv üres lenne"
+        );
+        assert!(slips.iter().all(|s| (3.0..=5.0).contains(&s.combined_odds)));
     }
 
     #[test]
