@@ -23,6 +23,7 @@ pub struct AppState {
 pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(routes::health::health))
+        .route("/v1/ai/ask", post(routes::ai::ask))
         .route("/v1/kittibot/rules", get(routes::kittibot::rules))
         .route("/v1/kittibot/stats", get(routes::kittibot::stats))
         .route(

@@ -234,6 +234,26 @@
   izoláltan **5/5 zöld** (flaky, nem regresszió).
 - [ ] Fennmaradó pénteki tételek: S9 AI-gomb, 25/75 widget-lezárás.
 
+## S9 — helyi AI gomb és API-végpont (pénteki hátralék 2/3)
+
+- [x] **API:** új `POST /v1/ai/ask` (Ops jogosítás, üres/500 karakteres
+  kérdés-korlát), válasz `answer` + `sources` + `model` + `steps`.
+  A `football-ai` crate tool-hurokja fut a daemonban; a kliens nem hív
+  Magnitude/SearXNG-t közvetlenül. OpenAPI 29 → **30 útvonal**.
+- [x] **Kliens:** `AiModels.swift` + `HTTPAiService` (Core, tesztelve),
+  `AiView.swift` (kérdés, válasz, modellnév, forráslinkek), és a
+  felső sáv `nav.ai` gombja.
+- [x] **Tesztek (mért):** API auth/üres-kérdés **2/2**, Core dekódolás
+  zöld, app unit **115/0**, új UI-teszt (`testAiButtonOpensSheet`)
+  **passed (4 mp)**; teljes Rust workspace **783 passed / 0 failed**,
+  clippy 0, fmt 0, build 0, `check-foundation` 0, diff 0.
+- [x] **Éles:** daemon + app újratelepítve; `/v1/health` 200.
+  `POST /v1/ai/ask` ops tokennel **200** — modell `lfm3-1.7b`,
+  **3 keresési lépés, 10 forrás**, magyar válasz; read tokennel **401**.
+- [ ] **Nem ellenőrzött:** a kliensből indított teljes kérés-válasz ciklus
+  valódi macOS-en (a UI-teszt csak a lap megnyitását fedi, a
+  fixture-szerver nem szolgálja ki az AI végpontot).
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés

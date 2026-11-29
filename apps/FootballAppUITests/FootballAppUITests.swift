@@ -227,6 +227,19 @@ final class FootballAppUITests: XCTestCase {
         // ismert 6 elavult teszt egyike, ezért itt nem ismételjük.
     }
 
+    /// S9: a felső sáv AI gombja megnyitja a helyi AI lapot; a tényleges
+    /// modellhívás nem része a fixture-tesztnek (nincs Magnitude a harnessben).
+    func testAiButtonOpensSheet() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+
+        app.buttons.matching(identifier: "nav.ai").firstMatch.click()
+        XCTAssertTrue(element("ai.question", in: app).waitForExistence(timeout: 10),
+                      "az AI lap nem nyílt meg")
+        XCTAssertTrue(element("ai.send", in: app).exists, "a Kérdezés gomb hiányzik")
+        element("ai.close", in: app).click()
+    }
+
     /// ⌘F megnyitja a globális keresést; a találatok fajtával és szöveggel
     /// jelennek meg, Escape pedig bezárja a sheetet.
     func testGlobalSearchCmdFShowsResults() throws {

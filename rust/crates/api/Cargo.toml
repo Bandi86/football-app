@@ -9,6 +9,7 @@ anyhow.workspace = true
 axum.workspace = true
 chrono.workspace = true
 chrono-tz.workspace = true
+football-ai = { path = "../ai" }
 football-domain = { path = "../domain" }
 football-ingest = { path = "../ingest" }
 football-kittybot = { path = "../kittybot" }

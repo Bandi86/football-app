@@ -1,3 +1,4 @@
+pub mod ai;
 pub mod asset;
 pub mod asset_upload;
 pub mod audit;

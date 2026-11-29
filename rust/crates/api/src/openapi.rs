@@ -9,6 +9,7 @@ use axum::Json;
 use utoipa::openapi::security::{HttpAuthScheme, HttpBuilder, SecurityScheme};
 use utoipa::{Modify, OpenApi};
 
+use crate::routes::ai::{AiAskRequest, AiAskResponse, AiSource};
 use crate::routes::audit::AuditResponse;
 use crate::routes::competition::CompetitionDetailResponse;
 use crate::routes::day::{DayMatch, DayResponse};
@@ -73,8 +74,12 @@ use crate::error::ApiError;
         crate::routes::summary::summary,
         crate::routes::issue_action::resolve_issue,
         crate::routes::weather::weather,
+        crate::routes::ai::ask,
     ),
     components(schemas(
+        AiAskRequest,
+        AiAskResponse,
+        AiSource,
         ApiError,
         HealthResponse,
         ManualResultRequest,
@@ -193,7 +198,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 29, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 30, "dokumentált útvonalak: {paths:?}");
         for (path, item) in paths {
             let methods: Vec<(&str, &serde_json::Value)> = ["get", "post", "put", "patch"]
                 .into_iter()

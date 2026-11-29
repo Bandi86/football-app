@@ -66,6 +66,8 @@ struct HomeView: View {
     @State private var showCalendar = false
     /// ⌘F globális keresés (csapat / verseny / meccs).
     @State private var showSearch = false
+    /// S9: helyi AI lap a felső navigációs sávból.
+    @State private var showAI = false
     @State private var searchModel = SearchModel()
     /// A fejléc élő időjárása; a helyzet a szerkeszthető helyi konfigból jön,
     /// így a macOS soha nem kér helymeghatározási engedélyt. Hálózat híján
@@ -88,7 +90,8 @@ struct HomeView: View {
             VStack(spacing: 0) {
                 TopNavigationBar(selected: tab, focused: focus,
                                  compact: geometry.size.width < 760,
-                                 onSearch: { showSearch = true }) { tab = $0 }
+                                 onSearch: { showSearch = true },
+                                 onAI: { showAI = true }) { tab = $0 }
 
                 Rectangle().fill(AppTheme.hairline).frame(height: 1)
 
@@ -116,6 +119,9 @@ struct HomeView: View {
         })
         .sheet(item: $autoPlayer) { selected in
             PlayerView(id: selected.id)
+        }
+        .sheet(isPresented: $showAI) {
+            AiView()
         }
         .sheet(isPresented: $showSearch) {
             SearchView(model: searchModel) { result in
@@ -509,6 +515,7 @@ private struct TopNavigationBar: View {
     /// Keskeny ablakban az óra helyet ad a füleknek.
     let compact: Bool
     let onSearch: () -> Void
+    let onAI: () -> Void
     let onSelect: (AppTab) -> Void
     private static let clock: DateFormatter = {
         let formatter = DateFormatter()
@@ -549,6 +556,18 @@ private struct TopNavigationBar: View {
             .accessibilityLabel("Globális keresés")
             .accessibilityIdentifier("nav.search")
             .keyboardShortcut("f", modifiers: .command)
+
+            Button {
+                onAI()
+            } label: {
+                Image(systemName: "sparkles")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.secondaryText)
+            }
+            .buttonStyle(.plain)
+            .help("Helyi AI kérdés")
+            .accessibilityLabel("Helyi AI")
+            .accessibilityIdentifier("nav.ai")
 
             Spacer()
 
