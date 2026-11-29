@@ -191,12 +191,31 @@ struct MatchHeroHeader: View {
                 accessibilityPrefix: accessibilityPrefix
             )
 
-            if let venue = detail.venue?.displayText ?? detail.weather?.displayText {
-                Text(venue)
+            // Minden ténysor EGYSZER, itt — külön metaGrid már nincs.
+            VStack(spacing: 3) {
+                Text(Self.kickoff.string(from: detail.kickoffAt))
                     .font(.appLabel(10))
                     .foregroundStyle(AppTheme.secondaryText)
-                    .frame(maxWidth: .infinity, alignment: .center)
+                HStack(spacing: 6) {
+                    if let referee = detail.referee, !referee.isEmpty {
+                        metaChip("jv: \(referee)")
+                    }
+                    if let venue = detail.venue?.displayText {
+                        metaChip(venue)
+                    }
+                    if let weather = detail.weather?.displayText {
+                        metaChip(weather)
+                    }
+                }
+                .lineLimit(1)
+                if let source = detail.statsSource {
+                    Text("Statisztika: \(source)")
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.tertiaryText)
+                }
             }
+            .frame(maxWidth: .infinity, alignment: .center)
+            .accessibilityIdentifier("\(accessibilityPrefix).hero.meta")
         }
         .padding(AppTheme.Spacing.l)
         .background(
@@ -210,5 +229,14 @@ struct MatchHeroHeader: View {
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(accessibilityPrefix).hero")
+    }
+
+    private func metaChip(_ text: String) -> some View {
+        Text(text)
+            .font(.appLabel(9))
+            .foregroundStyle(AppTheme.secondaryText)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
+            .background(AppTheme.surface, in: Capsule())
     }
 }

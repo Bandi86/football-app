@@ -199,6 +199,8 @@ struct OddsMatrix: View {
     let under25: Double?
     var source: String?
     var capturedAt: Date?
+    /// A hero már megmutatja az 1X2-t — itt akkor elhagyjuk, nincs duplikáció.
+    var showOneXTwo: Bool = true
 
     private static let stamp: DateFormatter = {
         let formatter = DateFormatter()
@@ -208,9 +210,9 @@ struct OddsMatrix: View {
     }()
 
     private var rows: [(String, [(String, Double?)])] {
-        var result: [(String, [(String, Double?)])] = [
-            ("1X2", [("1", home), ("X", draw), ("2", away)]),
-        ]
+        var result: [(String, [(String, Double?)])] = showOneXTwo
+            ? [("1X2", [("1", home), ("X", draw), ("2", away)])]
+            : []
         if bttsYes != nil || bttsNo != nil {
             result.append(("Mindkét csapat gól", [("IGEN", bttsYes), ("NEM", bttsNo)]))
         }

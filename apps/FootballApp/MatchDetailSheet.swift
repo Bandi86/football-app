@@ -775,8 +775,6 @@ struct MatchDetailContent: View {
                 .accessibilityIdentifier("\(accessibilityPrefix).unresolved-pair")
         }
 
-        metaGrid
-
         if detail.homeHt != nil || detail.homeEt != nil || detail.homePens != nil {
             periodChips
         }
@@ -789,16 +787,19 @@ struct MatchDetailContent: View {
         )
         .accessibilityIdentifier("\(accessibilityPrefix).verification")
 
-        DetailSectionCard(title: "Bevezető", symbol: "text.alignleft",
-                          accessibilityID: "\(accessibilityPrefix).block.intro.card") {
-            IntroBlock(
-                preview: detail.insight?.previewHu,
-                competition: detail.competitionName,
-                round: detail.roundLabel,
-                kickoff: Self.kickoff.string(from: detail.kickoffAt),
-                status: MatchRowView.statusLabel(for: detail.status),
-                accessibilityPrefix: accessibilityPrefix
-            )
+        if detail.insight?.previewHu != nil {
+            DetailSectionCard(title: "Bevezető", symbol: "text.alignleft",
+                              warning: "Generált — nem ellenőrzött",
+                              accessibilityID: "\(accessibilityPrefix).block.intro.card") {
+                IntroBlock(
+                    preview: detail.insight?.previewHu,
+                    competition: detail.competitionName,
+                    round: detail.roundLabel,
+                    kickoff: Self.kickoff.string(from: detail.kickoffAt),
+                    status: MatchRowView.statusLabel(for: detail.status),
+                    accessibilityPrefix: accessibilityPrefix
+                )
+            }
         }
 
         DetailSectionCard(title: "Hiányzók, sérülések", symbol: "cross.case",
@@ -831,13 +832,6 @@ struct MatchDetailContent: View {
             )
         }
 
-        SeasonComparisonBlock(
-            stats: detail.insight?.seasonStats,
-            homeName: detail.homeName,
-            awayName: detail.awayName,
-            generatedAt: detail.insight?.capturedAt,
-            accessibilityPrefix: accessibilityPrefix
-        )
     }
 
     @ViewBuilder
@@ -849,6 +843,15 @@ struct MatchDetailContent: View {
             awayName: detail.awayName,
             accessibilityPrefix: accessibilityPrefix
         )
+        if detail.insight?.seasonStats != nil {
+            SeasonComparisonBlock(
+                stats: detail.insight?.seasonStats,
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                generatedAt: detail.insight?.capturedAt,
+                accessibilityPrefix: accessibilityPrefix
+            )
+        }
     }
 
     @ViewBuilder
@@ -860,16 +863,6 @@ struct MatchDetailContent: View {
         if let headToHead = detail.headToHead, !headToHead.isEmpty {
             HeadToHeadList(
                 entries: headToHead,
-                accessibilityPrefix: accessibilityPrefix,
-                onSelectMatch: onSelectMatch
-            )
-        }
-        if !(detail.homeForm ?? []).isEmpty || !(detail.awayForm ?? []).isEmpty {
-            FormStrip(
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                homeForm: detail.homeForm ?? [],
-                awayForm: detail.awayForm ?? [],
                 accessibilityPrefix: accessibilityPrefix,
                 onSelectMatch: onSelectMatch
             )
@@ -962,7 +955,8 @@ struct MatchDetailContent: View {
                 over25: odds.over25,
                 under25: odds.under25,
                 source: detail.oddsSource,
-                capturedAt: detail.oddsCapturedAt
+                capturedAt: detail.oddsCapturedAt,
+                showOneXTwo: false
             )
             .accessibilityIdentifier("\(accessibilityPrefix).odds")
         }

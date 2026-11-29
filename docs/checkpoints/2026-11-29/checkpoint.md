@@ -323,6 +323,29 @@
   `/tmp/fb-s234-prem.png` — a Pre-match tábla minden csoportja olvashatóan,
   coverage-számlálóval és a passzhiány őszinte jelzésével.
 
+## S235 — tárhely, header-összeolvadás és duplikáció-mentes rend
+
+- [x] **Tárhely:** a `rust/target/debug/incremental` 9,1 GB build-cache
+  és a régi saját screenshotok törlése → szabad hely **3,5 GB → 9,8 GB**.
+  Forrás, adat, konfiguráció nem lett törölve; a cache újragenerálódik.
+- [x] **Két widget egy headerbe:** a `metaGrid` teljesen kikerült;
+  verseny/szezon/forduló, státusz, publikációs jel, címerek, nevek,
+  helyezés/ELO, nagy eredmény vagy kezdés, teljes idő, jv., stadion,
+  időjárás és statisztika-forrás **mind egy blokkban, egyszer**.
+- [x] **Duplikációk:** a `FormStrip` kikerült az „Egymás ellen" részből
+  (a forma a hero-ban van); az 1X2 az Odds blokkból (`showOneXTwo: false`);
+  a bevezető csak `preview_hu` esetén jelenik meg; a belső címsorok a
+  három pre-match blokkból kikerültek (a kártya címe már ott van).
+- [x] **Szekciórend:** Áttekintés → Pre-match → Események → Egymás ellen
+  → Statisztika → Felállás → Lövések → Odds → Research; szezon-
+  összehasonlítás a Pre-match alá került, ahol a többi mutató is van.
+- [x] **Adatleltár:** `docs/operations/match-detail-data-inventory.md`
+  mért lefedettséggel (preview 88/27 035, injuries 2 881, season 24 048,
+  assists 0, match_team_stats 0) és a „miért nincs" magyarázatokkal.
+- [x] **Kapu (mért):** build tiszta; Core **10/0**, app unit **115/0**;
+  a módosított hero- és pre-match UI-tesztek **passed**; valódi macOS
+  kép `/tmp/fb-merged-header.png` — egyetlen nagy header, duplikáció nélkül.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés

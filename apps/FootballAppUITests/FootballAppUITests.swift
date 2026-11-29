@@ -480,7 +480,7 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(element("match.detail.hero.score", in: app).exists, "az eredmény hiányzik")
         XCTAssertTrue(element("match.detail.block.intro", in: app).exists, "a bevezető hiányzik")
         XCTAssertTrue(element("match.detail.section.h2h", in: app).exists, "a H2H szekció hiányzik")
-        XCTAssertTrue(element("match.detail.block.season", in: app).exists, "a szezon-összehasonlítás hiányzik")
+        XCTAssertTrue(element("match.detail.section.prematch", in: app).exists, "a Pre-match fül hiányzik")
     }
 
     /// S234: a hero alján forma + 1X2 odds, külön Pre-match szekcióval.

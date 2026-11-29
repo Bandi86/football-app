@@ -106,18 +106,6 @@ struct IntroBlock: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            HStack {
-                Label("Bevezető", systemImage: "text.alignleft")
-                    .font(.appLabel(11))
-                    .foregroundStyle(AppTheme.secondaryText)
-                Spacer()
-                if preview != nil {
-                    Text("Generált — nem ellenőrzött")
-                        .font(.appLabel(9))
-                        .foregroundStyle(AppTheme.warning)
-                        .accessibilityIdentifier("match.insight.preview.warning")
-                }
-            }
 
             if let preview {
                 if let title = preview.title, !title.isEmpty {
@@ -193,15 +181,6 @@ struct AvailabilityBlock: View {
     var body: some View {
         let sides = grouped
         VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
-            HStack {
-                Label("Hiányzók, sérülések", systemImage: "cross.case")
-                    .font(.appLabel(11))
-                    .foregroundStyle(AppTheme.secondaryText)
-                Spacer()
-                Text("Forrás-tény")
-                    .font(.appLabel(9))
-                    .foregroundStyle(AppTheme.secondaryText)
-            }
 
             if injuries.isEmpty {
                 Text("Nincs rögzített sérülés a forrásban — ez nem jelenti azt, hogy senki sem hiányzik.")
@@ -289,15 +268,6 @@ struct KeyPlayersBlock: View {
     var body: some View {
         let players = ranked
         VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
-            HStack {
-                Label("Kulcsjátékosok", systemImage: "star")
-                    .font(.appLabel(11))
-                    .foregroundStyle(AppTheme.secondaryText)
-                Spacer()
-                Text("Forrás szerinti szerep — nem megerősített kezdő")
-                    .font(.appLabel(9))
-                    .foregroundStyle(AppTheme.warning)
-            }
 
             if players.isEmpty {
                 Text("Nincs rögzített játékosértékelés a forrásban.")
