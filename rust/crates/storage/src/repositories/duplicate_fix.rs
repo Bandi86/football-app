@@ -3,6 +3,10 @@
 //! Csak a `date_only` placeholder sorokat állítja `canceled`re, a pontos
 //! kezdésű sort meghagyja. Nem töröl, nem fuzzy-merge-el: minden változás
 //! `ops.audit_event`ben rögzített és visszaállítható. A CLI alapból dry-run.
+//!
+//! S228: a leállított sorokat `duplicate_placeholder=true`-vel is jelöli,
+//! hogy a későbbi ingest (`canonicalize::merge_status_guarded`) ne éleszthesse
+//! újra a duplikátumot a `canceled -> postponed` forrásjavítással.
 
 use anyhow::{Context, Result};
 use chrono::NaiveDate;
@@ -16,7 +20,7 @@ pub struct DuplicateResolution {
     pub winner_id: Uuid,
 }
 
-type RawRow = (Uuid, Uuid, Uuid, NaiveDate, String, String, Uuid);
+type RawRow = (Uuid, Uuid, Uuid, NaiveDate, String, String, Uuid, bool);
 
 /// A rendezendő párok: a vesztes mindig `date_only` placeholder, a győztes
 /// a pontos kezdésű sor (több ilyen esetén a legalacsonyabb UUID).
@@ -28,7 +32,8 @@ pub async fn candidates(
 ) -> Result<Vec<DuplicateResolution>> {
     let rows: Vec<RawRow> = sqlx::query_as(
         "SELECT m.id, m.home_team_id, m.away_team_id, m.kickoff_at::date,
-                m.kickoff_precision, m.status, m.competition_id
+                m.kickoff_precision, m.status, m.competition_id,
+                m.duplicate_placeholder
            FROM core.match m
           WHERE ($1::date IS NULL OR m.kickoff_at::date >= $1)
             AND ($2::date IS NULL OR m.kickoff_at::date <= $2)",
@@ -70,7 +75,9 @@ pub async fn candidates(
             .iter()
             // Csak a placeholder sorokat állítjuk le; a két `exact` sor
             // közül egyik sem érintett (az API úgyis egyet jelenít meg).
-            .filter(|r| r.4 == "date_only" && r.5 != "canceled")
+            // S228: a már canceled, de még nem jelölt sorokat is felvállaljuk,
+            // hogy a korábbi S216-futások tartós védelmet kapjanak.
+            .filter(|r| r.4 == "date_only" && (r.5 != "canceled" || !r.7))
         {
             result.push(DuplicateResolution {
                 loser_id: row.0,
@@ -93,8 +100,9 @@ pub async fn apply(
     let mut tx = pool.begin().await?;
     for resolution in &candidates {
         let updated = sqlx::query(
-            "UPDATE core.match SET status='canceled', updated_at=now()
-              WHERE id=$1 AND status<>'canceled'",
+            "UPDATE core.match
+                SET status='canceled', duplicate_placeholder=true, updated_at=now()
+              WHERE id=$1 AND (status<>'canceled' OR NOT duplicate_placeholder)",
         )
         .bind(resolution.loser_id)
         .execute(&mut *tx)

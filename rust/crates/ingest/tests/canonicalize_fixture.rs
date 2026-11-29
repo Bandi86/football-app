@@ -89,6 +89,47 @@ async fn midnight_exact_can_be_corrected_to_date_only() {
     assert_eq!(stored, "date_only", "a javított placeholder átjutott");
 }
 
+/// S228: a S216 által védett placeholder sort a forrás későbbi
+/// `postponed` javítása sem élesztheti újra — valódi `materialize` úton.
+#[tokio::test]
+async fn flagged_duplicate_placeholder_is_not_resurrected_by_ingest() {
+    let pool = test_pool().await;
+    let temp = tempfile::tempdir().unwrap();
+    let store = ObjectStore::new(temp.path()).unwrap();
+    let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/fixture_a_day.json");
+    FixtureAdapter::ingest(&pool, &store, &fixture_path)
+        .await
+        .unwrap();
+    let fixture: FixtureSource =
+        serde_json::from_slice(&std::fs::read(&fixture_path).unwrap()).unwrap();
+    let mut day = football_ingest::normalized::NormalizedDay::from(&fixture);
+
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM core.match LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // S216: a duplikátum-rendezés leállította és megjelölte a sort.
+    sqlx::query("UPDATE core.match SET status='canceled', duplicate_placeholder=true WHERE id=$1")
+        .bind(id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // A forrás ezután `postponed`re javítaná — a védett sor nem mozdul.
+    day.matches[0].status = "postponed".into();
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    let status: String = sqlx::query_scalar("SELECT status FROM core.match WHERE id=$1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "canceled");
+}
+
 /// S211: egy olyan forrás, amely nem ad fordulót, nem törölheti a már
 /// rögzített számot (a régi `round_label = EXCLUDED.round_label` ezt tette).
 #[tokio::test]

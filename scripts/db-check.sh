@@ -10,17 +10,18 @@ fi
 : "${DATABASE_URL:?DATABASE_URL hiányzik}"
 : "${TEST_DATABASE_URL:?TEST_DATABASE_URL hiányzik}"
 
-# Elvárt táblaszám: mindkét DB a 0001–0028 migrációk után 56 tábla.
-# A 0013 adja a fact.club_elo-t, a 0017 az ops.editorial_hold-ot,
-# a 0021 a fact.match_environment-et, a 0022 a fact.match_official-t;
-# a 0018–0020 csak függvényt/indexet/módoslót hoz létre, nem új táblát;
-# a 0028 az ops.issue-t és az ops.match_note-ot.
-expected_tables=60
+# Elvárt táblaszám: a teljes migrációs lánc (0001–0041) jelenleg 66 tábla.
+# A 0031 három analytics táblát, a 0037–0040 hat kitti_bot táblát ad;
+# a 0029–0030, 0032–0034 és 0041 csak oszlopot/kényszer/indexet módosít.
+# A dev DB-ben két egyszeri, dátumozott audit-mentési tábla is él
+# (ops.audit_20261128_*); ezek nem migrációból jönnek, ezért a számolás
+# kizárja @@ops.audit_YYYYMMDD_*@@ alapú neveket — mindkét DB-nél.
+expected_tables=66
 
 for name in DATABASE_URL TEST_DATABASE_URL; do
   url="${!name}"
   identity="$(psql "$url" -v ON_ERROR_STOP=1 -tA -F '|' -c 'SELECT current_database(), current_user;')"
-  tables="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema');")"
+  tables="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND NOT (schemaname='ops' AND tablename ~ '^audit_[0-9]{8}_');")"
   rules="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM ops.validation_rule;")"
   business="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT
     (SELECT count(*) FROM raw.artifact) + (SELECT count(*) FROM raw.capture) +

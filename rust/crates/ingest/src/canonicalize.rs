@@ -449,13 +449,24 @@ impl Canonicalizer {
             // Így a forrás javíthatja pl. a `canceled` → `postponed` vagy a
             // `postponed` → `finished` téves besorolást, de a már lejátszott
             // meccset nem viszi vissza nyitott/le nem játszott állapotba.
-            let current_status: Option<String> =
-                sqlx::query_scalar("SELECT status FROM core.match WHERE id = $1")
-                    .bind(match_id)
-                    .fetch_optional(&mut *tx)
-                    .await?;
+            // S228: a S216 által leállított placeholder sorokat a forrás
+            // későbbi `canceled -> postponed` javítása sem élesztheti újra.
+            let current: Option<(String, bool)> = sqlx::query_as(
+                "SELECT status, duplicate_placeholder FROM core.match WHERE id = $1",
+            )
+            .bind(match_id)
+            .fetch_optional(&mut *tx)
+            .await?;
+            let (current_status, duplicate_placeholder) = match current {
+                Some((status, protected)) => (Some(status), protected),
+                None => (None, false),
+            };
             let incoming_status = status_db(status);
-            let merge = merge_status(current_status.as_deref(), incoming_status);
+            let merge = merge_status_guarded(
+                current_status.as_deref(),
+                incoming_status,
+                duplicate_placeholder,
+            );
             // Ha a szabály nem engedi a felülírást, a jelenlegi kanonikus
             // státusz marad az effektív állapot (nem az érkező).
             let effective_status = match merge {
@@ -474,7 +485,11 @@ impl Canonicalizer {
                             match_id = %match_id,
                             old = current,
                             new = incoming_status,
-                            ok = "eredményt hordozó terminálisból nincs visszalépés",
+                            ok = if duplicate_placeholder {
+                                "S216 duplikátum-placeholder védett"
+                            } else {
+                                "eredményt hordozó terminálisból nincs visszalépés"
+                            },
                             link_confidence,
                             "kanonikus státusz fagyasztva"
                         );
@@ -2047,6 +2062,21 @@ enum StatusMerge<'a> {
     Frozen,
 }
 
+/// S228: a S216 által leállított `date_only` placeholder sorok tartós
+/// védelme. A `merge_status` sima szabálya változatlan marad: csak azokra a
+/// sorokra jön extra fagyasztás, amelyeket a duplikátum-rendezés megjelölt.
+fn merge_status_guarded<'a>(
+    current: Option<&'a str>,
+    incoming: &'a str,
+    duplicate_placeholder: bool,
+) -> StatusMerge<'a> {
+    if duplicate_placeholder {
+        StatusMerge::Frozen
+    } else {
+        merge_status(current, incoming)
+    }
+}
+
 /// S90: a forrás státusza akkor írható a kanonikus sorra, ha a jelenlegi
 /// állapot nem eredményt hordozó terminális. A védett irány nem „minden
 /// terminális”, hanem a lejátszott, eredményes meccs (`finished`/`awarded`),
@@ -2296,6 +2326,28 @@ mod tests {
         ] {
             assert!(!status_admits_result(status), "{status}");
         }
+    }
+
+    #[test]
+    fn duplicate_placeholder_is_never_resurrected_by_source() {
+        // S228: a védett sort sem a dokumentált S90 korrekció, sem egy
+        // jövőbeli `scheduled` visszalépés nem állíthatja át.
+        for incoming in ["postponed", "finished", "scheduled", "live"] {
+            assert_eq!(
+                merge_status_guarded(Some("canceled"), incoming, true),
+                StatusMerge::Frozen,
+                "incoming={incoming}"
+            );
+        }
+        // Jelölés nélkül a sima forrásjavítás változatlanul működik.
+        assert_eq!(
+            merge_status_guarded(Some("canceled"), "postponed", false),
+            StatusMerge::Write("postponed")
+        );
+        assert_eq!(
+            merge_status_guarded(None, "scheduled", false),
+            StatusMerge::Write("scheduled")
+        );
     }
 
     #[test]

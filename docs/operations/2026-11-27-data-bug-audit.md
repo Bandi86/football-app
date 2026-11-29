@@ -90,6 +90,38 @@ eredményhiány pedig külön, látható mutató.
 curl -H "Authorization: Bearer $TOKEN" "http://127.0.0.1:$PORT/v1/day/2026-11-25"
 ```
 
+## 6. S228 — a duplikátum visszaaktiválódásának tartós javítása (2026-11-29)
+
+A 11-29-i reggeli integritás újra **PIROS** volt: 2 feloldatlan cross-source
+duplikátum, mindkettő ugyanaz a paraguayi minta (`2 de Mayo – Nacional`,
+`CD Recoleta – Luqueño`). Az audit szerint a két `date_only` sort az S216
+már 11-27 21:15-kor is `canceled`re állította — tehát a javítás **nem volt
+tartós**.
+
+**Gyökérok:** `rust/crates/ingest/src/canonicalize.rs::merge_status` a S90
+szabálya szerint szándékosan engedi a `canceled -> postponed` átmenetet
+(valós forrásjavítás). A következő ingest ezért a S216 által leállított
+placeholder sort ismét `postponed`re írta, és a duplikátum visszatért.
+A napi `duplicates-resolve --apply` csak a tünetet rendezte.
+
+**Tartós javítás (S228):**
+
+- `0041_duplicate_placeholder_guard.sql`: additív oszlop,
+  `core.match.duplicate_placeholder boolean NOT NULL DEFAULT false`.
+- A `storage::duplicate_fix` a leállított sorokat ezzel a jelzővel is
+  megörzi; a már `canceled`, de még nem jelölt régi sorokat is utólag
+  védelmezi (dry-runnal előnézhető, `--apply` nélkül nem ír).
+- A `canonicalize::merge_status_guarded` a megjelölt sorokra minden
+  forrásstátuszt befagyaszt. A sima `merge_status` és a dokumentált S90
+  korrekciós út **változatlan** marad a többi meccsre.
+- A védett sor későbbi felszabadítása tudatos revízió:
+  `UPDATE core.match SET status='postponed', duplicate_placeholder=false WHERE id=<loser_id>`
+  (a `loser_id` az audit-esemény `subject_id` mezőjében megtalálható).
+
+**Ellenőrzés:** a teszt-adatbázison a célzott tesztek zöldek
+(`duplicate_fix` 2/2, `canonicalize` 10/10), a migráció alkalmazva;
+a teljes kapu eredménye a `docs/checkpoints/2026-11-29/checkpoint.md`-ben.
+
 ## Visszaállás
 
 - A kód `git revert`-tel visszaállítható; az API-szűrés nem ír adatot.

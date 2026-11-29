@@ -1,0 +1,135 @@
+# Checkpoint — 2026-11-29
+
+## Induló állapot és tervezett szelet
+
+- A stabil bázis a `docs/checkpoints/2026-11-28/checkpoint.md`, branch `main`,
+  HEAD `57d65fa`, `origin/main`-től 83 committal előre. Munkaterület tiszta.
+- Felhasználói kérés: (1) a szokásos adatbázis- és teljes csekk tegnapra és
+  ma, (2) a felhasználó által látott 48 nyitott / 14 idő nélküli / 82
+  elmaradt meccs rendezése és ellenőrzése, (3) utána folytatás a hibajavítás
+  és a további oldalak funkcióival.
+- A napi check a detektorral `ops.issue`-t ír (S170) — ez a megszokott,
+  auditált művelet; kanonikus adatot csak a dokumentált S216 útján írtunk.
+
+## Záró eredmény
+
+### Reggeli csekk — mért adatok
+
+- [x] `daily-check.sh 2026-11-28` első futás: **EXIT=0 / ZÖLD**.
+  906 meccs: 764 `finished`, 60 `scheduled`, 82 `postponed`. Hiányok:
+  `missing_kickoff 15`, `open_past 48`, `missing_team_logo 196`,
+  `missing_competition_logo 679`, `missing_odds 558`, `withheld 1`.
+  Integritás: `verdict OK — de ADATHIÁNY`, duplikátum 0, lejárt scheduled
+  eredmény nélkül **62**, reverify 913 meccs / 0 hiba; 1315 hiányjel rögzítve.
+- [x] `daily-check.sh 2026-11-29` első futás: **EXIT=1 / PIROS**.
+  Új kemény hiba: **2 feloldatlan cross-source duplikátum**
+  (`unresolved_duplicate_fixture_groups=2`), 11-28-on még 0 volt.
+- [x] Teljes kapu: `cargo test --workspace -- --test-threads=1` →
+  **771 passed / 0 failed / 131 csomag**, `FAILED` 0, `panic` 0;
+  `cargo fmt --all --check` → 0; `cargo clippy --workspace --all-targets
+  -- -D warnings` → 0; `git diff --check` → 0.
+- [x] Daemon `/v1/health`: OK (127.0.0.1:49372). Tipplap: 183 linkelt mai
+  esemény, markets 61 done / 0 failed / 0 pending.
+
+### A három felhasználói kategória — read-only vizsgálat
+
+- [x] **82 elmaradt (11-28):** mind a 82-nek van `fact.provenance` sora,
+  egyiknek sincs eredménye. A `postponed` státusz forrásadat, nem kézi
+  revízió (`docs/operations/postponed-audit.md`); az eredeti kezdési idő
+  marad, új időpontot csak a forrás adhat. **Nem írtunk át státuszt.**
+- [x] **48 nyitott (11-28):** mind `scheduled`, `exact` kezdés, 28 versenyen
+  szórva (főleg alsóbb ligák, ifjúsági és női meccsek). Linkelt
+  obszervációkban **0** eredmény-irányú adat — a forrás nem adott eredményt.
+  AGENTS.md §6: eredményt nem találunk ki; a 48 már `ops.issue`-ként
+  rögzítve, a kliens `VÁRHATÓ` / `Lejárt, nyitott` jelzéssel mutatja.
+  Egy mintánál a forrás `postponed ↔ scheduled` között ingadozik
+  (Biesheim–Racing Besançon), de eredményt ott sem ad.
+- [x] **14–16 idő nélküli (11-28):** `kickoff_precision='date_only'`;
+  a forrás maga is `00:00Z` placeholder-t küld (Liga MX `5th ranked –
+  4th ranked` stb.), 7 sorhoz van obszerváció, de valódi pontos idő nincs
+  köztük. A kliens `időpont egyeztetés alatt` jelenít meg (S148).
+  **Nem írtunk át kezdési időt.**
+
+### A kemény hiba javítása (S216, audited)
+
+- [x] A két csoport a dokumentált paraguayi mintát követi: `2 de Mayo –
+  Nacional` és `CD Recoleta – Luqueño`, egy `date_only` placeholder sor
+  (01:00+01, `Division Profesional: Clausura`) + egy `exact` sor
+  (21:00+01, `Paraguayan Primera`), mindkettő `postponed`.
+- [x] `duplicates-resolve --from 2026-11-29 --to 2026-11-29` (dry-run):
+  2 pár, semmit nem írt. `--apply`: **2 csoport, 2 sor `canceled`re**,
+  2 `ops.audit_event` (`cli`, `duplicate_fixture_cancel`,
+  `deterministic-id-rule`, `winner_id` a pontos sor). A két `exact` sor
+  változatlan maradt `postponed`-ként.
+- [x] Újra mérve: integritás 11-29 → `unresolved_duplicate_fixture_groups=0`,
+  a verdict nem FAIL; `daily-check 2026-11-28` **EXIT=0 ZÖLD**,
+  `daily-check 2026-11-29` **EXIT=0 ZÖLD**.
+
+### S228 — a visszaaktiválódás gyökérokának tartós javítása
+
+- [x] **Gyökérok:** a két `date_only` sort már 11-27 21:15-kor is
+  `canceled`re állítottuk, de ma reggel újra `postponed` volt.
+  `canonicalize.rs::merge_status` ugyanis szándékosan engedi a
+  `canceled → postponed` átmenetet (S90), így a S216 sorait a következő
+  ingest visszaélesztette.
+- [x] **Migráció `0041_duplicate_placeholder_guard.sql`:** additív
+  `core.match.duplicate_placeholder boolean NOT NULL DEFAULT false` oszlop.
+  Előbb a teszt DB-re (`db-reset`: 41 migráció), zöld kapu után a dev DB-re
+  (`sqlx migrate run`: `Applied 41`) — adatot nem törölt.
+- [x] **Storage:** a `duplicates-resolve` a leállított sorokat megjelöli;
+  a már `canceled`, de nem jelölt régi sorokat is utólag védi. Új teszt:
+  `legacy_canceled_placeholder_gets_protection_flag`.
+- [x] **Ingest:** `merge_status_guarded` a megjelölt sorokra minden
+  forrásstátuszt befagyaszt; a sima `merge_status` és az S90 útja a többi
+  meccsre változatlan. Új pure egységteszt + valódi `materialize`-alapú
+  integrációs teszt (a védett sor `postponed` javítás után is `canceled`).
+- [x] **Éles adat:** globális dry-run 5 sort mutatott (3 a 11-25-i paraguayi
+  esetből + a mai 2), 0 aktív duplikátum. `--apply` → **5 sor megjelölve**,
+  5 `ops.audit_event` (`duplicate_fixture_cancel`). A pontos `exact`
+  győztes sorok érintetlenek.
+- [x] **Dokumentáció:** `docs/operations/2026-11-27-data-bug-audit.md` 6. szakasz.
+- [x] **Végső kapu (mért):** `check-foundation` EXIT=0 (dev 66 tábla /
+  12 896 996 üzleti sor; test 66 / 0 üzleti sor) · `cargo test --workspace
+  -- --test-threads=1` **774 passed / 0 failed / 131 csomag**, FAILED 0,
+  panic 0 · `clippy -D warnings` 0 · `fmt --all --check` 0 ·
+  `build --features obscura` 0 · `git diff --check` 0.
+- [x] **Újracsekk:** `daily-check 2026-11-28` és `2026-11-29` egyaránt
+  **EXIT=0 ZÖLD**; integritás 11-25…11-29: duplikátum 0, `verdict OK`.
+  (Egy köztes futásnál a daemon health-check 5 mp-es timeoutot adott, de az
+  API végpontok válaszoltak; újrafuttatáskor mindkét csekk zöld.)
+
+### Visszaállás (S216 alkalmazás)
+
+- `UPDATE core.match SET status='postponed', updated_at=now() WHERE id IN
+  ('01a21ea3-3516-7161-9e6e-d556fe66b1ac',
+   '01a21ea3-3520-7484-bf3c-3c1b23ad39cb')` — a két audit esemény
+  (`01a22646-52aa…`, `01a22646-52ab…`) `detail` mezőjében a `winner_id`
+  megvan. Törlés nem történt, más sor nem változott.
+
+## Nem ellenőrzött / fennmaradó kockázat
+
+- [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés
+  (a 11-27-i audit mintái alapján a forrásban nincs eredmény; ezúttal csak
+  a DB obszervációit néztük).
+- [ ] A SwiftUI klienst ma nem építettük újra és nem indítottuk; AX/képi
+  ellenőrzés nem készült. A tényleges VoiceOver-hang továbbra is SKIP.
+- [ ] 2894 függő identitás-review, 7 withheld gate — nem a mai szelet része.
+- [x] **Éles telepítés (felhasználói engedéllyel):** a régi bináris
+  mentve `footballd.pre-s228` néven (SHA `d5a1a3f7`), majd
+  `scripts/install-footballd-agent.sh` → az agent bináris SHA `d9e7305c`
+  (megyezik a repo builddel). A daemon új PID-del fut (**17053**),
+  `/v1/health` 200 (az indulás ~15 mp-et vett igénybe; előtte a health
+  000-t adott). Az 5 védett sor státusza `canceled` + `duplicate_placeholder=t`,
+  5 audit esemény, újabb duplikátum-esemény nincs.
+
+## Következő döntési pont
+
+- A daemon-telepítés **megtörtént** (külön felhasználói engedéllyel);
+  ellenőrizve: health 200, védett sorok `canceled`, mindkét `daily-check`
+  EXIT=0 ZÖLD, integritás 11-25…11-29 `OK`.
+- Következő: a jóváhagyott S222–S227 pre-match részletező terv folytatása,
+  illetve más konkrét hiba/oldal a felhasználó döntése szerint.
+- Visszaállás a telepítésre: az `agent/bin/footballd.pre-s228` visszamásolása
+  `agent/bin/footballd` névre, majd `launchctl kickstart -k gui/$UID/hu.bandi86.football.v2`.
+  A kód és a séma ettől függetlenül `git revert`-tel visszaállítható; az
+  `0041` oszlop elhagyása nem kötelező hozzá.
