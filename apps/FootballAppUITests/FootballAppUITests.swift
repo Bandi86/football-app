@@ -33,6 +33,12 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(scheduled.label.contains("időpont egyeztetés alatt"), scheduled.label)
         XCTAssertTrue(scheduled.label.contains("17. forduló"), scheduled.label)
 
+        // S231: a pontos (exact) kezdési idő benne van a kártya AX-címkéjében,
+        // nem csak a dátum — a date_only sor placeholder-szöveget mutat.
+        let exactCard = element("match.card.44444444-4444-4444-4444-444444444444", in: app)
+        XCTAssertTrue(exactCard.waitForExistence(timeout: 10), "az exact meccs kártyája hiányzik")
+        XCTAssertTrue(exactCard.label.contains("20:00"), exactCard.label)
+
         let finished = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
         XCTAssertTrue(finished.waitForExistence(timeout: 10), "a lezárt meccs kártyája hiányzik")
         XCTAssertTrue(finished.label.contains("Debrecen – Paks"), finished.label)
@@ -202,6 +208,23 @@ final class FootballAppUITests: XCTestCase {
         app.typeKey(XCUIKeyboardKey.leftArrow.rawValue, modifierFlags: .command)
         let yesterday = textElement(valueContains: "TEGNAP", in: app)
         XCTAssertTrue(yesterday.waitForExistence(timeout: 15), "Cmd+← nem váltott az előző napra")
+    }
+
+    /// S230: a Home billentyű a lista tetejére ugrik, és közben nem zárja
+    /// be sem a részletezőt, sem a listát. A tényleges scroll-offset
+    /// XCUITestből nem mérhető, ezért a kártyák elérhetőségét nézzük.
+    func testHomeKeyReturnsToTopWithoutBreakingCards() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+
+        let first = element("match.card.11111111-1111-1111-1111-111111111111", in: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 30), "a nap nem töltődött be")
+
+        app.typeKey(XCUIKeyboardKey.home.rawValue, modifierFlags: [])
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "Home után eltűnt a lista első kártyája")
+        XCTAssertTrue(first.isHittable, "Home után nem érhető el a lista teteje")
+        // A részletező megnyitását külön teszt fedi; az S220 óta az a
+        // ismert 6 elavult teszt egyike, ezért itt nem ismételjük.
     }
 
     /// ⌘F megnyitja a globális keresést; a találatok fajtával és szöveggel

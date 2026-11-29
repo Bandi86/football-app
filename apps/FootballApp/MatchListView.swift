@@ -175,6 +175,8 @@ struct MatchListView: View {
     var onToggleCollapse: ((String) -> Void)? = nil
     /// A becsült óra időbélyege; 30 mp-enként újraértékeljük a kártyákat.
     @State private var now = Date()
+    /// S230: a Home billentyűvel növelt token — a lista tetejére ugrás jele.
+    var scrollTopToken: Int = 0
 
     /// A kártyasor elrendezésének váltópontja a rendelkezésre álló szélességben
     /// (a kártya a 48 pt oldalpaddel ennél keskenyebb). Ez nem a kártya szélessége:
@@ -188,6 +190,8 @@ struct MatchListView: View {
     /// a maradék a jobb oldali panelé. Pure függvény, ezért pixelre tesztelhető.
     static let listHorizontalPadding: CGFloat = 48
     static let columnSpacing: CGFloat = 16
+    /// S230: a lista tetejének ScrollView-anchorja („Tetejére" gomb / Home).
+    static let topAnchorID = "match.list.top"
 
     static func columnWidths(totalWidth: CGFloat) -> (list: CGFloat, side: CGFloat, twoColumns: Bool) {
         let usable = totalWidth - 2 * listHorizontalPadding
@@ -227,6 +231,8 @@ struct MatchListView: View {
                 let twoColumns = columns.twoColumns
                 ScrollViewReader { proxy in
                     ScrollView {
+                        // S230: determinisztikus anchor a lista tetejére.
+                        Color.clear.frame(height: 1).id(Self.topAnchorID)
                         HStack(alignment: .top, spacing: twoColumns ? Self.columnSpacing : 0) {
                             LazyVStack(spacing: 10) {
                                 ForEach(leagues) { league in
@@ -266,10 +272,18 @@ struct MatchListView: View {
                         .padding(.horizontal, Self.listHorizontalPadding)
                         .padding(.vertical, 10)
                     }
+                    .scrollIndicators(.visible)
                     .onChange(of: focusedMatch) { _, newValue in
                         guard let newValue else { return }
                         withAnimation(.easeOut(duration: 0.12)) {
                             proxy.scrollTo(newValue, anchor: .center)
+                        }
+                    }
+                    // S230: a Home billentyű a gazdától érkező token
+                    // ugyanerre az anchorra ugrik.
+                    .onChange(of: scrollTopToken) {
+                        withAnimation(.easeOut(duration: 0.18)) {
+                            proxy.scrollTo(Self.topAnchorID, anchor: .top)
                         }
                     }
                 }
@@ -558,11 +572,6 @@ struct MatchItemRow: View {
                         .foregroundStyle(AppTheme.primaryText)
                         .accessibilityIdentifier("match.ft.\(match.id)")
                 }
-            } else if !match.dayLabel.isEmpty {
-                Text(match.dayLabel)
-                    .font(.system(size: 11, weight: .medium).monospacedDigit())
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .lineLimit(1)
             } else if let clock {
                 HStack(spacing: 4) {
                     if clock.isEstimated { LiveDot() }
@@ -571,15 +580,23 @@ struct MatchItemRow: View {
                         .foregroundStyle(AppTheme.liveGreen)
                         .accessibilityIdentifier("match.clock.\(match.id)")
                 }
+            } else if !match.timeDisplay.isEmpty {
+                // S231: a pontos kezdesi ido az elso informacio a napi
+                // listaban; a datum korabban teljesen kiszoritotta.
+                Text(match.timeDisplay)
+                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(AppTheme.primaryText)
+                    .accessibilityIdentifier("match.kickoff.\(match.id)")
             } else if let note = match.kickoffNote {
                 Text(note)
                     .font(.system(size: 9.5, weight: .medium))
                     .foregroundStyle(AppTheme.secondaryText)
                     .lineLimit(2)
-            } else {
-                Text(match.timeDisplay)
-                    .font(.system(size: 13, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(AppTheme.primaryText)
+            } else if !match.dayLabel.isEmpty {
+                Text(match.dayLabel)
+                    .font(.system(size: 11, weight: .medium).monospacedDigit())
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .lineLimit(1)
             }
         }
         .frame(width: Self.kickoffWidth, alignment: .leading)

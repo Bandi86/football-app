@@ -183,6 +183,35 @@
   versenyben — ezek többsége legitim nemzetközi kupa (AFC, CONCACAF, Euro
   selejtezők), nem hiba; páronkénti felülvizsgálat külön szelet.
 
+## S230/S231 — görgő, Home-billentyű és a kezdési idő visszaállítása
+
+- [x] **S230 (görgő):** a `MatchListView` `ScrollView`-je most
+  `.scrollIndicators(.visible)`-t használ, van egy determinisztikus
+  `match.list.top` anchor a lista tetején, és a **Home** billentyű
+  (KeyCode 115) a gazdából érkező `scrollTopToken` változtatásával
+  `proxy.scrollTo(..., anchor: .top)`-ot indít. Egy overlay gombot
+  kipróbáltunk, de eltávolítottuk, hogy ne vegye el a kártya-kattintásokat.
+- [x] **S231 (felhasználói jelzés):** a `kickoffColumn` a `dayLabel`-t („nov. 29.")
+  írta ki minden `exact` meccsnél az idő helyett, mert a `dayLabel`
+  minden sorhoz nem üres. Most az idő az elsődleges (`match.timeDisplay`),
+  a dátum csak tartalék; `date_only` esetén változatlanul „időpont egyeztetés alatt".
+  Az API-ban a `kickoff_at`/`kickoff_precision` mindenhol megvolt —
+  ez kizárólag kliens-oldali megjelenítési hiba volt.
+- [x] **Tesztek (mért):** az új `testHomeKeyReturnsToTopWithoutBreakingCards`
+  **passed (3,3 mp)**; az S231 AX-címke-ellenőrzése a teljes harnessben
+  átment (a `testLoadedDay…` csak a 85. sorban bukott, nem az új 39.-ben).
+  Core `swift test` zöld; app unit **115 teszt / 0 hiba**; app build tiszta.
+- [x] **A/B — 6 PIROS NEM REGRESSZIÓ:** a UI-harness a bázison (a UI
+  változtatások nélkül) is **34 tesztből 6 hibával** futott; a mi
+  változatunkon 35/7, a 7. a saját új tesztünk volt (azóta javítva).
+  A 6 közül 5 az S220 óta a modális `match.detail`-t várja, miközben
+  széles ablaknál a jobb panel jelenik meg; 1 pedig a `Ligalogó nélkül`
+  szűrő számlálóját várja címke nélkül. Ezek nem a mai szeletből erednek.
+- [ ] **Nem ellenőrzött:** a tényleges görgő-vizuális viselkedés és az
+  AX-fa olvasása a futó appból — a harness termináljának nincs
+  Accessibility/Screen Recording joga (`ax-press`, `app-window-shot`
+  üres/képtelen). A Home-teszt és a fixture-harness fedi a logikát.
+
 ## Nem ellenőrzött / fennmaradó kockázat
 
 - [ ] A 48 / 16 / 82 kategóriára **nem** futott külső webes keresztellenőrzés

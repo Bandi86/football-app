@@ -61,6 +61,8 @@ struct HomeView: View {
         return SelectedPlayer(id: id)
     }()
     @State private var focus: AppFocus?
+    /// S230: Home billentyű — a napi lista tetejére ugrás jele.
+    @State private var scrollTopToken = 0
     @State private var showCalendar = false
     /// ⌘F globális keresés (csapat / verseny / meccs).
     @State private var showSearch = false
@@ -241,6 +243,11 @@ struct HomeView: View {
             guard let focus else { return false }
             activate(focus)
             return true
+        case KeyCode.home:
+            // S230: az ↑/↓ fókuszlépés, a Home viszont a lista tetejére ugrik.
+            scrollTopToken += 1
+            focus = nil
+            return true
         case KeyCode.escape:
             guard focus != nil else { return false }
             focus = nil
@@ -347,7 +354,8 @@ struct HomeView: View {
                     favorites: favorites,
                     onToggleFavorite: toggleFavorite,
                     collapsed: collapsed,
-                    onToggleCollapse: toggleCollapse
+                    onToggleCollapse: toggleCollapse,
+                    scrollTopToken: scrollTopToken
                 )
             }
         case .empty:
