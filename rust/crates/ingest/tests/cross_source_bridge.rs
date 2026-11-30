@@ -677,3 +677,120 @@ async fn bridge_downgrades_placeholder_exact_to_date_only() {
     assert_eq!(kickoff, midnight, "a helyőrző idő változatlan marad");
     assert_eq!(count(&pool, "SELECT count(*) FROM core.match").await, 1);
 }
+
+/// S249 (a): NULL country_id + azonos foldolt versenynév + azonos csapatpár +
+/// azonos kickoff → a másik forrás sora a meglévő FR sorhoz hidal.
+#[tokio::test]
+async fn null_country_same_competition_name_bridges() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "s249a").await;
+    let country = seed_country(&pool, "FR", "France").await;
+    let home = seed_team(&pool, country, "Paris SG").await;
+    let away = seed_team(&pool, country, "Lyon").await;
+    seed_team_source_ref(&pool, source_id, "h249", home).await;
+    seed_team_source_ref(&pool, source_id, "a249", away).await;
+
+    let kickoff = Utc.with_ymd_and_hms(2026, 11, 28, 20, 0, 0).unwrap();
+    // A kanonikus versenynek NINC country_id-ja (Coupe de France XX / 'Nemzetközi').
+    let (competition_id, season_id) = seed_competition(&pool, None, "Coupe de France").await;
+    let seeded = seed_match(
+        &pool,
+        competition_id,
+        season_id,
+        home,
+        away,
+        kickoff,
+        "scheduled",
+    )
+    .await;
+
+    // A másik forrás ugyanazt a meccset hozza, ugyanazzal a (foldolt) versenynévvel.
+    let day = day(
+        "s249a",
+        "coupe de france",
+        None,
+        "",
+        "",
+        &[("h249", "Paris SG"), ("a249", "Lyon")],
+        "h249",
+        "a249",
+        // 7 perccel eltolva: a natural-key nem talál pontosan, így a híd útja mérendő.
+        kickoff + chrono::Duration::minutes(7),
+    );
+    let materialized = Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    assert_eq!(
+        materialized.matches[0].match_id, seeded,
+        "NULL country + azonos versenynév → híd a meglévő sorhoz"
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM core.match").await,
+        1,
+        "nem keletkezett duplikátum"
+    );
+}
+
+/// S249 (c): NULL country, azonos csapatpár és kickoff, DE két külön jelölt
+/// (két meccs ugyanazzal a versenynévvel) → nem linkelünk (S86 szabály).
+#[tokio::test]
+async fn null_country_two_candidates_does_not_bridge() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "s249c").await;
+    let country = seed_country(&pool, "FR", "France").await;
+    let home = seed_team(&pool, country, "Lille").await;
+    let away = seed_team(&pool, country, "Nice").await;
+    seed_team_source_ref(&pool, source_id, "h249c", home).await;
+    seed_team_source_ref(&pool, source_id, "a249c", away).await;
+
+    let kickoff = Utc.with_ymd_and_hms(2026, 11, 29, 18, 0, 0).unwrap();
+    // Két KÜLÖN verseny-entitás (mindkettő NULL country, azonos foldolt névvel),
+    // így a variáns/natural-key út nem talál, de a híd két jelöltet lát.
+    let (competition_id, season_id) = seed_competition(&pool, None, "Coupe de France").await;
+    let (competition2_id, season2_id) = seed_competition(&pool, None, "Coupe de France").await;
+    let first = seed_match(
+        &pool,
+        competition_id,
+        season_id,
+        home,
+        away,
+        kickoff,
+        "scheduled",
+    )
+    .await;
+    let _second = seed_match(
+        &pool,
+        competition2_id,
+        season2_id,
+        home,
+        away,
+        kickoff + chrono::Duration::minutes(5),
+        "scheduled",
+    )
+    .await;
+
+    let day = day(
+        "s249c",
+        "Coupe de France",
+        Some("s249c:cdf"),
+        "",
+        "",
+        // Teljesen más csapatnevek: a név-variáns ág (find_variant_match) nem talál,
+        // de a source_entity_ref(ID) révén a híd két jelöltet lát.
+        &[("h249c", "Olympique Lyonnais"), ("a249c", "AS Monaco")],
+        "h249c",
+        "a249c",
+        // 7 perccel eltolva: natural-key nem talál, de mindkét jelölt a +-15 ablakban.
+        kickoff + chrono::Duration::minutes(7),
+    );
+    let materialized = Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    assert_ne!(
+        materialized.matches[0].match_id, first,
+        "két jelöltnél nem linkelünk (S86)"
+    );
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM core.match").await,
+        3,
+        "új sor keletkezett, a két jelölt érintetlen"
+    );
+}

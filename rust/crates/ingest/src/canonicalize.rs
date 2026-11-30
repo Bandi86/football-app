@@ -92,6 +92,8 @@ impl MatchLink {
 struct MatchLookup<'a> {
     competition_id: Uuid,
     season_id: Uuid,
+    /// A megfigyelt verseny neve (S249: NULL country hídjánál foldolt név).
+    competition_name: String,
     fixture: &'a NormalizedMatch,
     home: Uuid,
     away: Uuid,
@@ -394,6 +396,7 @@ impl Canonicalizer {
                         &MatchLookup {
                             competition_id,
                             season_id,
+                            competition_name: competition.name.clone(),
                             fixture: fixture_match,
                             home,
                             away,
@@ -1262,6 +1265,7 @@ async fn find_or_insert_match_id(
     lookup: &MatchLookup<'_>,
 ) -> Result<MatchLink> {
     let (competition_id, season_id, m) = (lookup.competition_id, lookup.season_id, lookup.fixture);
+    let _ = &lookup.competition_name; // S249: a híd olvassa
     for (h, a, reversed) in [
         (lookup.home, lookup.away, false),
         (lookup.away, lookup.home, true),
@@ -1404,30 +1408,63 @@ async fn find_cross_source_fixture(
             .fetch_optional(&mut **tx)
             .await?
             .flatten();
-    let Some(country_id) = country_id else {
-        return Ok(None);
-    };
 
-    let candidates: Vec<CrossSourceCandidate> = sqlx::query_as(
-        "SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id
-         FROM core.match m
-         JOIN core.competition c ON c.id = m.competition_id
-         JOIN core.entity e ON e.id = c.entity_id
-         WHERE c.country_id = $1
-           AND e.kind = 'competition'
-           AND e.merged_into_id IS NULL
-           AND m.status <> 'canceled'
-           AND m.kickoff_at BETWEEN $2 - interval '15 minutes'
-                                AND $2 + interval '15 minutes'
-           AND (m.home_team_id IN ($3, $4) OR m.away_team_id IN ($3, $4))
-         ORDER BY m.kickoff_at, m.id",
-    )
-    .bind(country_id)
-    .bind(lookup.fixture.kickoff_at)
-    .bind(lookup.home)
-    .bind(lookup.away)
-    .fetch_all(&mut **tx)
-    .await?;
+    // S249: ha a versenynek NINCS országa (pl. Coupe de France 'Nemzetközi'/
+    // XX), akkor nem térünk vissza rögtön None-val. A jelöltet ilyenkor
+    // kizárólag (1) a csapat-entitás ID-ira (mindkét orientáció), (2) a +-15
+    // perces kickoff-ablakra, (3) a foldolt versenynév pontos egyezésére
+    // keressük — a meglévő `identity.fold_name` normalizálóval, nem új
+    //találgatással. Több jelöltnél a meglévő S86 'nem linkelünk' szabály él.
+    let candidates: Vec<CrossSourceCandidate> = if let Some(country_id) = country_id {
+        sqlx::query_as(
+            "SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id
+             FROM core.match m
+             JOIN core.competition c ON c.id = m.competition_id
+             JOIN core.entity e ON e.id = c.entity_id
+             WHERE c.country_id = $1
+               AND e.kind = 'competition'
+               AND e.merged_into_id IS NULL
+               AND m.status <> 'canceled'
+               AND m.kickoff_at BETWEEN $2 - interval '15 minutes'
+                                    AND $2 + interval '15 minutes'
+               AND (m.home_team_id IN ($3, $4) OR m.away_team_id IN ($3, $4))
+             ORDER BY m.kickoff_at, m.id",
+        )
+        .bind(country_id)
+        .bind(lookup.fixture.kickoff_at)
+        .bind(lookup.home)
+        .bind(lookup.away)
+        .fetch_all(&mut **tx)
+        .await?
+    } else {
+        // A keresett verseny normalizált (foldolt) neve a lookup-ban nincs
+        // közvetlenül; a hívó a `day.competition.name`-et adja át a
+        // `MatchLookup.competition_name` mezőben.
+        let folded = football_domain::identity::fold_name(&lookup.competition_name);
+        if folded.is_empty() {
+            return Ok(None);
+        }
+        sqlx::query_as(
+            "SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id
+             FROM core.match m
+             JOIN core.competition c ON c.id = m.competition_id
+             JOIN core.entity e ON e.id = c.entity_id
+             WHERE identity.fold_name(e.canonical_name) = $1
+               AND e.kind = 'competition'
+               AND e.merged_into_id IS NULL
+               AND m.status <> 'canceled'
+               AND m.kickoff_at BETWEEN $2 - interval '15 minutes'
+                                    AND $2 + interval '15 minutes'
+               AND (m.home_team_id IN ($3, $4) OR m.away_team_id IN ($3, $4))
+             ORDER BY m.kickoff_at, m.id",
+        )
+        .bind(folded)
+        .bind(lookup.fixture.kickoff_at)
+        .bind(lookup.home)
+        .bind(lookup.away)
+        .fetch_all(&mut **tx)
+        .await?
+    };
 
     let candidate = match candidates.as_slice() {
         [] => return Ok(None),
