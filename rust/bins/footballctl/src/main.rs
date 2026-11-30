@@ -48,7 +48,7 @@ mod season_stats_import;
 mod tipplap_replay;
 
 /// S2b-2: a TRUST_LEVEL + odds trust szabálykészlet verziója (a tickével azonos).
-const RULE_SET_VERSION: &str = "verification-1.3";
+const RULE_SET_VERSION: &str = "verification-1.4";
 
 #[derive(Parser)]
 #[command(name = "footballctl")]
@@ -247,6 +247,9 @@ enum Command {
         /// S232: a Dixon–Coles rho illesztése a becslési ablakból.
         #[arg(long, default_value_t = false)]
         fit_rho: bool,
+        /// Új modellverzió: mért kalibráció a valószínűségekre (lásd prediction::calibration).
+        #[arg(long, default_value_t = false)]
+        calibrate: bool,
     },
     /// S211: hiányzó fordulószámok pótlása research obszervációkból.
     RoundsBackfill {
@@ -809,8 +812,9 @@ async fn main() -> Result<()> {
             as_of,
             apply,
             fit_rho,
+            calibrate,
         } => {
-            prediction_fit::run(&pool, date, as_of, apply, fit_rho).await?;
+            prediction_fit::run(&pool, date, as_of, apply, fit_rho, calibrate).await?;
         }
         Command::RoundsBackfill { apply } => {
             rounds::run(&pool, apply).await?;

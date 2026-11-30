@@ -17,6 +17,7 @@ pub async fn run(
     as_of: Option<NaiveDate>,
     apply: bool,
     fit_rho: bool,
+    calibrate: bool,
 ) -> Result<()> {
     let cutoff = match as_of {
         Some(day) => day
@@ -29,6 +30,11 @@ pub async fn run(
         Some(day) => format!("{MODEL_VERSION}-bt-{day}"),
         None => MODEL_VERSION.to_owned(),
     };
+    // A kalibrált kimenet új modellverzió: a régi v1 sorok változatlanul
+    // összehasonlíthatók maradnak (S232 mintájára).
+    if calibrate {
+        model_version.push_str("-cal");
+    }
     let history = analytics::scored_matches_before(pool, cutoff, 365).await?;
     let scored: Vec<fit::ScoredMatch> = history
         .iter()
@@ -121,14 +127,42 @@ pub async fn run(
             odds[2]
         );
         if apply {
+            // Kalibrálás után a kimeneteket PIACONKÉNT renormáljuk: a metrics
+            // (Brier, log-loss) csak összeg=1 valószínűség-vektort fogad el,
+            // a külön-külön sigmoid ezt megtörné. A fair odds a kalibrált
+            // (renormált) p-ből számolódik, hogy a két mező konzisztens legyen.
+            let cal3 = if calibrate {
+                let h = football_prediction::calibration::calibrate("1x2", markets.home);
+                let d = football_prediction::calibration::calibrate("1x2", markets.draw);
+                let a = football_prediction::calibration::calibrate("1x2", markets.away);
+                let s = h + d + a;
+                (h / s, d / s, a / s)
+            } else {
+                (markets.home, markets.draw, markets.away)
+            };
+            let cal2 = |market: &'static str, x: f64, y: f64| {
+                if calibrate {
+                    let cx = football_prediction::calibration::calibrate(market, x);
+                    let cy = football_prediction::calibration::calibrate(market, y);
+                    let s = cx + cy;
+                    (cx / s, cy / s)
+                } else {
+                    (x, y)
+                }
+            };
+            let (over, under) = cal2("ou", markets.over25, markets.under25);
+            let (btts_y, btts_n) = cal2("btts", markets.btts_yes, markets.btts_no);
+            let outcome = |market: &'static str, name: &'static str, line: f64, value: f64| {
+                (market, name, line, value, (1.0 / value).max(1.000001), 0.0)
+            };
             let outcomes = [
-                ("1x2", "home", 0.0, markets.home, odds[0], 0.0),
-                ("1x2", "draw", 0.0, markets.draw, odds[1], 0.0),
-                ("1x2", "away", 0.0, markets.away, odds[2], 0.0),
-                ("ou", "over", 2.5, markets.over25, odds[3], 0.0),
-                ("ou", "under", 2.5, markets.under25, odds[4], 0.0),
-                ("btts", "yes", 0.0, markets.btts_yes, odds[5], 0.0),
-                ("btts", "no", 0.0, markets.btts_no, odds[6], 0.0),
+                outcome("1x2", "home", 0.0, cal3.0),
+                outcome("1x2", "draw", 0.0, cal3.1),
+                outcome("1x2", "away", 0.0, cal3.2),
+                outcome("ou", "over", 2.5, over),
+                outcome("ou", "under", 2.5, under),
+                outcome("btts", "yes", 0.0, btts_y),
+                outcome("btts", "no", 0.0, btts_n),
             ];
             written += analytics::upsert_prediction(
                 pool,
