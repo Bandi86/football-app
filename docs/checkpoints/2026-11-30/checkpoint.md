@@ -448,11 +448,18 @@ mérés és kód).
   használták (14.3%), az új döntési panel a magyart (14,3%) — a View
   formátumozói most a Core KittiBotPresentation-t hívják, mindenhol magyar.
 
-- [ ] **Nem ellenőrzött:** a teljes cargo test --workspace 44 perce fut
-  0% CPU-val (adatbazis/lock varakozas), ezert a Rust teljes tesztjének
-  eredmenye nincs meg. A KittiBot UI-tesztet instabil AX-navigacio miatt
-  nem hagytuk a kapuban; a képi ellenőrzés sem sikerult, mert a hatterben
-  futo tesztek miatt az app nem indult el megbizhatoan.
+- [x] **Utánkövetés (felhasználói engedéllyel):** az akadt teljes
+  cargo test --workspace leállítva (49 perc, 0% CPU — adatbazis/lock varakozas).
+  Célzottan cargo test -p football-kittybot --lib: 14/14 zöld, benne
+  measurement_gate_halves_stake_when_model_loses_to_market — ez igazolja
+  a 100-as tet mogotti biztonsagi kaput. A friss daemon telepitve, health 200,
+  a valodi API visszaadja a decision_notes mezőt. A friss app telepitve,
+  valodi macOS kép: /tmp/fb-kitti-v2.png — lathato a „Miert igy dontott?"
+  panel, a „MERESI BIZTONSAGI KAPU" badge, a magyarazat, a tét-szorzó ×0,50
+  es a negy KPI-csompe.
+- [ ] **Nem ellenőrzött:** a teljes cargo test --workspace nem futott le
+  (adatbazis-/lock-várakozás miatt leállítottuk); a KittiBot UI-tesztet
+  instabil AX-navigáció miatt nem hagytuk a kapuban.
 
 ## Nem ellenőrzött
 
