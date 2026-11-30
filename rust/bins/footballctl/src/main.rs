@@ -247,7 +247,7 @@ enum Command {
         /// S232: a Dixon–Coles rho illesztése a becslési ablakból.
         #[arg(long, default_value_t = false)]
         fit_rho: bool,
-        /// Új modellverzió: mért kalibráció a valószínűségekre (lásd prediction::calibration).
+        /// Új modellverzió: hőmérséklet-scaling a valószínűségekre (p^(1/T), T piaconként mért).
         #[arg(long, default_value_t = false)]
         calibrate: bool,
     },

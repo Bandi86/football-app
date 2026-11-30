@@ -33,7 +33,7 @@ pub async fn run(
     // A kalibrált kimenet új modellverzió: a régi v1 sorok változatlanul
     // összehasonlíthatók maradnak (S232 mintájára).
     if calibrate {
-        model_version.push_str("-cal");
+        model_version.push_str("-temp");
     }
     let history = analytics::scored_matches_before(pool, cutoff, 365).await?;
     let scored: Vec<fit::ScoredMatch> = history
@@ -132,9 +132,9 @@ pub async fn run(
             // a külön-külön sigmoid ezt megtörné. A fair odds a kalibrált
             // (renormált) p-ből számolódik, hogy a két mező konzisztens legyen.
             let cal3 = if calibrate {
-                let h = football_prediction::calibration::calibrate("1x2", markets.home);
-                let d = football_prediction::calibration::calibrate("1x2", markets.draw);
-                let a = football_prediction::calibration::calibrate("1x2", markets.away);
+                let h = football_prediction::calibration::transform("1x2", markets.home);
+                let d = football_prediction::calibration::transform("1x2", markets.draw);
+                let a = football_prediction::calibration::transform("1x2", markets.away);
                 let s = h + d + a;
                 (h / s, d / s, a / s)
             } else {
@@ -142,8 +142,8 @@ pub async fn run(
             };
             let cal2 = |market: &'static str, x: f64, y: f64| {
                 if calibrate {
-                    let cx = football_prediction::calibration::calibrate(market, x);
-                    let cy = football_prediction::calibration::calibrate(market, y);
+                    let cx = football_prediction::calibration::transform(market, x);
+                    let cy = football_prediction::calibration::transform(market, y);
                     let s = cx + cy;
                     (cx / s, cy / s)
                 } else {

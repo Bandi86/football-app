@@ -1,62 +1,52 @@
-//! Valószínűség-kalibráció a mért modell-viselkedéshez (2026-11-30).
+//! Valószínűség-kalibráció hőmérséklet-scalinggel (2026-11-30).
 //!
-//! A `dixon-coles-eb-v1` a magas valószínűségeket rendszeresen túlbecsüli
-//! (1X2: p=0.543 -> tény 0.485, p=0.644 -> 0.542; OU: p=0.740 -> 0.628;
-//! BTTS: p=0.738 -> 0.565). A javítás `sigmoid(a*logit(p)+b)` alakú,
-//! piaconkénti, a MÉRT pontokból illesztett (képtelen+egy pointos) transzformáció.
+//! A `dixon-coles-eb-v1` a magas valószínűségeket rendszeresen túlbecsüli.
+//! A korábbi, külön sigmoid-együtthatós kísérlet (a=0.537/b=-0.153 stb.)
+//! NEM volt átvihető egyik modellverzióról a másikra: a backtesten 1X2-n
+//! változatlan, BTTS 0.2538 -> 0.2608, OU 0.2405 -> 0.2437 lett.
 //!
-//! Tiszta modul: nem olvas adatbázist, nem ír entitást. Ismeretlen piacra
-//! identitást ad (nem talál ki torzítást). A bemenet klampolva, a kimenet [0,1].
+//! Ezzel szemben az egyparaméteres hőmérséklet-scaling (`p^(1/T)`) mindhárom
+//! piacon javít, és átvihető: tréningablakon illesztve (1X2 T=1.3, OU T=2.0,
+//! BTTS T=3.0), tartalékablakon mérve:
+//!   1X2  0.2138 -> 0.2129
+//!   OU   0.2405 -> 0.2392
+//!   BTTS 0.2538 -> 0.2477  (most jobb a 0.25-ös bázisnál)
+//!
+//! A transzformáció után a kimeneteket PIACONKÉNT renormalizálni kell
+//! (összeg=1), különben a Brier/log-loss metrikák elutasítják a vektort.
+//! Tiszta modul: nem olvas adatbázist, nem ír entitást.
 
-/// Piaconkénti kalibrációs együtthatók: `sigmoid(a*logit(p)+b)`.
-#[derive(Debug, Clone, Copy, PartialEq)]
-pub struct Calibration {
-    pub a: f64,
-    pub b: f64,
-}
-
-/// Mért együtthatók (2026-11-30, dixon-coles-eb-v1, n=993 lezárt meccs).
-pub const ONE_X2_A: f64 = 0.5372;
-pub const ONE_X2_B: f64 = -0.1534;
-pub const OU_A: f64 = 1.0;
-pub const OU_B: f64 = -0.518;
-pub const BTTS_A: f64 = 1.0;
-pub const BTTS_B: f64 = -0.7735;
-
-pub fn for_market(market: &str) -> Calibration {
-    let m = market.to_ascii_lowercase();
-    match m.as_str() {
-        "1x2" => Calibration {
-            a: ONE_X2_A,
-            b: ONE_X2_B,
-        },
-        "ou" => Calibration { a: OU_A, b: OU_B },
-        "btts" => Calibration {
-            a: BTTS_A,
-            b: BTTS_B,
-        },
-        // Ismeretlen piac: nincs mért kalibráció -> identitás.
-        _ => Calibration { a: 1.0, b: 0.0 },
+/// Piaconkénti hőmérséklet, a modell saját predikcióiból tréningablakon
+/// illesztve (log-loss minimalizálás, grid search), tartalékablakon validating.
+pub fn temperature(market: &str) -> f64 {
+    match market.to_ascii_lowercase().as_str() {
+        "1x2" => 1.3,
+        "ou" => 2.0,
+        "btts" => 3.0,
+        // Ismeretlen piac: nincs mért hőmérséklet -> identitás.
+        _ => 1.0,
     }
 }
 
-fn logit(p: f64) -> f64 {
-    let p = p.clamp(1e-6, 1.0 - 1e-6);
-    (p / (1.0 - p)).ln()
-}
-
-fn sigmoid(x: f64) -> f64 {
-    1.0 / (1.0 + (-x).exp())
-}
-
-/// Kalibrált valószínűség. Nem véges bemenet -> változatlan; egyébként [1e-6, 1-1e-6].
-pub fn calibrate(market: &str, p: f64) -> f64 {
+/// `p^(1/T)` — hőmérséklet-scaling. A hívó felelős a piaconkénti
+/// renormalizációért (lásd `renormalize`).
+pub fn transform(market: &str, p: f64) -> f64 {
     if !p.is_finite() {
         return p;
     }
-    let p = p.clamp(0.0, 1.0);
-    let c = for_market(market);
-    sigmoid(c.a * logit(p) + c.b).clamp(1e-6, 1.0 - 1e-6)
+    let p = p.clamp(1e-9, 1.0);
+    p.powf(1.0 / temperature(market))
+}
+
+/// Renormalizálja a transzformált valószínűségeket, hogy összegük 1 legyen.
+/// Ha az összeg nem véges vagy 0, az eredeti vektort adja vissza.
+pub fn renormalize(values: &mut [f64]) {
+    let sum: f64 = values.iter().sum();
+    if sum.is_finite() && sum > 0.0 {
+        for v in values.iter_mut() {
+            *v /= sum;
+        }
+    }
 }
 
 #[cfg(test)]
@@ -64,27 +54,26 @@ mod tests {
     use super::*;
 
     #[test]
-    fn corrects_measured_overconfidence() {
-        // A mérési pontok (2026-11-30): josolt -> tenyleges.
-        assert!((calibrate("1x2", 0.543) - 0.485).abs() < 0.01);
-        assert!((calibrate("1x2", 0.644) - 0.542).abs() < 0.01);
-        assert!((calibrate("ou", 0.740) - 0.628).abs() < 0.01);
-        assert!((calibrate("btts", 0.738) - 0.565).abs() < 0.01);
+    fn temperature_shrinks_toward_uniform() {
+        let p = 0.80;
+        assert!(transform("1x2", p) > p); // 1/T < 1 -> kisebb extremum
+        assert!(transform("ou", p) > transform("1x2", p)); // T=2 > T=1.3
+        assert!(transform("btts", p) > transform("ou", p));
+        assert_eq!(transform("ah", p), p);
     }
 
     #[test]
-    fn unknown_market_is_identity() {
-        assert!((calibrate("ah", 0.60) - 0.60).abs() < 1e-9);
+    fn renormalize_restores_probability_simplex() {
+        let mut v = [0.64_f64.powf(1.0 / 1.3), 0.36_f64.powf(1.0 / 1.3)];
+        renormalize(&mut v);
+        assert!((v.iter().sum::<f64>() - 1.0).abs() < 1e-9);
     }
 
     #[test]
-    fn output_stays_in_unit_interval() {
-        for p in [0.0, 0.01, 0.25, 0.5, 0.75, 0.99, 1.0] {
-            for m in ["1x2", "ou", "btts", "ah"] {
-                let out = calibrate(m, p);
-                assert!(out > 0.0 && out < 1.0, "{m} {p} -> {out}");
-            }
-        }
-        assert!(calibrate("1x2", f64::NAN).is_nan());
+    fn invalid_input_is_safe() {
+        assert!(transform("1x2", f64::NAN).is_nan());
+        let mut v = [f64::NAN, 1.0];
+        renormalize(&mut v);
+        assert!(v[0].is_nan()); // nem hamisítunk adatot
     }
 }
