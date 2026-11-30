@@ -10,7 +10,11 @@ final class PrematchComparisonTests: XCTestCase {
         let rows = PrematchComparison.rows(home: home, away: away,
                                            homeGoals: 3, awayGoals: 2,
                                            homeXg: 1.42, awayXg: 1.5,
-                                           homeCorners: 4, awayCorners: 6)
+                                           homeCorners: 4, awayCorners: 6,
+                                           homeShots: nil, awayShots: nil,
+                                           homeShotsOnTarget: nil, awayShotsOnTarget: nil,
+                                           homeYellow: nil, awayYellow: nil,
+                                           homeFouls: nil, awayFouls: nil)
         XCTAssertEqual(rows.count, 3)
         XCTAssertEqual(rows[0].homeExpected, "1,40")
         XCTAssertEqual(rows[0].homeActual, "3")
@@ -24,7 +28,11 @@ final class PrematchComparisonTests: XCTestCase {
         let rows = PrematchComparison.rows(home: home, away: away,
                                            homeGoals: nil, awayGoals: nil,
                                            homeXg: nil, awayXg: nil,
-                                           homeCorners: nil, awayCorners: nil)
+                                           homeCorners: nil, awayCorners: nil,
+                                           homeShots: nil, awayShots: nil,
+                                           homeShotsOnTarget: nil, awayShotsOnTarget: nil,
+                                           homeYellow: nil, awayYellow: nil,
+                                           homeFouls: nil, awayFouls: nil)
         XCTAssertEqual(rows.count, 1)
         XCTAssertEqual(rows[0].homeActual, "–")
     }
@@ -32,6 +40,10 @@ final class PrematchComparisonTests: XCTestCase {
     func testNoStatsMeansNoRows() {
         XCTAssertTrue(PrematchComparison.rows(home: nil, away: nil, homeGoals: 3,
                                               awayGoals: 2, homeXg: nil, awayXg: nil,
-                                              homeCorners: nil, awayCorners: nil).isEmpty)
+                                              homeCorners: nil, awayCorners: nil,
+                                           homeShots: nil, awayShots: nil,
+                                           homeShotsOnTarget: nil, awayShotsOnTarget: nil,
+                                           homeYellow: nil, awayYellow: nil,
+                                           homeFouls: nil, awayFouls: nil).isEmpty)
     }
 }

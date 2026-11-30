@@ -32,7 +32,11 @@ public enum PrematchComparison {
         home: PrematchStats?, away: PrematchStats?,
         homeGoals: Int?, awayGoals: Int?,
         homeXg: Double?, awayXg: Double?,
-        homeCorners: Int?, awayCorners: Int?
+        homeCorners: Int?, awayCorners: Int?,
+        homeShots: Int?, awayShots: Int?,
+        homeShotsOnTarget: Int?, awayShotsOnTarget: Int?,
+        homeYellow: Int?, awayYellow: Int?,
+        homeFouls: Int?, awayFouls: Int?
     ) -> [PrematchVsActualRow] {
         guard let home, let away else { return [] }
         var result: [PrematchVsActualRow] = []
@@ -61,6 +65,22 @@ public enum PrematchComparison {
                 label: "Szöglet",
                 homeExpected: cH ?? "–", homeActual: int(homeCorners),
                 awayExpected: cA ?? "–", awayActual: int(awayCorners),
+                coverage: nil))
+        }
+        let extra: [(String, Double?, Double?, Int?, Int?)] = [
+            ("Lövés", home.shotsForAvg, away.shotsForAvg, homeShots, awayShots),
+            ("Kapura lövés", home.shotsOnTargetForAvg, away.shotsOnTargetForAvg,
+             homeShotsOnTarget, awayShotsOnTarget),
+            ("Sárga lap", home.yellowForAvg, away.yellowForAvg, homeYellow, awayYellow),
+            ("Szabálytalanság", home.foulsForAvg, away.foulsForAvg, homeFouls, awayFouls)
+        ]
+        for item in extra {
+            let (label, he, ae, ha, aa) = item
+            guard he != nil || ae != nil || ha != nil || aa != nil else { continue }
+            result.append(PrematchVsActualRow(
+                label: label,
+                homeExpected: he.map(num) ?? "–", homeActual: ha.map(int) ?? "–",
+                awayExpected: ae.map(num) ?? "–", awayActual: aa.map(int) ?? "–",
                 coverage: nil))
         }
         return result

@@ -18,7 +18,15 @@ struct PrematchVsActualBlock: View {
             home: home, away: away,
             homeGoals: hg, awayGoals: ag,
             homeXg: detail.homeXg, awayXg: detail.awayXg,
-            homeCorners: hc, awayCorners: ac
+            homeCorners: hc, awayCorners: ac,
+            homeShots: detail.homeShots.map { Int($0) },
+            awayShots: detail.awayShots.map { Int($0) },
+            homeShotsOnTarget: detail.homeShotsOnTarget.map { Int($0) },
+            awayShotsOnTarget: detail.awayShotsOnTarget.map { Int($0) },
+            homeYellow: detail.homeYellow.map { Int($0) },
+            awayYellow: detail.awayYellow.map { Int($0) },
+            homeFouls: detail.homeFouls.map { Int($0) },
+            awayFouls: detail.awayFouls.map { Int($0) }
         )
     }
 
@@ -33,30 +41,51 @@ struct PrematchVsActualBlock: View {
                 Text("Nincs elég rögzített adat az összehasonlításhoz.")
                     .font(.appText(11)).foregroundStyle(AppTheme.tertiaryText)
             } else {
+                HStack(spacing: 8) {
+                    Text("MUTATÓ").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+                        .frame(width: 150, alignment: .leading)
+                    Text(detail.homeName).font(.appLabel(10)).foregroundStyle(AppTheme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
+                    Text(detail.awayName).font(.appLabel(10)).foregroundStyle(AppTheme.secondaryText)
+                        .frame(maxWidth: .infinity, alignment: .leading).lineLimit(1)
+                }
                 ForEach(rows, id: \.label) { row in
                     VStack(alignment: .leading, spacing: 3) {
-                        Text(row.label).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText)
-                        HStack(alignment: .firstTextBaseline, spacing: 6) {
-                            valueCell(row.homeExpected, color: AppTheme.secondaryText)
-                            Text("→").font(.appLabel(10)).foregroundStyle(AppTheme.accent)
-                            valueCell(row.homeActual, color: AppTheme.primaryText)
-                            Spacer()
-                            Text("vs").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
-                            Spacer()
-                            valueCell(row.awayActual, color: AppTheme.primaryText)
-                            Text("←").font(.appLabel(10)).foregroundStyle(AppTheme.accent)
-                            valueCell(row.awayExpected, color: AppTheme.secondaryText)
+                        HStack(spacing: 8) {
+                            Text(row.label).font(.appLabel(10)).foregroundStyle(AppTheme.primaryText)
+                                .frame(width: 150, alignment: .leading)
+                            sideCell(expected: row.homeExpected, actual: row.homeActual)
+                            sideCell(expected: row.awayExpected, actual: row.awayActual)
                         }
                         if let coverage = row.coverage {
                             Text(coverage).font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+                                .padding(.leading, 158)
                         }
                     }
+                    .padding(.vertical, 3)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("Hazai várt \(row.homeExpected), valós \(row.homeActual); vendég várt \(row.awayExpected), valós \(row.awayActual)")
+                    .accessibilityLabel("\(row.label): hazai várt \(row.homeExpected), valós \(row.homeActual); vendég várt \(row.awayExpected), valós \(row.awayActual)")
                     .accessibilityIdentifier("\(accessibilityPrefix).comparison.row")
                 }
             }
         }
+    }
+
+    private func sideCell(expected: String, actual: String) -> some View {
+        HStack(spacing: 6) {
+            Text(expected)
+                .font(.appText(11).monospacedDigit())
+                .foregroundStyle(AppTheme.secondaryText)
+                .frame(minWidth: 42, alignment: .trailing)
+            Text("→")
+                .font(.appLabel(10))
+                .foregroundStyle(AppTheme.accent)
+            Text(actual)
+                .font(.appText(14, weight: .bold).monospacedDigit())
+                .foregroundStyle(AppTheme.primaryText)
+                .frame(minWidth: 42, alignment: .leading)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private func valueCell(_ text: String, color: Color) -> some View {

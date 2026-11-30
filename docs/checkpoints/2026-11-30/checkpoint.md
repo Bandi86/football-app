@@ -309,6 +309,21 @@ mérés és kód).
   3–2 / FT / Félidő 1–0 header, két sorba rendezett meta, összehasonlító
   blokk. A daemon új binárissal fut, health 200.
 
+## S241 — összehasonlító tábla és H2H widget gazdagítása
+
+- [x] **Összehasonlító tábla:** a „Várakozás vs. valóság" most három
+  oszlopos, fejléc sorral (MUTATÓ | hazai | vendég), minden mutatónál
+  „várt → tény" értékpárral. Új sorok: lövés, kapura lövés, sárga lap,
+  szabálytalanság — a Core PrematchComparison bővítésével (3 teszt zöld).
+- [x] **H2H widget:** meccsenkénti kiegészítő sor xG/szöglet/lap adatokkal,
+  csak akkor, ha a forrás rögzítette — így az összesítő és a meccslista
+  egy widgetben, de meccsenként is van részlet.
+- [x] **Kapu (mért):** Core 40/40, app unit 122/122, UI-teszt
+  testFinishedMatchHeaderComparisonAndH2HWidget TEST SUCCEEDED (most
+  legalább 5 összehasonlító sort és 2 H2H meccset ellenőriz), build tiszta.
+  Valódi macOS: /tmp/fb-s241-compare.png (rendezett háromoszlopos tábla),
+  /tmp/fb-s241-h2h.png (H2H meccsenkénti szöglet/lap sorokkal).
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti

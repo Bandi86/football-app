@@ -686,12 +686,18 @@ final class FootballAppUITests: XCTestCase {
                       "a félidő nincs a headerben")
         XCTAssertTrue(element("match.detail.block.comparison", in: app).exists,
                       "a várakozás vs. valóság blokk hiányzik")
+        let comparisonRows = app.descendants(matching: .any)
+            .matching(identifier: "match.detail.comparison.row").count
+        XCTAssertGreaterThanOrEqual(comparisonRows, 5, "túl kevés összehasonlító sor")
 
         let h2h = element("match.detail.section.h2h", in: app)
         XCTAssertTrue(h2h.waitForExistence(timeout: 10), "a H2H fül hiányzik")
         h2h.click()
         XCTAssertTrue(element("match.detail.block.h2h", in: app).waitForExistence(timeout: 10),
                       "az egységes H2H widget hiányzik")
+        let h2hMatches = app.descendants(matching: .any)
+            .matching(identifier: "match.detail.h2h.match").count
+        XCTAssertGreaterThanOrEqual(h2hMatches, 2, "túl kevés H2H meccs")
 
         let odds = element("match.detail.section.odds", in: app)
         XCTAssertTrue(odds.exists, "az Odds fül hiányzik")

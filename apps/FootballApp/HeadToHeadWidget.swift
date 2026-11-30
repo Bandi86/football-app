@@ -26,6 +26,23 @@ struct HeadToHeadWidget: View {
         DetailPresentation.h2hMetrics(summary)
     }
 
+    /// Meccsenkénti kiegészítő adatok — csak akkor, ha a forrás rögzítette.
+    private func statLine(_ entry: HeadToHeadEntry) -> String? {
+        var parts: [String] = []
+        if let h = entry.homeXg, let a = entry.awayXg {
+            parts.append(String(format: "xG %.2f–%.2f", locale: Locale(identifier: "hu_HU"), h, a))
+        }
+        if let h = entry.homeCorners, let a = entry.awayCorners {
+            parts.append("szöglet \(h)–\(a)")
+        }
+        let cards = (entry.homeYellow ?? 0) + (entry.awayYellow ?? 0)
+            + (entry.homeRed ?? 0) + (entry.awayRed ?? 0)
+        if entry.homeYellow != nil || entry.homeRed != nil {
+            parts.append("lap \(cards)")
+        }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
     private func score(_ entry: HeadToHeadEntry) -> String {
         guard let h = entry.homeGoals, let a = entry.awayGoals else { return "–" }
         return "\(h)–\(a)"
@@ -92,6 +109,12 @@ struct HeadToHeadWidget: View {
                                         .font(.appLabel(9))
                                         .foregroundStyle(AppTheme.tertiaryText)
                                         .lineLimit(1)
+                                    if let detail = statLine(entry) {
+                                        Text(detail)
+                                            .font(.appLabel(9))
+                                            .foregroundStyle(AppTheme.accent)
+                                            .lineLimit(1)
+                                    }
                                 }
                                 Spacer(minLength: 4)
                                 Text(score(entry))
