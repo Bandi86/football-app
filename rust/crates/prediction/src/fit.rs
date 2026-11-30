@@ -20,6 +20,18 @@ pub struct ScoredMatch {
     pub away_goals: f64,
 }
 
+/// Egy meccs egy tetszőleges darabszámú statisztikához (szöglet, sárga lap,
+/// lövés stb.). Ugyanazzal az as-of empirical-Bayes módszerrel illeszthető,
+/// mint a gólok — csak a mező neve más.
+#[derive(Debug, Clone)]
+pub struct CountMatch {
+    pub kickoff_at: DateTime<Utc>,
+    pub home: Uuid,
+    pub away: Uuid,
+    pub home_count: f64,
+    pub away_count: f64,
+}
+
 #[derive(Debug, Clone, Copy, Default)]
 struct RateBucket {
     goals_for: f64,
@@ -96,6 +108,30 @@ pub fn fit_lambdas(
     half_life_days: f64,
     k: f64,
 ) -> Option<FitParams> {
+    let counts: Vec<CountMatch> = matches
+        .iter()
+        .map(|m| CountMatch {
+            kickoff_at: m.kickoff_at,
+            home: m.home,
+            away: m.away,
+            home_count: m.home_goals,
+            away_count: m.away_goals,
+        })
+        .collect();
+    fit_count_lambdas(home, away, cutoff, &counts, half_life_days, k)
+}
+
+/// Általánosított illesztés: gólok helyett bármelyik hazai/vendég
+/// darabszám-statisztika (szöglet, sárga lap, lövés) ugyanazzal az
+/// as-of empirical-Bayes módszerrel.
+pub fn fit_count_lambdas(
+    home: Uuid,
+    away: Uuid,
+    cutoff: DateTime<Utc>,
+    matches: &[CountMatch],
+    half_life_days: f64,
+    k: f64,
+) -> Option<FitParams> {
     if k < 0.0 || !k.is_finite() || !half_life_days.is_finite() {
         return None;
     }
@@ -105,21 +141,21 @@ pub fn fit_lambdas(
 
     for m in matches {
         let w = weight(m.kickoff_at, cutoff, half_life_days);
-        if w <= 0.0 || !m.home_goals.is_finite() || !m.away_goals.is_finite() {
+        if w <= 0.0 || !m.home_count.is_finite() || !m.away_count.is_finite() {
             continue;
         }
-        league_home.add(m.home_goals, m.away_goals, w);
-        league_away.add(m.away_goals, m.home_goals, w);
+        league_home.add(m.home_count, m.away_count, w);
+        league_away.add(m.away_count, m.home_count, w);
         teams
             .entry(m.home)
             .or_default()
             .home
-            .add(m.home_goals, m.away_goals, w);
+            .add(m.home_count, m.away_count, w);
         teams
             .entry(m.away)
             .or_default()
             .away
-            .add(m.away_goals, m.home_goals, w);
+            .add(m.away_count, m.home_count, w);
     }
     if league_home.games <= 0.0 || league_away.games <= 0.0 {
         return None;
@@ -241,6 +277,40 @@ mod tests {
         assert!(fit.lambda_home > fit.lambda_away, "otthon erősebb: {fit:?}");
         assert!((fit.lambda_home - 1.0).abs() < 2.0);
         assert!(fit.league_home_goals > 0.0 && fit.league_away_goals > 0.0);
+    }
+
+    #[test]
+    fn count_fit_works_for_corners_and_yellow_cards() {
+        // Ugyanaz a módszer nem gólokra, hanem szögletre / sárga lapra.
+        let home = Uuid::now_v7();
+        let away = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        let counts: Vec<CountMatch> = (1..=8)
+            .flat_map(|day| {
+                vec![
+                    CountMatch {
+                        kickoff_at: at(day),
+                        home,
+                        away: other,
+                        home_count: 8.0,
+                        away_count: 1.0, // szöglet
+                    },
+                    CountMatch {
+                        kickoff_at: at(day),
+                        home: other,
+                        away,
+                        home_count: 1.0,
+                        away_count: 2.0,
+                    },
+                ]
+            })
+            .collect();
+        let fit = fit_count_lambdas(home, away, at(10), &counts, V1_HALF_LIFE_DAYS, V1_K).unwrap();
+        assert!(
+            fit.lambda_home > fit.lambda_away,
+            "hazai több szögletet szerez: {fit:?}"
+        );
+        assert!(fit.lambda_home > 0.0 && fit.lambda_away > 0.0);
     }
 
     #[test]
