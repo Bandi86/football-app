@@ -274,16 +274,7 @@ struct StatsDuel: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            HStack(alignment: .firstTextBaseline) {
-                Text("Statisztika").sectionLabel()
-                Spacer()
-                if let source, !source.isEmpty {
-                    Text("forrás: \(source)")
-                        .font(.appLabel(9))
-                        .foregroundStyle(AppTheme.tertiaryText)
-                        .accessibilityIdentifier("match.detail.stats.source")
-                }
-            }
+
             VStack(spacing: AppTheme.Spacing.s) {
                 HStack {
                     Text(homeName)

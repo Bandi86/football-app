@@ -961,30 +961,41 @@ struct MatchDetailContent: View {
         }
 
         if hasStats {
-            StatsDuel(
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                rows: statRows,
-                source: detail.statsSource
-            )
-            .accessibilityIdentifier("\(accessibilityPrefix).stats")
+            DetailSectionCard(
+                title: "Meccsstatisztika",
+                symbol: "chart.bar.xaxis",
+                note: DetailPresentation.sourceLabel(detail.statsSource),
+                accessibilityID: "\(accessibilityPrefix).block.stats"
+            ) {
+                StatsDuel(
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    rows: statRows,
+                    source: nil
+                )
+                .accessibilityIdentifier("\(accessibilityPrefix).stats")
+            }
         }
     }
 
     @ViewBuilder
     private var lineupsContent: some View {
         if let micro, !micro.lineups.isEmpty {
-            LineupPitch(
-                lineups: micro.lineups,
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                onSelectPlayer: onSelectPlayer
-            )
+            DetailSectionCard(
+                title: "Felállás",
+                symbol: "sportsball",
+                accessibilityID: "\(accessibilityPrefix).block.lineups"
+            ) {
+                LineupPitch(
+                    lineups: micro.lineups,
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    onSelectPlayer: onSelectPlayer
+                )
+            }
         }
         if let micro, !micro.playerStats.isEmpty {
-            PlayerStatTable(stats: micro.playerStats)
-            PlayerScorecardView(stats: micro.playerStats)
-            HeadToHeadScalesView(stats: micro.playerStats)
+            PlayerStatsPanel(stats: micro.playerStats)
         }
     }
 

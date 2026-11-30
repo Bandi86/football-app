@@ -324,6 +324,18 @@ mérés és kód).
   Valódi macOS: /tmp/fb-s241-compare.png (rendezett háromoszlopos tábla),
   /tmp/fb-s241-h2h.png (H2H meccsenkénti szöglet/lap sorokkal).
 
+## S242 — játékosstatisztika és meccsstatisztika rendezése
+
+- [x] **Játékosstatisztika:** a három korábbi külön widget (nyers tábla,
+  scorecard, H2H-skála) egy kártyába került, Tábla / Scorecard / Skála
+  váltóval — egyszerre csak egy nézet látszik, de mindhárom elérhető marad.
+  A régi match.playerstat.row.* AX-azonosítók megmaradtak (alap nézet Tábla).
+- [x] **Meccsstatisztika:** saját kártya, a forrás a kártya fejlécén;
+  a belső duplikált Statisztika és FELÁLLÁS címek eltűntek.
+- [x] **Kapu (mért):** Core 40/40, app unit 122/122, UI-teszt
+  testMatchDetailShowsLineupsPlayerStatsAndShots TEST SUCCEEDED, build tiszta.
+  Valódi macOS: /tmp/fb-s242-lineups.png — rendezett kétoszlopos felállás.
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti

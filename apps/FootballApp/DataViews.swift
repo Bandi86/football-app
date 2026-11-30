@@ -153,8 +153,6 @@ struct LineupPitch: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
-            Text("FELÁLLÁS")
-                .sectionLabel()
             HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
                 sideColumn("Hazai · \(homeName)", entries: side("home"), sideKey: "home")
                 sideColumn("Vendég · \(awayName)", entries: side("away"), sideKey: "away")
