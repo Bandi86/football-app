@@ -172,13 +172,24 @@ struct MatchInsightView: View {
                     accessibilityID: "\(accessibilityPrefix).research.markets"
                 ) {
                     if let raw = odds.marketsRaw, !raw.isEmpty {
-                        ForEach(raw.keys.sorted().prefix(8), id: \.self) { market in
+                        ForEach(raw.keys.sorted().prefix(12), id: \.self) { market in
                             let items = raw[market] ?? [:]
-                            let text = items.keys.sorted().prefix(3)
-                                .map { "\($0): \(Self.num(items[$0]))" }
-                                .joined(separator: " · ")
-                            row(market, text.isEmpty ? "–" : text)
-                                .accessibilityIdentifier("match.insight.market")
+                            VStack(alignment: .leading, spacing: 4) {
+                                Text(market)
+                                    .font(.appLabel(10))
+                                    .foregroundStyle(AppTheme.accent)
+                                HStack(spacing: 6) {
+                                    ForEach(items.keys.sorted().prefix(4), id: \.self) { key in
+                                        marketPill(key, value: items[key])
+                                    }
+                                }
+                            }
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .accessibilityElement(children: .combine)
+                            .accessibilityLabel(market + ": " + items.keys.sorted().prefix(4)
+                                .map { "\($0) \(Self.num(items[$0]))" }
+                                .joined(separator: ", "))
+                            .accessibilityIdentifier("match.insight.market")
                         }
                     } else {
                         Text("nincs rögzített piac")
@@ -211,6 +222,18 @@ struct MatchInsightView: View {
     }()
 
     private static func stampText(_ d: Date) -> String { stampDate.string(from: d) }
+
+    private func marketPill(_ key: String, value: Double?) -> some View {
+        HStack(spacing: 3) {
+            Text(key).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText)
+            Text(Self.num(value)).font(.appText(11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(AppTheme.primaryText)
+        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 4)
+        .background(AppTheme.surfaceElevated,
+                    in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip, style: .continuous))
+    }
 
     @ViewBuilder
     private func probCell(_ label: String, _ value: Double?) -> some View {

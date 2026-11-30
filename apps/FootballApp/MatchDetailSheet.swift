@@ -920,14 +920,20 @@ struct MatchDetailContent: View {
             onSelectMatch: onSelectMatch
         )
         if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
-            NextMatchesStrip(
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                homeNext: detail.homeNext ?? [],
-                awayNext: detail.awayNext ?? [],
-                accessibilityPrefix: accessibilityPrefix,
-                onSelectMatch: onSelectMatch
-            )
+            DetailSectionCard(
+                title: "Következő meccsek",
+                symbol: "calendar",
+                accessibilityID: "\(accessibilityPrefix).block.next"
+            ) {
+                NextMatchesStrip(
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    homeNext: detail.homeNext ?? [],
+                    awayNext: detail.awayNext ?? [],
+                    accessibilityPrefix: accessibilityPrefix,
+                    onSelectMatch: onSelectMatch
+                )
+            }
         }
     }
 
@@ -951,13 +957,19 @@ struct MatchDetailContent: View {
     @ViewBuilder
     private var statsContent: some View {
         if let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
-            StandingsSlice(
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                rows: tableSlice,
-                store: logos
-            )
-            .accessibilityIdentifier("\(accessibilityPrefix).table")
+            DetailSectionCard(
+                title: "Tabella · környezet",
+                symbol: "tablecells",
+                accessibilityID: "\(accessibilityPrefix).block.table"
+            ) {
+                StandingsSlice(
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    rows: tableSlice,
+                    store: logos
+                )
+                .accessibilityIdentifier("\(accessibilityPrefix).table")
+            }
         }
 
         if hasStats {
@@ -1087,18 +1099,12 @@ struct StandingsSlice: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            Text("TABELLA · KÖRNYEZET")
-                .font(.appLabel(9))
-                .tracking(1.4)
-                .foregroundStyle(AppTheme.secondaryText)
             header
             ForEach(rows) { row in
                 rowView(row: row)
             }
         }
-        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.panel, style: .continuous))
     }
 
     private var header: some View {
@@ -1272,17 +1278,9 @@ struct NextMatchesStrip: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            Text("KÖVETKEZŐ MECCS")
-                .font(.appLabel(9))
-                .tracking(1.4)
-                .foregroundStyle(AppTheme.secondaryText)
-                .accessibilityIdentifier("\(accessibilityPrefix).next")
             row(name: homeName, entries: homeNext)
             row(name: awayName, entries: awayNext)
         }
-        .padding(AppTheme.Spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.panel, style: .continuous))
     }
 
     private func row(name: String, entries: [NextMatchEntry]) -> some View {

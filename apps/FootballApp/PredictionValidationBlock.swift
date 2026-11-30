@@ -31,46 +31,52 @@ struct PredictionValidationBlock: View {
                     .font(.appText(11))
                     .foregroundStyle(AppTheme.tertiaryText)
             } else {
+                HStack(spacing: 8) {
+                    Text("FORRÁS").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+                        .frame(width: 110, alignment: .leading)
+                    Text("MUTATÓ").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+                        .frame(width: 160, alignment: .leading)
+                    Text("JELZETT").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+                        .frame(width: 80, alignment: .trailing)
+                    Text("TÉNY").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+                        .frame(width: 80, alignment: .trailing)
+                    Text("EREDMÉNY").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+                        .frame(maxWidth: .infinity, alignment: .trailing)
+                }
                 ForEach(checks, id: \.label) { check in
-                    VStack(alignment: .leading, spacing: 4) {
-                        HStack(spacing: 6) {
-                            Text(check.source)
-                                .font(.appLabel(9))
-                                .foregroundStyle(AppTheme.accent)
-                            Text(check.label)
-                                .font(.appLabel(10))
-                                .foregroundStyle(AppTheme.secondaryText)
-                            Spacer(minLength: 4)
-                            Text(check.verdict)
-                                .font(.system(size: 10, weight: .semibold))
-                                .foregroundStyle(check.verdict == "talált" || check.verdict == "pontos"
-                                                 ? AppTheme.liveGreen : AppTheme.warning)
-                        }
-                        HStack(spacing: 8) {
-                            Text("jelzett: \(check.predicted)")
-                                .font(.appText(11))
-                                .foregroundStyle(AppTheme.secondaryText)
-                            Text("→")
-                                .font(.appLabel(10))
-                                .foregroundStyle(AppTheme.accent)
-                            Text("tény: \(check.actual)")
-                                .font(.appText(11, weight: .semibold))
-                                .foregroundStyle(AppTheme.primaryText)
-                            Spacer()
-                        }
-                        if let note = check.note {
-                            Text(note)
-                                .font(.appLabel(9))
-                                .foregroundStyle(AppTheme.tertiaryText)
-                        }
+                    HStack(spacing: 8) {
+                        Text(check.source)
+                            .font(.appLabel(10))
+                            .foregroundStyle(AppTheme.accent)
+                            .frame(width: 110, alignment: .leading)
+                        Text(check.label)
+                            .font(.appText(11))
+                            .foregroundStyle(AppTheme.secondaryText)
+                            .frame(width: 160, alignment: .leading)
+                            .lineLimit(1)
+                        Text(check.predicted)
+                            .font(.appText(12).monospacedDigit())
+                            .foregroundStyle(AppTheme.secondaryText)
+                            .frame(width: 80, alignment: .trailing)
+                        Text(check.actual)
+                            .font(.appText(13, weight: .bold).monospacedDigit())
+                            .foregroundStyle(AppTheme.primaryText)
+                            .frame(width: 80, alignment: .trailing)
+                        Text(check.verdict)
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(check.verdict == "talált" || check.verdict == "pontos"
+                                             ? AppTheme.liveGreen : AppTheme.warning)
+                            .frame(maxWidth: .infinity, alignment: .trailing)
                     }
-                    .padding(10)
-                    .background(AppTheme.surface,
-                                in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip,
-                                                     style: .continuous))
+                    .padding(.vertical, 5)
                     .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(check.source), \(check.label): jelzett \(check.predicted), tény \(check.actual), \(check.verdict)")
-                    .accessibilityIdentifier("\(accessibilityPrefix).validation.row")
+                    .accessibilityLabel("(check.source), (check.label): jelzett (check.predicted), tény (check.actual), (check.verdict)")
+                    .accessibilityIdentifier("(accessibilityPrefix).validation.row")
+                }
+                if let note = checks.first(where: { $0.note != nil })?.note {
+                    Text(note)
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.tertiaryText)
                 }
             }
         }

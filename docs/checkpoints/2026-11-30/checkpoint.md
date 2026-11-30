@@ -336,6 +336,26 @@ mérés és kód).
   testMatchDetailShowsLineupsPlayerStatsAndShots TEST SUCCEEDED, build tiszta.
   Valódi macOS: /tmp/fb-s242-lineups.png — rendezett kétoszlopos felállás.
 
+## S243 — meccsrészletező végső vizuális rendezése
+
+- [x] **Predikció-ellenőrzés:** oszlopos tábla (FORRÁS | MUTATÓ | JELZETT |
+  TÉNY | EREDMÉNY), színes eredmény-jelzéssel, szöveges magyarázattal.
+- [x] **Következő meccsek és tabella:** mindkettő egységes
+  DetailSectionCard-ba, duplikált belső címek és külön hátterek eltűntek.
+- [x] **Research piacok:** 8 helyett 12 piac, kimenetel-pillkékkel,
+  olvashatóbb csoportosítással; minden piac saját AX-címkével.
+- [x] **Kapu (mért):** Core 40/40, app unit 122/122, két érintett UI-teszt
+  TEST SUCCEEDED, build tiszta.
+
+### A meccsrészletező aktuális állapota (befejezett szelet)
+
+- Egyetlen nagy, szimmetrikus header: címerek, eredmény + félidő + ET/11-es
+  egy blokkban, csapatok, forma, 1X2, idő/jv./stadion/időjárás.
+- Adaptív szekciórend: lezártnál meccsadatok elöl, pre-match összecsukva.
+- Összehasonlító tábla, egységes H2H, kártyás statisztika/felállás/
+  játékosstatisztika, predikció-utólag ellenőrzés, látható research-kártyák.
+- Minden adat forrással/coverage-szal, hiány „–" vagy „nincs rögzített …".
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti
