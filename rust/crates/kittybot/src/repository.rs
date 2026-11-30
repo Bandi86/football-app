@@ -176,7 +176,10 @@ pub async fn generate_day(
     let slips = select_slips(&candidates, date, portfolio, config);
     let status = if slips.is_empty() { "no_bet" } else { "ready" };
     let brier_note = if model_brier.is_finite() && market_brier.is_finite() {
-        format!(" model_brier={:.4} market_brier={:.4}", model_brier, market_brier)
+        format!(
+            " model_brier={:.4} market_brier={:.4}",
+            model_brier, market_brier
+        )
     } else {
         String::new()
     };
