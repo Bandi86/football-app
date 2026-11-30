@@ -24,6 +24,11 @@ pub fn router(state: AppState) -> Router {
     Router::new()
         .route("/v1/health", get(routes::health::health))
         .route("/v1/ai/ask", post(routes::ai::ask))
+        .route("/v1/model/overview", get(routes::model::overview))
+        .route("/v1/model/markets", get(routes::model::markets))
+        .route("/v1/model/calibration", get(routes::model::calibration))
+        .route("/v1/model/value-bets", get(routes::model::value_bets))
+        .route("/v1/model/coverage", get(routes::model::coverage))
         .route("/v1/kittibot/rules", get(routes::kittibot::rules))
         .route("/v1/kittibot/stats", get(routes::kittibot::stats))
         .route(
