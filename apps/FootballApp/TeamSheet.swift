@@ -166,39 +166,32 @@ struct TeamSheet: View {
     }
 
     private func header(_ detail: TeamDetail) -> some View {
-        HStack(alignment: .center, spacing: 16) {
-            TeamMark(path: detail.detail.logo, store: model.logos)
-                .scaleEffect(2.2)
-                .frame(width: 64, height: 64)
-                .padding(.leading, 6)
-            VStack(alignment: .leading, spacing: 5) {
-                Text(detail.detail.name)
-                    .font(.system(size: 26, weight: .bold))
-                    .foregroundStyle(AppTheme.primaryText)
-                HStack(spacing: 8) {
-                    Text(country(detail)).font(.system(size: 12))
-                        .foregroundStyle(AppTheme.secondaryText)
-                    if detail.detail.gender == "female" {
-                        badge("NŐI")
-                    } else if detail.detail.branch == "youth" {
-                        badge("UTÁNPÓLTLÁS")
-                    } else if detail.detail.branch == "reserve" {
-                        badge("TARTALÉK")
-                    }
-                    if let elo = detail.detail.elo {
-                        badge("ELO \(Int(elo.rounded()))")
-                    }
-                }
-            }
-            Spacer()
-            ScrollView(.horizontal, showsIndicators: false) {
-                HStack(spacing: 8) {
-                    ForEach(TeamPresentation.metrics(detail.detail), id: \.label) { m in
-                        formChip(m.label, m.value)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack(alignment: .center, spacing: 16) {
+                TeamMark(path: detail.detail.logo, store: model.logos)
+                    .scaleEffect(2.2)
+                    .frame(width: 64, height: 64)
+                    .padding(.leading, 6)
+                VStack(alignment: .leading, spacing: 5) {
+                    Text(detail.detail.name)
+                        .font(.system(size: 26, weight: .bold))
+                        .foregroundStyle(AppTheme.primaryText)
+                    HStack(spacing: 8) {
+                        Text(country(detail)).font(.system(size: 12))
+                            .foregroundStyle(AppTheme.secondaryText)
+                        if detail.detail.gender == "female" {
+                            badge("NŐI")
+                        } else if detail.detail.branch == "youth" {
+                            badge("UTÁNPÓLTLÁS")
+                        } else if detail.detail.branch == "reserve" {
+                            badge("TARTALÉK")
+                        }
+                        if let elo = detail.detail.elo {
+                            badge("ELO (Int(elo.rounded()))")
+                        }
                     }
                 }
-            }
-            .accessibilityIdentifier("team.metrics")
+                Spacer(minLength: 8)
                 Button {
                     showLogoImporter = true
                 } label: {
@@ -208,6 +201,19 @@ struct TeamSheet: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(AppTheme.accent)
                 .accessibilityIdentifier("team.logo.upload")
+            }
+            // A mutatók saját sor: igy nem nyomodnak ossze a HStack-ben,
+            // es a feltolto gomb sem csuszik rajuk at keskeny ablaknal.
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(TeamPresentation.metrics(detail.detail), id: \.label) { m in
+                        formChip(m.label, m.value)
+                    }
+                }
+                .padding(.horizontal, 2)
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .accessibilityIdentifier("team.metrics")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)

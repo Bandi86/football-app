@@ -179,7 +179,12 @@ struct MatchHeroHeader: View {
         let rank = isHome ? detail.homePosition : detail.awayPosition
         let elo = isHome ? detail.homeElo : detail.awayElo
         VStack(spacing: 5) {
+            // A cimer viseli az osszevont 「oldal」 elemet — igy a nev-gomb
+            // kulon AX-elem marad, es a navigacios azonosito elerheto.
             CrestLogo(name: name, path: logo, store: logos, size: 46)
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("\(side) csapat: \(name)" + (rank.map { ", \($0). hely" } ?? ""))
+                .accessibilityIdentifier("\(accessibilityPrefix).hero.\(isHome ? "home" : "away")")
             Group {
                 if let id {
                     Button { onSelectTeam(id, name) } label: { Text(name) }
@@ -191,6 +196,7 @@ struct MatchHeroHeader: View {
             .lineLimit(2)
             .multilineTextAlignment(.center)
             .frame(maxWidth: 150, minHeight: 34)
+            .accessibilityIdentifier("\(accessibilityPrefix).link.\(isHome ? "home" : "away").team")
             HStack(spacing: 4) {
                 if let rank { Text("\(rank).") }
                 if let elo { Text("Elo \(Int(elo.rounded()))") }
@@ -199,9 +205,6 @@ struct MatchHeroHeader: View {
             .foregroundStyle(AppTheme.tertiaryText)
         }
         .frame(maxWidth: .infinity)
-        .accessibilityElement(children: .combine)
-        .accessibilityLabel("\(side) csapat: \(name)" + (rank.map { ", \($0). hely" } ?? ""))
-        .accessibilityIdentifier("\(accessibilityPrefix).hero.\(isHome ? "home" : "away")")
     }
 
     var body: some View {
@@ -214,6 +217,7 @@ struct MatchHeroHeader: View {
                         }
                         .buttonStyle(.plain)
                         .foregroundStyle(AppTheme.accent)
+                        .accessibilityIdentifier("\(accessibilityPrefix).link.competition")
                     } else {
                         Text("\(detail.competitionName) · \(detail.seasonLabel)")
                     }

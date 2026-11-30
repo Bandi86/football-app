@@ -399,6 +399,27 @@ mérés és kód).
   testCompetitionTeamRowsOpenTeamSheet TEST SUCCEEDED — ez a verseny →
   csapat → játékos navigációs láncot is ellenőrzi. Build tiszta.
 
+## S247 — AX-link javítás és csapatfejlék-rendezés
+
+- [x] **Meccs → csapat/verseny navigáció:** a hero teamSide korábban
+  children: .combine -val elnyelte a gyermek gomb AX-azonosítóját, ezért a
+  match.detail.link.home.team / .away.team link eltűnt az AX-fából és a
+  testMatchDetailEntityLinksOpenSheets piros lett. A cimer viseli most az
+  összevont oldal elemet (hero.home / hero.away megmarad), a játékosnév
+  külön gombként hordozza a link azonosítóját — mindkét azonosító elérhető.
+- [x] **Csapatfejlék:** a görgethető mutató-sor a HStack-ben összenyomódott és
+  a logófeltöltő gomb rányomódott az utolsó mutatóra. Két sorra bontva:
+  felső sor logó + név + ország/Elo + feltöltő, alsó sor teljes szélességű,
+  görgethető mutató-sor. A vizuális sorrend (cimer → név → mutatók) változatlan.
+- [x] **Kapu (mért):** Core 48/48, app unit 122/122, négy UI-teszt
+  (testMatchDetailEntityLinksOpenSheets, testCompetitionTeamRowsOpenTeamSheet,
+  testTeamSquadOpensPlayer, testFinishedMatchHeaderComparisonAndH2HWidget)
+  TEST SUCCEEDED, build tiszta, git diff --check tiszta.
+- [ ] **Nem ellenőrzött:** a javított csapatfejlék képe — a lezárt meccsről
+  megnyitott csapatlap és a mögötte lévő meccslap kettős sheetként van jelen,
+  a screencapture a meccslapot mutatja; az AX-fa (team.detail = DEBRECEN,
+  Keret, team.metrics) és a UI-teszt fedi a tartalmat.
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti
