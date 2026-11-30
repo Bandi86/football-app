@@ -628,19 +628,19 @@ struct KittiBotView: View {
     // MARK: - Formátumok
 
     private func money(_ value: Double) -> String {
-        String(format: "%.0f", value)
+        KittiBotPresentation.money(value)
     }
 
     private func signedMoney(_ value: Double) -> String {
-        String(format: value >= 0 ? "+%.0f" : "−%.0f", abs(value))
+        (value >= 0 ? "+" : "−") + KittiBotPresentation.money(abs(value))
     }
 
     private func percent(_ value: Double) -> String {
-        String(format: "%.1f%%", value * 100)
+        KittiBotPresentation.percent(value)
     }
 
     private func format(_ value: Double) -> String {
-        String(format: "%.2f", value)
+        KittiBotPresentation.num(value)
     }
 }
 

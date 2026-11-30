@@ -444,6 +444,10 @@ mérés és kód).
 - [x] **Kapu (mért):** Core 54/54 (6 uj KittiBotPresentation teszt),
   app unit 122/122, build tiszta, cargo check --workspace tiszta,
   git diff --check tiszta.
+- [x] **Formátum-egységesítés:** a régi KPI-k az angol tizedesvesszőt
+  használták (14.3%), az új döntési panel a magyart (14,3%) — a View
+  formátumozói most a Core KittiBotPresentation-t hívják, mindenhol magyar.
+
 - [ ] **Nem ellenőrzött:** a teljes cargo test --workspace 44 perce fut
   0% CPU-val (adatbazis/lock varakozas), ezert a Rust teljes tesztjének
   eredmenye nincs meg. A KittiBot UI-tesztet instabil AX-navigacio miatt
