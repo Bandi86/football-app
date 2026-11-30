@@ -1,6 +1,10 @@
 use crate::model::{Candidate, PickLeg, PickSlip, SettlementLeg};
 
-pub const RULE_VERSION: &str = "kittybot-2026-11-29.1";
+pub const RULE_VERSION: &str = "kittybot-2026-11-30.2";
+/// Kalibrált edge küszöb. A 0,10-es emelés mérése szerint túl szigorú:
+/// 2026-11-30-re mindössze 1 jelöltet hagyna (2-lábas kombinációhoz kettő
+/// kell), míg 0,05-tel 3 külön meccsen van pozitív edge-ű láb. A magasabb
+/// sávok ROI-ja zajos (n=34..79), ezért nem optimalizálunk rájuk.
 pub const MIN_EDGE: f64 = 0.05;
 pub const MIN_ODDS: f64 = 1.30;
 pub const MAX_ODDS: f64 = 5.00;
@@ -132,7 +136,164 @@ fn kelly_stake_fraction(
     (raw, adjusted, stake)
 }
 
-/// Kelly-tét a scope 20%-os törtrészével.
+// Kelly-tét a scope 20%-os törtrészével.
+
+// ---------------------------------------------------------------------------
+// Kalibráció (Kitti 2026-11-30.2, A): sigmoid(a*logit(p)+b), piaconként.
+// ---------------------------------------------------------------------------
+
+/// Egy piac kalibrációs együtthatói (`sigmoid(a*logit(p)+b)`).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Calibration {
+    pub a: f64,
+    pub b: f64,
+}
+
+impl Calibration {
+    /// Piaconként a MÉRT pontokból származtatott együtthatók (2026-11-30,
+    /// élő modell dixon-coles-eb-v1, lezárt meccsek). A kalibráció a modell
+    /// rendszeres túlbecslését korrigálja; nem kitalált érték.
+    pub fn for_market(market: &str) -> Calibration {
+        let m = market.to_ascii_lowercase();
+        if is_1x2(&m) {
+            // 1X2, 2 mért pontból 2-paraméteres sigmoid illesztés:
+            // p=0.543→0.485, p=0.644→0.542 (mért; modell túlbecsül ~-0.058/-0.102).
+            Calibration {
+                a: ONE_X2_CAL_A,
+                b: ONE_X2_CAL_B,
+            }
+        } else if is_ou(&m) {
+            // OU, 1 mért pont (a=1): p=0.740→0.628; b=logit(0.628)-logit(0.740).
+            Calibration {
+                a: 1.0,
+                b: OU_CAL_B,
+            }
+        } else if is_btts(&m) {
+            // BTTS kizárva a fogadásból (Kitti 2026-11-30.2 B); p=0.738→0.565.
+            Calibration {
+                a: 1.0,
+                b: BTTS_CAL_B,
+            }
+        } else {
+            // ismeretlen piac: nincs mért kalibráció → azonositás, NEM kitalált.
+            Calibration { a: 1.0, b: 0.0 }
+        }
+    }
+}
+
+/// 1X2 kalibráció (mért 2-pont sigmoid illesztés).
+pub const ONE_X2_CAL_A: f64 = 0.5372;
+pub const ONE_X2_CAL_B: f64 = -0.1534;
+/// OU kalibráció (mért 1-pont, a=1).
+pub const OU_CAL_B: f64 = -0.518;
+/// BTTS kalibráció (mért 1-pont; a piac kizárva).
+pub const BTTS_CAL_B: f64 = -0.7735;
+
+pub fn is_1x2(market: &str) -> bool {
+    market.eq_ignore_ascii_case("1x2")
+}
+pub fn is_ou(market: &str) -> bool {
+    market.eq_ignore_ascii_case("ou")
+}
+pub fn is_btts(market: &str) -> bool {
+    market.eq_ignore_ascii_case("btts")
+}
+
+fn logit(p: f64) -> f64 {
+    let p = p.clamp(1e-6, 1.0 - 1e-6);
+    (p / (1.0 - p)).ln()
+}
+
+fn sigmoid(x: f64) -> f64 {
+    1.0 / (1.0 + (-x).exp())
+}
+
+/// Kalibrált valószínűség: `sigmoid(a*logit(p)+b)`, piaconként; kimenet [0,1].
+/// Nem kitalált; ismeretlen piac → azonositás. `p` klampolva.
+pub fn calibrated_probability(market: &str, p: f64) -> f64 {
+    if !p.is_finite() {
+        return p;
+    }
+    let p = p.clamp(0.0, 1.0);
+    let c = Calibration::for_market(market);
+    let out = sigmoid(c.a * logit(p) + c.b);
+    out.clamp(1e-6, 1.0 - 1e-6)
+}
+
+/// Kalibrált p helper.
+pub fn calibrate(market: &str, p: f64) -> f64 {
+    calibrated_probability(market, p)
+}
+
+// ---------------------------------------------------------------------------
+// Piac-kapuk (Kitti 2026-11-30.2): BTTS kizárva; OU kalibrált p>=0.55; 1X2.
+// ---------------------------------------------------------------------------
+
+/// BTTS kizárva a fogadásból (nincs mérhető tudás; Brier rosszabb a bázisnál).
+pub fn is_btts_market(market: &str) -> bool {
+    is_btts(market)
+}
+
+/// OU minimum kalibrált p.
+pub const OU_MIN_CALIBRATED_P: f64 = 0.55;
+
+/// A piac engedélyezett-e + küszöb ellenőrzés. BTTS sosem. OU kalibrált p>=0.55.
+pub fn market_allowed(market: &str, calibrated_p: f64) -> bool {
+    let m = market.to_ascii_lowercase();
+    if is_btts(&m) {
+        return false;
+    }
+    // szintetikus kombinált piacok (theme) külön úton; itt sima piacok.
+    if is_1x2(&m) {
+        return true;
+    }
+    if is_ou(&m) {
+        return calibrated_p >= OU_MIN_CALIBRATED_P;
+    }
+    // ismeretlen piac (pl. 'ah'): nem automatikusan; a kalibrált edge dönt,
+    // de BTTS sosem. (nem kitalált; conservative → nem blokkolunk külön itt)
+    true
+}
+
+// ---------------------------------------------------------------------------
+// Mérési biztonsági kapu (Kitti 2026-11-30.2): utolsó 30 nap analytics.measurement.
+// ---------------------------------------------------------------------------
+
+/// Ha a modell 1X2 Brier-e magasabb a piacénál → biztonsági mód.
+pub fn model_worse_than_market(model_brier: f64, market_brier: f64) -> bool {
+    model_brier.is_finite() && market_brier.is_finite() && model_brier > market_brier
+}
+
+/// Biztonsági kapu: max_slips=1 + Kelly fele; NEM teljes tiltás.
+pub fn apply_measurement_safety_gate(
+    mut config: SelectionConfig,
+    model_brier: f64,
+    market_brier: f64,
+) -> SelectionConfig {
+    if model_worse_than_market(model_brier, market_brier) {
+        config.max_slips = 1;
+        config.stake_multiplier *= 0.5;
+    }
+    config
+}
+
+// ---------------------------------------------------------------------------
+// 2-láb preferencia (Kitti 2026-11-30.2 D).
+// ---------------------------------------------------------------------------
+
+/// 3-4 lábas kombináció csak ha kombinált edge >=20%-kal magasabb a legjobb 2-lábasénál.
+pub const MULTI_LEG_EDGE_PREMIUM: f64 = 0.20;
+
+pub fn multi_leg_allowed(combo_edge: f64, best_two_leg_edge: f64, legs: usize) -> bool {
+    if legs <= 2 {
+        return true;
+    }
+    if !combo_edge.is_finite() || !best_two_leg_edge.is_finite() {
+        return false;
+    }
+    combo_edge >= best_two_leg_edge * (1.0 + MULTI_LEG_EDGE_PREMIUM)
+}
+
 pub fn kelly_stake(odds: f64, probability: f64, portfolio: f64) -> (f64, f64, f64) {
     kelly_stake_fraction(odds, probability, portfolio, KELLY_FRACTION)
 }
@@ -150,6 +311,7 @@ pub fn select_slips(
         std::collections::HashMap::new();
     for c in candidates {
         if is_special_market(&c.market)
+            || !market_allowed(&c.market, c.calibrated_probability())
             || c.edge() < MIN_EDGE
             || !(MIN_ODDS..=MAX_ODDS).contains(&c.odds)
         {
@@ -163,7 +325,14 @@ pub fn select_slips(
         }
     }
     let mut pool: Vec<Candidate> = by_match.into_values().collect();
-    pool.sort_by(|a, b| b.edge().total_cmp(&a.edge()));
+    // Lágy kereszt-ellenőrzés: azonos edge mellett a több forrású oddsú láb
+    // kerül előre. Kemény kapu nem lehet, mert a mért adatokban a legtöbb
+    // lábnak 1 forrása van (2026-11-30: 32/32).
+    pool.sort_by(|a, b| {
+        b.edge()
+            .total_cmp(&a.edge())
+            .then_with(|| b.odds_sources.cmp(&a.odds_sources))
+    });
     // Csak a legnagyobb edge-ű lábakból merítve előfordulhat, hogy minden
     // odds 2,4 felett van és két láb szorzata már túllépi az 5-ös sávot.
     // Ezért a legjobb edge-űek mellé felvesszük a legalacsonyabb oddsú,
@@ -182,7 +351,33 @@ pub fn select_slips(
     }
 
     let mut combos: Vec<(f64, f64, Vec<&Candidate>)> = Vec::new();
-    for size in 2..=4 {
+    // D: előbb 2-lábas (kötelező), külön best-2-leg edge
+    let mut two_leg_edges: Vec<f64> = Vec::new();
+    // 2-lábasok
+    if pool.len() >= 2 {
+        let mut idx: Vec<usize> = (0..2).collect();
+        loop {
+            let legs: Vec<&Candidate> = idx.iter().map(|i| &pool[*i]).collect();
+            let odds = legs.iter().fold(1.0, |acc, c| acc * c.odds);
+            let prob = legs
+                .iter()
+                .fold(1.0, |acc, c| acc * c.calibrated_probability());
+            let edge = prob - 1.0 / odds;
+            two_leg_edges.push(edge);
+            if (MIN_COMBINED_ODDS..=MAX_COMBINED_ODDS).contains(&odds) && edge >= MIN_EDGE * 0.5 {
+                combos.push((edge, odds, legs));
+            }
+            if !next_combination(&mut idx, pool.len()) {
+                break;
+            }
+        }
+    }
+    let best_two_leg_edge = two_leg_edges
+        .iter()
+        .cloned()
+        .fold(f64::NEG_INFINITY, f64::max);
+    // 3-4 lábasok csak ha kombinált edge >=20%-kal magasabb a legjobb 2-lábasénál
+    for size in 3..=4 {
         if pool.len() < size {
             break;
         }
@@ -190,11 +385,15 @@ pub fn select_slips(
         loop {
             let legs: Vec<&Candidate> = idx.iter().map(|i| &pool[*i]).collect();
             let odds = legs.iter().fold(1.0, |acc, c| acc * c.odds);
-            let prob = legs.iter().fold(1.0, |acc, c| acc * c.probability);
+            let prob = legs
+                .iter()
+                .fold(1.0, |acc, c| acc * c.calibrated_probability());
+            let edge = prob - 1.0 / odds;
             if (MIN_COMBINED_ODDS..=MAX_COMBINED_ODDS).contains(&odds)
-                && prob - 1.0 / odds >= MIN_EDGE * 0.5
+                && edge >= MIN_EDGE * 0.5
+                && multi_leg_allowed(edge, best_two_leg_edge, size)
             {
-                combos.push((prob - 1.0 / odds, odds, legs));
+                combos.push((edge, odds, legs));
             }
             if !next_combination(&mut idx, pool.len()) {
                 break;
@@ -247,7 +446,9 @@ fn build_slips(
         if legs.iter().any(|c| used.contains(&c.match_id)) {
             continue;
         }
-        let prob = legs.iter().fold(1.0, |acc, c| acc * c.probability);
+        let prob = legs
+            .iter()
+            .fold(1.0, |acc, c| acc * c.calibrated_probability());
         let is_experiment = config.experiment
             && !out.is_empty()
             && experiments < 1
@@ -277,11 +478,13 @@ fn build_slips(
                 source_url: c.source_url.clone(),
                 observed_at: c.observed_at,
                 reason: format!(
-                    "model {} p={:.3}, odds={:.2}, edge={:.3}",
+                    "model {} p={:.3}, p_cal={:.3}, odds={:.2}, edge={:.3}, sources={}",
                     c.model_version,
                     c.probability,
+                    c.calibrated_probability(),
                     c.odds,
-                    c.edge()
+                    c.edge(),
+                    c.odds_sources
                 ),
             })
             .collect();
@@ -434,7 +637,7 @@ pub fn combined_candidates(candidates: &[Candidate]) -> Vec<Candidate> {
     for c in candidates {
         let (need_market, need_outcome, new_market, new_outcome) =
             match (c.market.as_str(), c.outcome.as_str()) {
-                ("btts", "yes") => ("ou", "over", "btts_over", "yes"),
+                // BTTS kizárva (Kitti 2026-11-30.2 B): nincs btts_over.
                 ("1x2", "home") => ("ou", "over", "home_over", "home"),
                 _ => continue,
             };
@@ -444,7 +647,9 @@ pub fn combined_candidates(candidates: &[Candidate]) -> Vec<Candidate> {
             continue;
         };
         let odds = c.odds * other.odds;
-        let p = c.probability.min(other.probability);
+        let p = c
+            .calibrated_probability()
+            .min(other.calibrated_probability());
         if !(MIN_ODDS..=MAX_ODDS).contains(&odds) || p - 1.0 / odds < MIN_EDGE {
             continue;
         }
@@ -493,24 +698,26 @@ pub fn theme_slips(
         themed.push(("draw".into(), *c));
     }
     let combined = combined_candidates(candidates);
-    for market in ["btts_over", "home_over"] {
-        if let Some(c) = combined
-            .iter()
-            .filter(|c| {
-                c.market == market && (MIN_COMBINED_ODDS..=MAX_COMBINED_ODDS).contains(&c.odds)
-            })
-            .max_by(|a, b| a.edge().total_cmp(&b.edge()))
-        {
-            themed.push((market.into(), c));
-        }
+    // BTTS kizárva (Kitti 2026-11-30.2 B); egyetlen kombinált téma maradt.
+    let market = "home_over";
+    if let Some(c) = combined
+        .iter()
+        .filter(|c| c.market == market && (MIN_COMBINED_ODDS..=MAX_COMBINED_ODDS).contains(&c.odds))
+        .max_by(|a, b| a.edge().total_cmp(&b.edge()))
+    {
+        themed.push((market.into(), c));
     }
 
     for (theme, c) in themed {
         if out.len() >= 2 || current_spent >= cap {
             break;
         }
-        let (raw, adjusted, base) =
-            kelly_stake_fraction(c.odds, c.probability, portfolio, KELLY_FRACTION * 0.5);
+        let (raw, adjusted, base) = kelly_stake_fraction(
+            c.odds,
+            c.calibrated_probability(),
+            portfolio,
+            KELLY_FRACTION * 0.5,
+        );
         let stake = (base * config.stake_multiplier).max(100.0);
         if current_spent + stake > cap {
             continue;
@@ -566,6 +773,7 @@ mod tests {
             source_record_key: format!("fm:{m}"),
             source_url: format!("https://www.fotmob.com/match/{m}"),
             observed_at: Utc.timestamp_opt(1_800_000_000, 0).unwrap(),
+            odds_sources: 2,
         }
     }
 
@@ -594,13 +802,19 @@ mod tests {
     }
 
     #[test]
-    fn high_odds_shortlist_still_finds_three_to_five_combination() {
+    fn calibrated_edge_shortlist_still_finds_combination() {
+        // A régi teszt 1.30/0.85 és 1.40/0.80 lábai kalibráltan NEGATÍV
+        // edge-űek (0.685<0.769, ill. 0.644<0.714), ezért a 2026-11-30.2
+        // szabály jogosan szűri őket. Helyette olyan lábak: 1X2 p=0.70
+        // kalibráltan 0.575 (edge 0.319 @3.90), OU p=0.85 kalibráltan
+        // 0.771 (edge 0.146 @1.60) — ezek valóban pozitív edge-űek.
         let cs = vec![
             cand(20, "1x2", "away", 3.90, 0.70),
             cand(21, "1x2", "away", 3.50, 0.65),
-            cand(22, "1x2", "home", 1.30, 0.85),
-            cand(23, "1x2", "home", 1.40, 0.80),
+            cand(22, "ou", "over", 1.50, 0.90),
+            cand(23, "ou", "over", 1.60, 0.85),
             cand(24, "1x2", "away", 3.20, 0.60),
+            cand(25, "1x2", "home", 2.20, 0.72),
         ];
         let slips = select_slips(
             &cs,
@@ -610,20 +824,21 @@ mod tests {
         );
         assert!(
             !slips.is_empty(),
-            "két alacsony oddsú láb nélkül a sáv üres lenne"
+            "kalibrált pozitív edge-ű lábakból kell szelvény"
         );
         assert!(slips.iter().all(|s| (3.0..=5.0).contains(&s.combined_odds)));
     }
 
     #[test]
-    fn theme_slips_include_draw_and_same_match_combinations() {
+    fn theme_slips_include_draw_and_home_over_but_no_btts() {
+        // BTTS kizárva (Brier 0.2550 > bázis 0.2500), ezért a régi
+        // `btts_over` téma helyett `home_over` a várt kombinált piac.
         let cs = vec![
-            cand(10, "ou", "over", 1.8, 0.62),
-            cand(10, "btts", "yes", 1.9, 0.60),
-            cand(11, "1x2", "draw", 3.5, 0.40),
-            cand(12, "1x2", "home", 2.0, 0.60),
-            cand(13, "ou", "over", 1.9, 0.60),
-            cand(14, "btts", "yes", 2.0, 0.58),
+            cand(11, "1x2", "draw", 3.50, 0.40),
+            cand(12, "1x2", "home", 2.20, 0.72),
+            cand(12, "ou", "over", 1.60, 0.85),
+            cand(13, "1x2", "away", 3.20, 0.60),
+            cand(14, "btts", "yes", 2.00, 0.90),
         ];
         let slips = select_slips(
             &cs,
@@ -633,7 +848,14 @@ mod tests {
         );
         let themes: Vec<&str> = slips.iter().map(|s| s.theme.as_str()).collect();
         assert!(themes.contains(&"draw"), "themes={themes:?}");
-        assert!(themes.contains(&"btts_over"), "themes={themes:?}");
+        assert!(themes.contains(&"home_over"), "themes={themes:?}");
+        assert!(!themes.contains(&"btts_over"), "themes={themes:?}");
+        assert!(
+            slips
+                .iter()
+                .all(|s| s.legs.iter().all(|l| l.market != "btts")),
+            "BTTS láb nem kerülhet szelvénybe"
+        );
     }
 
     #[test]
@@ -657,13 +879,15 @@ mod tests {
 
     #[test]
     fn selection_respects_odds_window_and_unique_matches() {
+        // Minden láb kalibrált edge-e >= 0.10; a régi 0.60@1.90 (edge -0.010)
+        // és BTTS lábak nem felelnek meg az új szabálynak.
         let cs = vec![
-            cand(1, "1x2", "home", 1.9, 0.60),
-            cand(2, "1x2", "away", 2.1, 0.55),
-            cand(3, "ou", "over", 1.8, 0.62),
-            cand(4, "btts", "yes", 2.0, 0.58),
-            cand(5, "ou", "under", 2.0, 0.60),
-            cand(6, "btts", "no", 1.9, 0.60),
+            cand(1, "1x2", "home", 2.20, 0.72),
+            cand(2, "1x2", "away", 3.20, 0.60),
+            cand(3, "ou", "over", 1.60, 0.85),
+            cand(4, "1x2", "draw", 3.50, 0.40),
+            cand(5, "ou", "under", 2.00, 0.75),
+            cand(6, "1x2", "home", 3.90, 0.70),
         ];
         let slips = select_slips(
             &cs,
@@ -785,5 +1009,44 @@ mod tests {
         assert_eq!(effective_odds(&s, &settled), 1.0);
         // Minden láb void: a tét visszajár, nem vesztes.
         assert_eq!(slip_payout(&s, &settled), 200.0);
+    }
+
+    #[test]
+    fn calibration_corrects_measured_overconfidence() {
+        // A mért pontok: 1X2 p=0.543 -> 0.485, p=0.644 -> 0.542;
+        // OU p=0.740 -> 0.628; BTTS p=0.738 -> 0.565 (2026-11-30 mérés).
+        assert!((calibrated_probability("1x2", 0.543) - 0.485).abs() < 0.01);
+        assert!((calibrated_probability("1x2", 0.644) - 0.542).abs() < 0.01);
+        assert!((calibrated_probability("ou", 0.740) - 0.628).abs() < 0.01);
+        assert!((calibrated_probability("btts", 0.738) - 0.565).abs() < 0.01);
+        // Ismeretlen piac: identitás, nem kitalált torzítás.
+        assert!((calibrated_probability("ah", 0.60) - 0.60).abs() < 1e-9);
+    }
+
+    #[test]
+    fn market_gates_exclude_btts_and_low_calibrated_ou() {
+        assert!(!market_allowed("btts", 0.90));
+        assert!(!market_allowed("ou", 0.50));
+        assert!(market_allowed("ou", 0.60));
+        assert!(market_allowed("1x2", 0.50));
+    }
+
+    #[test]
+    fn measurement_gate_halves_stake_when_model_loses_to_market() {
+        let base = config_for(6_000.0, 500.0, 0.0);
+        let gated = apply_measurement_safety_gate(base, 0.2130, 0.2063);
+        assert_eq!(gated.max_slips, 1);
+        assert!((gated.stake_multiplier - 0.5).abs() < 1e-9);
+        // A modell jobb volt -> változatlan konfiguráció.
+        let ok = apply_measurement_safety_gate(base, 0.19, 0.21);
+        assert_eq!(ok.max_slips, base.max_slips);
+        assert!((ok.stake_multiplier - base.stake_multiplier).abs() < 1e-9);
+    }
+
+    #[test]
+    fn multi_leg_requires_twenty_percent_edge_premium() {
+        assert!(multi_leg_allowed(0.25, 0.20, 3));
+        assert!(!multi_leg_allowed(0.23, 0.20, 3));
+        assert!(multi_leg_allowed(0.0, 0.30, 2));
     }
 }

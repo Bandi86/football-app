@@ -19,15 +19,24 @@ pub struct Candidate {
     pub source_record_key: String,
     pub source_url: String,
     pub observed_at: DateTime<Utc>,
+    /// Hány külön forrás adott oddsot erre a lábra (lágy preferencia a rendezésben).
+    pub odds_sources: i32,
 }
 
 impl Candidate {
-    /// `p - 1/odds`: a modell által látott érték a piaci implicit felett.
+    /// Kalibrált valószínűség (lásd `crate::math::calibrated_probability`).
+    pub fn calibrated_probability(&self) -> f64 {
+        crate::math::calibrated_probability(&self.market, self.probability)
+    }
+
+    /// `p_kalibrált - 1/odds`: a kalibrált modell-érték a piaci implicit felett.
+    /// A Kelly-tét és a láb-kiválasztás kalibrált p-t használ; a
+    /// piaci-egyetértés önmagában NEM kapu (mért ROI -0,0858).
     pub fn edge(&self) -> f64 {
         if self.odds <= 1.0 {
             return f64::NEG_INFINITY;
         }
-        self.probability - 1.0 / self.odds
+        self.calibrated_probability() - 1.0 / self.odds
     }
 }
 

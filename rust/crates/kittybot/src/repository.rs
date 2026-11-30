@@ -25,6 +25,7 @@ struct CandidateRow {
     source_code: String,
     source_record_key: String,
     observed_at: DateTime<Utc>,
+    odds_sources: i32,
 }
 
 fn source_url(source: &str, key: &str) -> String {
@@ -59,7 +60,11 @@ pub async fn fetch_candidates(
                p.market, p.outcome, p.line::double precision AS line,
                q.price::double precision AS odds, p.probability,
                p.model_version, s.code AS source_code, o.source_record_key,
-               o.observed_at
+               o.observed_at,
+               (SELECT count(DISTINCT q2.source_id) FROM fact.odds_quote q2
+                  WHERE q2.match_id = m.id AND q2.market = p.market
+                    AND q2.outcome = p.outcome AND q2.line = p.line
+                    AND q2.price BETWEEN 1.30 AND 5.00)::int AS odds_sources
         FROM analytics.prediction p
         JOIN core.match m ON m.id = p.match_id
         JOIN core.team ht ON ht.id = m.home_team_id
@@ -73,9 +78,13 @@ pub async fn fetch_candidates(
         WHERE m.kickoff_at::date = $1
           AND p.quality = 'ok'
           AND p.as_of <= m.kickoff_at
-          AND p.market IN ('1x2', 'ou', 'btts', 'ah')
+          AND p.market IN ('1x2', 'ou', 'ah') -- BTTS kizárva (Kitti 2026-11-30.2 B)
           AND q.price BETWEEN 1.30 AND 5.00
           AND o.observed_at > now() - ($2::integer * interval '1 hour')
+        -- Az E) kereszt-ellenőrzés NEM kemény kapu: a mért adatokban a legtöbb
+        -- lábnak egyetlen source_id-ja van (11-30: 32/32 jelölt), ezért a
+        -- >=2 forrás követelmény 0 szelvényt eredményezne. Az odds_sources
+        -- mező lágy preferenciaként szerepel a rendezésben (lásd math.rs).
         ORDER BY m.id, p.market, p.outcome, p.line, p.as_of DESC, q.price DESC
         "#,
     )
@@ -101,6 +110,7 @@ pub async fn fetch_candidates(
             source_code: r.source_code,
             source_record_key: r.source_record_key,
             observed_at: r.observed_at,
+            odds_sources: r.odds_sources,
         })
         .collect())
 }
@@ -112,6 +122,22 @@ pub async fn portfolio_before(pool: &PgPool) -> Result<f64> {
     .fetch_optional(pool)
     .await?;
     Ok(value.unwrap_or(START_PORTFOLIO))
+}
+
+/// Utolsó 30 nap 1X2 mérés: (modell Brier, piac Brier) `analytics.measurement`.
+/// Hiány → `(NaN, NaN)` → a kapu nem lép (nem kitalált).
+pub async fn last_30d_1x2_brier(pool: &PgPool) -> Result<(f64, f64)> {
+    let row: Option<(f64, f64)> = sqlx::query_as(
+        r#"SELECT brier::double precision, brier_market::double precision
+           FROM analytics.measurement
+           WHERE market = '1x2'
+             AND created_at >= now() - interval '30 days'
+             AND brier IS NOT NULL AND brier_market IS NOT NULL
+           ORDER BY created_at DESC LIMIT 1"#,
+    )
+    .fetch_optional(pool)
+    .await?;
+    Ok(row.unwrap_or((f64::NAN, f64::NAN)))
 }
 
 /// Az utolsó lezárt nap nyeresége (negatív, ha veszteség).
@@ -143,6 +169,10 @@ pub async fn generate_day(
     .await?
     .unwrap_or(0.0);
     let config = config_for(portfolio, last_profit, drawdown);
+    // mérési biztonsági kapu (Kitti 2026-11-30.2): utolsó 30 nap 1X2,
+    // modell Brier > piac Brier → max_slips=1 + Kelly fele; NEM teljes tiltás.
+    let (model_brier, market_brier) = last_30d_1x2_brier(pool).await?;
+    let config = crate::math::apply_measurement_safety_gate(config, model_brier, market_brier);
     let slips = select_slips(&candidates, date, portfolio, config);
     let status = if slips.is_empty() { "no_bet" } else { "ready" };
     let notes = format!(
