@@ -668,6 +668,31 @@ final class FootballAppUITests: XCTestCase {
     }
 
     /// A research időbélyeg hónapot, nem percet ír ki (`MM` ≠ `mm`).
+    /// S237: a research-adatok látható kártyákban, nem egy összecsukott
+    /// DisclosureGroup mögött — minden forrás egyszer, magyar címkével.
+    func testResearchCardsAreVisibleWithoutExpanding() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        card.click()
+        XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
+                      "a részletező nem nyílt meg")
+
+        let tab = element("match.detail.section.research", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "a Research fül hiányzik")
+        tab.click()
+
+        for id in ["match.insight", "match.insight.report", "match.insight.prediction.warning",
+                   "match.detail.research.standings", "match.detail.research.streaks",
+                   "match.detail.research.poll", "match.detail.research.markets",
+                   "match.detail.research.venue"] {
+            XCTAssertTrue(element(id, in: app).waitForExistence(timeout: 5), "hiányzó research kártya: \(id)")
+        }
+        let market = element("match.insight.market", in: app)
+        XCTAssertTrue(market.exists, "a piacok nem látszanak kibontás nélkül")
+    }
+
     func testMatchDetailResearchTimestampUsesCalendarMonth() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()

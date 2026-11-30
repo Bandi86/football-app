@@ -997,85 +997,13 @@ struct MatchDetailContent: View {
     @ViewBuilder
     private var researchContent: some View {
         if let insight = detail.insight {
-            MatchInsightView(insight: insight)
+            MatchInsightView(insight: insight, accessibilityPrefix: accessibilityPrefix)
         }
         if let links = detail.links, !links.isEmpty {
             SourceLinkList(links: links)
         }
         NotesPanel(notes: notes, onAdd: onAddNote)
         HistoryPanel(entries: history)
-    }
-
-    private var metaGrid: some View {
-        VStack(spacing: 0) {
-            if let competitionId = detail.competitionId {
-                Button {
-                    onSelectCompetition(competitionId, detail.competitionName)
-                } label: {
-                    gridRow("Verseny", "\(detail.competitionName) · \(detail.seasonLabel)")
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Verseny megnyitása: \(detail.competitionName)")
-                .accessibilityIdentifier("\(accessibilityPrefix).link.competition")
-            } else {
-                gridRow("Verseny", "\(detail.competitionName) · \(detail.seasonLabel)")
-            }
-            if let homeId = detail.homeTeamId {
-                Button {
-                    onSelectTeam(homeId, detail.homeName)
-                } label: {
-                    gridRow("Hazai csapat", detail.homeName)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Csapat megnyitása: \(detail.homeName)")
-                .accessibilityIdentifier("\(accessibilityPrefix).link.home.team")
-            }
-            if let awayId = detail.awayTeamId {
-                Button {
-                    onSelectTeam(awayId, detail.awayName)
-                } label: {
-                    gridRow("Vendég csapat", detail.awayName)
-                }
-                .buttonStyle(.borderless)
-                .accessibilityLabel("Csapat megnyitása: \(detail.awayName)")
-                .accessibilityIdentifier("\(accessibilityPrefix).link.away.team")
-            }
-            // A `date_only` sorok kickoffAt-je csak ingest-placeholder;
-            // óraként olvasni félrevezető, még a „(csak dátum)" toldalékkal is.
-            gridRow("Időpont", kickoffDisplay.gridText)
-            if let round = detail.roundLabel {
-                gridRow("Forduló", MatchCardModel.roundText(for: round) ?? round)
-            }
-            gridRow("Játékvezető", detail.referee ?? "–")
-            if let venue = detail.venue, let venueText = venue.displayText {
-                gridRow("Stadion", venueText)
-            }
-            if let weather = detail.weather, let weatherText = weather.displayText {
-                gridRow("Időjárás", weatherText)
-            }
-            if let source = DetailPresentation.sourceLabel(detail.statsSource) {
-                gridRow("Statisztika forrása", source)
-            }
-        }
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.panel, style: .continuous))
-    }
-
-    private func gridRow(_ label: String, _ value: String) -> some View {
-        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.m) {
-            Text(label)
-                .font(.appLabel(9))
-                .tracking(1.1)
-                .foregroundStyle(AppTheme.secondaryText)
-                .frame(width: 150, alignment: .leading)
-            Text(value)
-                .font(.appText(12.5))
-                .foregroundStyle(AppTheme.primaryText)
-                .frame(maxWidth: .infinity, alignment: .leading)
-            Divider().overlay(AppTheme.hairline)
-        }
-        .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.vertical, 8)
-        .accessibilityElement(children: .combine)
     }
 
     private var periodChips: some View {

@@ -1,33 +1,47 @@
 import SwiftUI
 import FootballAppCore
 
-/// A research insight progresszív megjelenítése a meccsrészletezőben.
-/// A generált/nem ellenőrzött blokkok szövegesen is jelölve vannak —
-/// a szín nem egyedüli hordozó.
+/// S237: a research-adatok **látható**, jól tagolt kártyákban. Korábban a
+/// legtöbb blokk egy összecsukott DisclosureGroup mögött volt — a felhasználó
+/// így nem látta, mi van egyáltalán a forrásban. Minden kártya saját AX-
+/// azonosítót és magyar címkét kap; a számított tartalom szövegben is jelölve.
 struct MatchInsightView: View {
     let insight: MatchInsight
+    var accessibilityPrefix: String = "match.detail"
 
-    @State private var showDetails = false
-    private static let timeFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "hu_HU")
-        formatter.dateFormat = "yyyy. MM. dd. HH:mm"
-        return formatter
-    }()
-
-    /// Az üres `markets_raw` nem számít adatnak — ilyenkor a szekciót elrejtjük.
+    /// Az üres markets_raw nem számít adatnak — ilyenkor egyértelmű hiányüzenet.
     var showsOddsMarkets: Bool {
         !(insight.oddsMarkets?.marketsRaw?.isEmpty ?? true)
     }
 
+    private static let number: NumberFormatter = {
+        let f = NumberFormatter()
+        f.locale = Locale(identifier: "hu_HU")
+        f.numberStyle = .decimal
+        f.maximumFractionDigits = 2
+        return f
+    }()
+
+    private static func num(_ v: Double?) -> String {
+        guard let v else { return "–" }
+        return number.string(from: NSNumber(value: v)) ?? "–"
+    }
+
+    private static func pct(_ v: Double?) -> String {
+        guard let v else { return "–" }
+        return "\(Int(v.rounded()))%"
+    }
+
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
+            // Egyetlen bizalmi fejléc — az egyes kártyák már nem ismétlik.
             HStack(spacing: 6) {
                 Image(systemName: "sparkles")
                     .font(.system(size: 11, weight: .semibold))
-                Text("Research · \(Self.timeFormatter.string(from: insight.capturedAt)) · \(insight.source)")
+                Text(ResearchPresentation.stamp(source: insight.source,
+                                                capturedAt: insight.capturedAt))
                     .font(.appLabel(9))
-                Spacer()
+                Spacer(minLength: 4)
                 Text("Számított / nem ellenőrzött")
                     .font(.appLabel(9))
                     .foregroundStyle(AppTheme.warning)
@@ -35,151 +49,194 @@ struct MatchInsightView: View {
             }
             .foregroundStyle(AppTheme.secondaryText)
             .accessibilityIdentifier("match.insight")
-            .accessibilityLabel("Research adat, rögzítve \(Self.timeFormatter.string(from: insight.capturedAt)). A számított tartalom nem ellenőrzött.")
 
-            if let report = insight.matchReportHu, let text = report.text, !text.isEmpty {
-                section("Magyar riport") {
-                    if let title = report.title, !title.isEmpty {
-                        Text(title)
-                            .font(.appText(13, weight: .semibold))
-                            .foregroundStyle(AppTheme.primaryText)
+            if let report = insight.matchReportHu,
+               let text = report.text, !text.isEmpty {
+                DetailSectionCard(
+                    title: "Magyar riport",
+                    symbol: "doc.text",
+                    warning: "Generált összefoglaló — nem forrás-tény",
+                    accessibilityID: "\(accessibilityPrefix).research.report"
+                ) {
+                    VStack(alignment: .leading, spacing: 5) {
+                        if let title = report.title, !title.isEmpty {
+                            Text(title)
+                                .font(.appText(13, weight: .semibold))
+                                .foregroundStyle(AppTheme.primaryText)
+                        }
+                        Text(text)
+                            .font(.appText(12))
+                            .foregroundStyle(AppTheme.secondaryText)
+                        if let at = report.generatedAt {
+                            Text(Self.stampText(at))
+                                .font(.appLabel(9))
+                                .foregroundStyle(AppTheme.tertiaryText)
+                        }
                     }
-                    Text(text)
-                        .font(.appText(12))
-                        .foregroundStyle(AppTheme.secondaryText)
-                    Text("Generált összefoglaló — nem ellenőrzött forrásállítás.")
-                        .font(.appText(10))
-                        .foregroundStyle(AppTheme.warning)
+                    .textSelection(.enabled)
                 }
                 .accessibilityIdentifier("match.insight.report")
             }
 
-            if let prediction = insight.prediction {
-                section("Előrejelzés") {
-                    if let p = prediction.winProbabilityPct {
-                        HStack(spacing: 12) {
-                            probability("Hazai", p.home)
-                            probability("Döntetlen", p.draw)
-                            probability("Vendég", p.away)
+            if let p = insight.prediction {
+                DetailSectionCard(
+                    title: "Research predikció",
+                    symbol: "chart.line.uptrend.xyaxis",
+                    warning: "Statisztikai modell — nem forrás-tény",
+                    accessibilityID: "\(accessibilityPrefix).research.prediction"
+                ) {
+                    VStack(alignment: .leading, spacing: 7) {
+                        if let prob = p.winProbabilityPct {
+                            HStack(spacing: 12) {
+                                probCell("Hazai", prob.home)
+                                probCell("Döntetlen", prob.draw)
+                                probCell("Vendég", prob.away)
+                            }
+                            .accessibilityIdentifier("match.insight.probabilities")
                         }
-                        .accessibilityIdentifier("match.insight.probabilities")
+                        if let g = p.expectedGoals {
+                            row("Várható gólszám",
+                                "\(Self.num(g.total)) (h \(Self.num(g.home)) · v \(Self.num(g.away)))")
+                        }
+                        if let s = p.mostLikelyScore {
+                            row("Legvalószínűbb eredmény",
+                                "\(s.home ?? 0)–\(s.away ?? 0) · \(Self.pct(s.probabilityPct))")
+                        }
+                        if let model = p.model, !model.isEmpty {
+                            row("Modell", model)
+                        }
+                        if let note = p.note, !note.isEmpty {
+                            Text(note)
+                                .font(.appText(10))
+                                .foregroundStyle(AppTheme.tertiaryText)
+                        }
                     }
-                    if let goals = prediction.expectedGoals {
-                        Text("Várható gólszám: \(Self.number(goals.total)) (hazai \(Self.number(goals.home)) – vendég \(Self.number(goals.away)))")
-                            .font(.appText(11))
-                            .foregroundStyle(AppTheme.secondaryText)
-                    }
-                    if let score = prediction.mostLikelyScore {
-                        Text("Legvalószínűbb eredmény: \(score.home ?? 0)–\(score.away ?? 0) (\(Self.number(score.probabilityPct))%)")
-                            .font(.appText(11))
-                            .foregroundStyle(AppTheme.secondaryText)
-                    }
-                    Text("Statisztikai modell (\(prediction.model ?? "?")), nem forrás-tény.")
-                        .font(.appText(10))
-                        .foregroundStyle(AppTheme.warning)
-                        .accessibilityIdentifier("match.insight.prediction.warning")
                 }
+                .accessibilityIdentifier("match.insight.prediction.warning")
             }
 
-            DisclosureGroup("További research-adatok", isExpanded: $showDetails) {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                    if let streaks = insight.h2hStreaks {
-                        section("Egymás elleni trend") {
-                            row("Hazai", "Győzelem nélkül: \(streaks.home?.noWin.map(String.init) ?? "–")", identifier: "match.insight.streak")
-                            row("Vendég", "Győzelem nélkül: \(streaks.away?.noWin.map(String.init) ?? "–")", identifier: "match.insight.streak")
-                        }
-                    }
-                    if let standings = insight.standings {
-                        section("Tabella-pillanatkép") {
-                            row(standings.home?.team ?? "Hazai", "\(standings.home?.position.map { "\($0)." } ?? "–") \(standings.home?.points.map(String.init) ?? "–") pont", identifier: "match.insight.standing")
-                            row(standings.away?.team ?? "Vendég", "\(standings.away?.position.map { "\($0)." } ?? "–") \(standings.away?.points.map(String.init) ?? "–") pont", identifier: "match.insight.standing")
-                            if let played = standings.home?.played {
-                                row("Mérkőzés / forma", "\(played) · \(standings.home?.record ?? "–")", identifier: "match.insight.standing")
-                            }
-                            if let source = standings.source {
-                                row("Tabella forrása", source, identifier: "match.insight.standing.source")
-                            }
-                        }
-                    }
-                    if let stats = insight.seasonStats {
-                        section("Szezonstatisztika") {
-                            row("Hazai", Self.seasonText(stats.home), identifier: "match.insight.season")
-                            row("Vendég", Self.seasonText(stats.away), identifier: "match.insight.season")
-                        }
-                    }
-                    if let poll = insight.fanPoll, !(poll.questions ?? []).isEmpty {
-                        section("Szurfolói voksok") {
-                            ForEach(Array((poll.questions ?? []).prefix(3).enumerated()), id: \.offset) { _, question in
-                                row(question.question ?? "Kérdés", question.fact ?? "–", identifier: "match.insight.poll")
-                            }
-                        }
-                    }
-                    if showsOddsMarkets, let markets = insight.oddsMarkets?.marketsRaw {
-                        section("Fogadási piacok (\(markets.count))") {
-                            ForEach(markets.keys.sorted().prefix(8), id: \.self) { market in
-                                let items = markets[market] ?? [:]
-                                row(market, items.keys.sorted().prefix(3).map { "\($0): \(Self.number(items[$0]))" }.joined(separator: " · "), identifier: "match.insight.market")
-                            }
-                        }
-                    }
-                    if let venue = insight.venueDetails {
-                        section("Helyszín részletei") {
-                            row("Stadion", [venue.name, venue.city].compactMap { $0 }.joined(separator: ", "), identifier: "match.insight.venue")
-                            row("Kapacitás / borítás", "\(venue.capacity.map(String.init) ?? "–") / \(venue.surface ?? "–")", identifier: "match.insight.venue")
+            if let s = insight.standings {
+                DetailSectionCard(
+                    title: "Tabella-pillanatkép",
+                    symbol: "tablecells",
+                    note: ResearchPresentation.standingSource(s),
+                    accessibilityID: "\(accessibilityPrefix).research.standings"
+                ) {
+                    VStack(alignment: .leading, spacing: 4) {
+                        row("Hazai", ResearchPresentation.standingRow(s.home))
+                            .accessibilityIdentifier("match.insight.standing")
+                        row("Vendég", ResearchPresentation.standingRow(s.away))
+                            .accessibilityIdentifier("match.insight.standing")
+                        if let at = s.snapshotAt {
+                            row("Pillanatkép", Self.stampText(at))
                         }
                     }
                 }
             }
-            .font(.appText(12))
-            .foregroundStyle(AppTheme.primaryText)
-            .accessibilityIdentifier("match.insight.details")
+
+            if let streaks = insight.h2hStreaks {
+                DetailSectionCard(
+                    title: "Egymás elleni trend",
+                    symbol: "arrow.left.arrow.right",
+                    warning: "Számított",
+                    accessibilityID: "\(accessibilityPrefix).research.streaks"
+                ) {
+                    row("Hazai", ResearchPresentation.streak(streaks.home))
+                        .accessibilityIdentifier("match.insight.streak")
+                    row("Vendég", ResearchPresentation.streak(streaks.away))
+                        .accessibilityIdentifier("match.insight.streak")
+                }
+            }
+
+            if let poll = insight.fanPoll, !(poll.questions ?? []).isEmpty {
+                DetailSectionCard(
+                    title: "Szurfolói voksok",
+                    symbol: "person.2",
+                    note: poll.votes.map { "\($0) szavazat" },
+                    accessibilityID: "\(accessibilityPrefix).research.poll"
+                ) {
+                    ForEach(Array(poll.questions!.prefix(4).enumerated()), id: \.offset) { _, q in
+                        Text(ResearchPresentation.pollLine(q))
+                            .font(.appText(11))
+                            .foregroundStyle(AppTheme.secondaryText)
+                            .accessibilityIdentifier("match.insight.poll")
+                    }
+                }
+            }
+
+            if let odds = insight.oddsMarkets {
+                DetailSectionCard(
+                    title: "Fogadási piacok",
+                    symbol: "percent",
+                    note: ResearchPresentation.marketSummary(odds),
+                    accessibilityID: "\(accessibilityPrefix).research.markets"
+                ) {
+                    if let raw = odds.marketsRaw, !raw.isEmpty {
+                        ForEach(raw.keys.sorted().prefix(8), id: \.self) { market in
+                            let items = raw[market] ?? [:]
+                            let text = items.keys.sorted().prefix(3)
+                                .map { "\($0): \(Self.num(items[$0]))" }
+                                .joined(separator: " · ")
+                            row(market, text.isEmpty ? "–" : text)
+                                .accessibilityIdentifier("match.insight.market")
+                        }
+                    } else {
+                        Text("nincs rögzített piac")
+                            .font(.appText(11))
+                            .foregroundStyle(AppTheme.tertiaryText)
+                    }
+                }
+            }
+
+            if let venue = insight.venueDetails {
+                DetailSectionCard(
+                    title: "Helyszín részletei",
+                    symbol: "mappin.and.ellipse",
+                    accessibilityID: "\(accessibilityPrefix).research.venue"
+                ) {
+                    Text(ResearchPresentation.venueText(venue))
+                        .font(.appText(11))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityIdentifier("match.insight.venue")
+                }
+            }
         }
-        .padding(AppTheme.Spacing.m)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.panel, style: .continuous))
     }
 
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
-            Text(title).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText)
-            content()
-        }
-    }
+    private static let stampDate: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "hu_HU")
+        f.dateFormat = "yyyy. MM. dd. HH:mm"
+        return f
+    }()
 
-    private func probability(_ label: String, _ value: Double?) -> some View {
+    private static func stampText(_ d: Date) -> String { stampDate.string(from: d) }
+
+    @ViewBuilder
+    private func probCell(_ label: String, _ value: Double?) -> some View {
         VStack(spacing: 1) {
             Text(label).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText)
-            Text(value.map { "\(Int($0.rounded()))%" } ?? "–")
+            Text(Self.pct(value))
                 .font(.scoreboard(14))
                 .foregroundStyle(AppTheme.primaryText)
         }
-        .accessibilityLabel("\(label): \(value.map { "\(Int($0.rounded())) százalék" } ?? "nincs adat")")
+        .frame(maxWidth: .infinity)
+        .accessibilityLabel("\(label): \(Self.pct(value))")
     }
 
-    private func row(_ title: String, _ detail: String, identifier: String) -> some View {
-        HStack {
-            Text(title).font(.appText(12)).foregroundStyle(AppTheme.primaryText)
-            Spacer()
-            Text(detail).font(.appText(11)).foregroundStyle(AppTheme.secondaryText)
+    @ViewBuilder
+    private func row(_ title: String, _ detail: String) -> some View {
+        HStack(alignment: .firstTextBaseline, spacing: 8) {
+            Text(title)
+                .font(.appLabel(10))
+                .foregroundStyle(AppTheme.secondaryText)
+                .frame(width: 130, alignment: .leading)
+            Text(detail)
+                .font(.appText(11))
+                .foregroundStyle(AppTheme.primaryText)
+                .frame(maxWidth: .infinity, alignment: .leading)
         }
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(title), \(detail)")
-        .accessibilityIdentifier(identifier)
-    }
-
-    private static func number(_ value: Double?) -> String {
-        guard let value else { return "–" }
-        return String(format: "%.2f", value)
-    }
-
-    private static func seasonText(_ stat: InsightSeasonStat?) -> String {
-        guard let stat else { return "–" }
-        var parts = [String]()
-        if let played = stat.matches { parts.append("\(played) m") }
-        if let wins = stat.wins, let draws = stat.draws, let losses = stat.losses {
-            parts.append("\(wins)/\(draws)/\(losses)")
-        }
-        if let gf = stat.goalsFor, let ga = stat.goalsAgainst { parts.append("\(gf):\(ga) gól") }
-        if let position = stat.position { parts.append("\(position). hely") }
-        return parts.isEmpty ? "–" : parts.joined(separator: " · ")
     }
 }

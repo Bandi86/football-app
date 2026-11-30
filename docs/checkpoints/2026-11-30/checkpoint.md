@@ -256,6 +256,32 @@ mérés és kód).
   → `swift test` **189/189**; app `testKickoffZoneLabelNamesTheDisplayZone`
   → `FootballAppTests` **121/121**, `** TEST SUCCEEDED **`; build szintén zöld.
 
+
+## S237 — Research-blokk láthatóvá tétele (mecc részletek, 2026-11-30 délután)
+
+- [x] **Probléma:** a Research szekcióban a legtöbb adat (tabella-pillanatkép,
+  H2H-streak, szurfolói voksok, fogadási piacok, helyszín) egy összecsukott
+  `DisclosureGroup` mögött volt — a felhasználó nem látta, mi van a forrásban.
+  A szezonstatisztika pedig a Pre-match blokban is megjelent (duplikáció).
+- [x] **Megoldás:** új `MatchInsightView` — minden blokk látható, jól tagolt
+  `DetailSectionCard`, saját magyar címkével és AX-azonosítóval. A research
+  predikció, tabella-pillanatkép, streak, voksok, piacok és helyszín külön
+  kártya; a számított tartalom szövegben is jelölve marad.
+- [x] **Tiszta formázás:** új Core `ResearchPresentation` + 8 teszt —
+  forrásidő magyar formátumban (a „Research · Research" duplikáció javítva),
+  tabella-sor, streak, voks, piac-összefoglaló, helyszín. Hiány mindenhol
+  „–"/„nincs rögzített …", soha kitalált 0.
+- [x] **Duplikáció:** a szezonstatisztika kikerült a Research-blokkból (csak a
+  Pre-match fülben van); a használaton kívüli 3,3 KB-os `metaGrid` és `gridRow`
+  törölve a részletezőből.
+- [x] **Kapu (mért):** Core **31/31**, app unit **122/122**, új UI-teszt
+  (`testResearchCardsAreVisibleWithoutExpanding`) **TEST SUCCEEDED**, build
+  tiszta. Valódi macOS: `/tmp/fb-research-final1.png` — Nottingham Forest–
+  Chelsea meccsen minden kártya olvashatóan, kibontás nélkül látszik.
+- [x] **Tárhely:** a 11-29-i takarítás (9,1 GB build-cache + régi képek) után
+  7,4 GB szabad; ezt a szelet nem növelte érdemben (Swift-only, Rust cache-t
+  nem írtuk újra).
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti

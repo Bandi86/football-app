@@ -161,10 +161,34 @@
     },
     "h2h_streaks": {
       "home": {
-        "no_win": 1
+        "no_win": 1,
+        "no_clean_sheet": 3
+      },
+      "away": {
+        "no_win": 4,
+        "no_clean_sheet": 2
       }
     },
-    "standings": null,
+    "standings": {
+      "home": {
+        "team": "Debrecen",
+        "position": 4,
+        "points": 21,
+        "played": 12,
+        "goal_difference": 7,
+        "record": "6-3-3"
+      },
+      "away": {
+        "team": "Paks",
+        "position": 8,
+        "points": 16,
+        "played": 12,
+        "goal_difference": -2,
+        "record": "4-4-4"
+      },
+      "snapshot_at": "2026-11-20T18:00:00Z",
+      "source": "fotmob_table"
+    },
     "season_stats": null,
     "injuries": [
       {
@@ -173,11 +197,36 @@
         "type": "injury"
       }
     ],
-    "fan_poll": null,
+    "fan_poll": {
+      "available": true,
+      "votes": 412,
+      "questions": [
+        {
+          "market": "1x2",
+          "question": "Győz a hazai?",
+          "fact": "58%"
+        },
+        {
+          "market": "btts",
+          "question": "Mindkét csapat gólt szerez?",
+          "fact": "44%"
+        }
+      ]
+    },
     "odds_markets": {
       "markets_source": "tipplap",
       "observed_at": "2026-11-22T05:33:15Z",
-      "markets_raw": {}
+      "markets_raw": {
+        "1x2": {
+          "home": 2.1,
+          "draw": 3.4,
+          "away": 3.8
+        },
+        "btts": {
+          "yes": 1.9,
+          "no": 1.8
+        }
+      }
     },
     "venue_details": {
       "name": "Sepsi Duna Aréna",
