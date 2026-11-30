@@ -29,6 +29,7 @@ enum AppTab: Equatable {
     case competitions
     case teams
     case kittiBot
+    case model
 }
 
 struct HomeView: View {
@@ -107,6 +108,8 @@ struct HomeView: View {
                                useSidePanel: useSidePanel)
                 case .kittiBot:
                     KittiBotView()
+                case .model:
+                    ModelView()
                 }
             }
             .sheet(item: useSidePanel ? .constant(nil) : $selected) { item in
@@ -542,6 +545,7 @@ private struct TopNavigationBar: View {
                 pill("Csapatok", tab: .teams, identifier: "teams", active: selected == .teams) { onSelect(.teams) }
                 pill("Üzemeltetés", tab: .ops, identifier: "ops", active: selected == .ops) { onSelect(.ops) }
                 pill("Kitti Bot", tab: .kittiBot, identifier: "kittiBot", active: selected == .kittiBot) { onSelect(.kittiBot) }
+                pill("Modell", tab: .model, identifier: "model", active: selected == .model) { onSelect(.model) }
             }
 
             Button {
