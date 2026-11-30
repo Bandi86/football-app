@@ -356,6 +356,21 @@ mérés és kód).
   játékosstatisztika, predikció-utólag ellenőrzés, látható research-kártyák.
 - Minden adat forrással/coverage-szal, hiány „–" vagy „nincs rögzített …".
 
+## S244 — verseny-adatlap bővítése (átlépés a liga részletekre)
+
+- [x] **Új Core CompetitionPresentation** + 3 teszt: gól/meccs, BTTS%,
+  hazai/döntetlen/vendég arány, eredményes meccs darab; csapat-pontok
+  (3/1/0) és előjeles gólkülönbség a saját mérlegből. Hiány „–", nem 0.
+- [x] **Verseny fejléc:** a hat fix szám helyett görgethető, 8 mutatós sor
+  (Meccs, Gól, Gól/meccs, BTTS, hazai/D/vendég %, eredményes). Magyarázó
+  sor: a fejléc csak ellenőrzött publikáció, a Meccsek fül mindent mutat —
+  a korábban zavaró 29 vs 40 eltérés így értelmezhető.
+- [x] **Csapatlista:** Pont és GK oszloppal bővült a meglévő M/GY/D/V/GÓL
+  mellett; minden érték a csapat saját adatából számolva.
+- [x] **Kapu (mért):** Core 43/43, app unit 122/122, UI-teszt
+  testCompetitionSheetSections TEST SUCCEEDED, build tiszta. Valódi macOS:
+  /tmp/fb-comp-detail.png — Serie A adatlap bővített fejléccel.
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti

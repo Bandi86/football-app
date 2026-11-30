@@ -143,14 +143,18 @@ struct CompetitionSheet: View {
                 .foregroundStyle(AppTheme.accent)
                 .accessibilityIdentifier("competition.logo.upload")
             }
-            HStack(spacing: 10) {
-                aggregate("Meccs", "\(detail.detail.matches)")
-                aggregate("Gól", "\(detail.detail.goals)")
-                aggregate("BTTS", bttsText(detail))
-                aggregate("Hazai", "\(detail.detail.homeWins)")
-                aggregate("Döntetlen", "\(detail.detail.draws)")
-                aggregate("Vendég", "\(detail.detail.awayWins)")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 10) {
+                    ForEach(CompetitionPresentation.metrics(detail.detail), id: \.label) { m in
+                        aggregate(m.label, m.value)
+                    }
+                }
             }
+            .accessibilityIdentifier("competition.metrics")
+            Text("A fejléc csak ellenőrzött publikációjú meccseket számol; a Meccsek fül az ideigleneseket is mutatja.")
+                .font(.appLabel(9))
+                .foregroundStyle(AppTheme.tertiaryText)
+                .accessibilityIdentifier("competition.metrics.note")
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
@@ -382,6 +386,9 @@ struct CompetitionSheet: View {
             statColumn("D", "\(team.draws)")
             statColumn("V", "\(team.losses)")
             statColumn("GÓL", "\(team.goalsFor)–\(team.goalsAgainst)")
+            statColumn("GK", CompetitionPresentation.goalDiffText(
+                CompetitionPresentation.teamGoalDiff(team)))
+            statColumn("P", "\(CompetitionPresentation.teamPoints(team))")
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
