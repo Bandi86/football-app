@@ -38,6 +38,16 @@ enum ModelAX {
     ]
 }
 
+/// Egy value-bet sor azonosítója. Ugyanahhoz a `match_id`-hez több piac is
+/// tartozhat, ezért az index is része az identitásnak — különben a SwiftUI
+/// összeolvasztja a külön fogadási lehetőségeket.
+struct ModelValueBetRow: Identifiable, Equatable {
+    let index: Int
+    let bet: ModelValueBetDTO
+
+    var id: String { "\(index)-\(bet.matchId)-\(bet.market)-\(bet.outcome)" }
+}
+
 /// A modell munkájának irányítópultja: áttekintés, piaci eredmények,
 /// kalibráció, napi lefedettség és value betek — a futó `footballd` API
 /// `/v1/model/*` végpontjaiból. A dátumformátumot a szerver határozza meg.
@@ -333,7 +343,9 @@ struct ModelView: View {
                     .font(.system(size: 12))
                     .foregroundStyle(AppTheme.secondaryText)
             }
-            ForEach(Array(valueBets.enumerated()), id: \.element.matchId) { index, row in
+            ForEach(Self.valueBetRows(valueBets)) { entry in
+                let index = entry.index
+                let row = entry.bet
                 VStack(alignment: .leading, spacing: 4) {
                     Text("\(row.home) – \(row.away) · \(row.market)/\(row.outcome)")
                         .font(.system(size: 12, weight: .semibold))
@@ -385,6 +397,10 @@ struct ModelView: View {
         case "worse_than_baseline": return AppTheme.warning
         default: return AppTheme.secondaryText
         }
+    }
+
+    static func valueBetRows(_ bets: [ModelValueBetDTO]) -> [ModelValueBetRow] {
+        bets.enumerated().map { ModelValueBetRow(index: $0.offset, bet: $0.element) }
     }
 
     static func coverageGaps(_ row: ModelCoverageDTO) -> [String] {
