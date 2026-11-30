@@ -900,6 +900,45 @@ final class FootballAppUITests: XCTestCase {
         return app
     }
 
+
+    /// S248–S249: a Kitti Bot döntési lánca és a szelvény adatai érthetően látszanak.
+    /// A biztonsági kapu magyarázata nélkül a 100-as tét és a nem-emelés rejtély volt.
+    func testKittiBotDecisionAndSlipAreExplained() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let tab = element("nav.tab.kittiBot", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "a Kitti Bot fül hiányzik")
+        // A felső navigáció Tab-sorrendje: 1=day … 4=ops, 5=kittiBot.
+        for _ in 0..<5 { app.typeKey("\t", modifierFlags: []) }
+        XCTAssertTrue(waitForSelected(tab, timeout: 10), "Tab nem a Kitti Bot fülre vitte a fókuszt")
+        app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(textElement(valueContains: "Kockázati szabályok", in: app)
+            .waitForExistence(timeout: 20), "a Kitti Bot nézet nem töltődött be")
+
+        let decision = element("kittibot.decision", in: app)
+        XCTAssertTrue(decision.waitForExistence(timeout: 15), "a döntési panel hiányzik")
+        XCTAssertTrue(textElement(valueContains: "BIZTONSÁGI", in: app).exists,
+                      "nem a biztonsági kapu ág van kijelölve")
+        XCTAssertTrue(textElement(valueContains: "felülírja", in: app).exists,
+                      "a magyarázat nem említi a nyerés utáni emelés felülírását")
+
+        let slip = element("kittibot.slip.0", in: app)
+        XCTAssertTrue(slip.exists, "a szelvény hiányzik")
+        XCTAssertTrue(element("kittibot.slip.0.stake", in: app).exists, "a tét csempe hiányzik")
+
+        XCTAssertTrue(element("kittibot.slip.stake.0", in: app).exists,
+                      "a tét-számítás kibontó hiányzik")
+        XCTAssertTrue(textElement(valueContains: "Tét számítása: 100", in: app).exists,
+                      "a tét-számítás felirata hiányzik")
+
+        let leg = element("kittibot.leg.0.0", in: app)
+        XCTAssertTrue(leg.exists, "a láb hiányzik")
+        XCTAssertTrue(element("kittibot.leg.why.0.0", in: app).exists,
+                      "a kiválasztás indoklásának kibontója hiányzik")
+        XCTAssertTrue(textElement(valueContains: "2,5 gól alatt", in: app).exists,
+                      "a piac emberi nyelvű leírása hiányzik")
+    }
+
     func testOperationsListsIssuesWithHungarianLabels() throws {
         let app = try openOperations(Self.loadedPort)
         let issue = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000001", in: app)

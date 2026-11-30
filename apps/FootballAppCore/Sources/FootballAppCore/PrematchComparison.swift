@@ -26,6 +26,23 @@ public enum PrematchComparison {
     }
     private static func int(_ v: Int?) -> String { v.map(String.init) ?? "–" }
 
+    /// Egyértelmű borítottság: az átlag hány meccsből számolt, hány ötös formából.
+    /// A hiányt nem rejtjük véka alá: "3/5 meccs" azt jelenti, hogy az öt
+    /// formameccsből csak háromhoz volt meg a statisztika.
+    private static func coverage(_ counted: Int, of total: Int, field: String) -> String {
+        "\(counted)/\(total) meccs · \(field)"
+    }
+
+    /// A két oldal borítottságából egy szöveget ad: a kisebbikat mutatjuk,
+    /// hogy a gyengébb adat ne nézzen jobbnak, mint amilyen.
+    private static func coverage(_ homeCounted: Int, _ awayCounted: Int,
+                                 of homeTotal: Int, _ awayTotal: Int,
+                                 field: String) -> String {
+        let h = coverage(homeCounted, of: homeTotal, field: field)
+        let a = coverage(awayCounted, of: awayTotal, field: field)
+        return h == a ? h : "H: \(h) · V: \(a)"
+    }
+
     /// Csak akkor ad sort, ha van legalább egy elvárt és egy tényleges érték.
     /// A hiány mindenhol „–", nem 0.
     public static func rows(
@@ -47,7 +64,8 @@ public enum PrematchComparison {
                 label: "Gól / meccs",
                 homeExpected: gfH ?? "–", homeActual: int(homeGoals),
                 awayExpected: gfA ?? "–", awayActual: int(awayGoals),
-                coverage: "\(home.matches) meccs alapján"))
+                coverage: coverage(home.matches, away.matches,
+                                   of: home.matches, away.matches, field: "gólok")))
         }
 
         let xH = home.xgForAvg.map(num), xA = away.xgForAvg.map(num)
@@ -56,7 +74,8 @@ public enum PrematchComparison {
                 label: "xG",
                 homeExpected: xH ?? "–", homeActual: num(homeXg),
                 awayExpected: xA ?? "–", awayActual: num(awayXg),
-                coverage: "\(home.withStats)/\(home.matches) meccs"))
+                coverage: coverage(home.xgMatches, away.xgMatches,
+                                   of: home.matches, away.matches, field: "xG")))
         }
 
         let cH = home.cornersForAvg.map(num), cA = away.cornersForAvg.map(num)
@@ -65,23 +84,28 @@ public enum PrematchComparison {
                 label: "Szöglet",
                 homeExpected: cH ?? "–", homeActual: int(homeCorners),
                 awayExpected: cA ?? "–", awayActual: int(awayCorners),
-                coverage: nil))
+                coverage: coverage(home.cornersMatches, away.cornersMatches,
+                                   of: home.matches, away.matches, field: "szöglet")))
         }
-        let extra: [(String, Double?, Double?, Int?, Int?)] = [
-            ("Lövés", home.shotsForAvg, away.shotsForAvg, homeShots, awayShots),
+        let extra: [(String, Double?, Double?, Int?, Int?, Int, Int, String)] = [
+            ("Lövés", home.shotsForAvg, away.shotsForAvg, homeShots, awayShots,
+             home.shotsMatches, away.shotsMatches, "lövés"),
             ("Kapura lövés", home.shotsOnTargetForAvg, away.shotsOnTargetForAvg,
-             homeShotsOnTarget, awayShotsOnTarget),
-            ("Sárga lap", home.yellowForAvg, away.yellowForAvg, homeYellow, awayYellow),
-            ("Szabálytalanság", home.foulsForAvg, away.foulsForAvg, homeFouls, awayFouls)
+             homeShotsOnTarget, awayShotsOnTarget,
+             home.shotsMatches, away.shotsMatches, "kapura lövés"),
+            ("Sárga lap", home.yellowForAvg, away.yellowForAvg, homeYellow, awayYellow,
+             home.cardsMatches, away.cardsMatches, "lap"),
+            ("Szabálytalanság", home.foulsForAvg, away.foulsForAvg, homeFouls, awayFouls,
+             home.foulsMatches, away.foulsMatches, "szabálytalanság")
         ]
         for item in extra {
-            let (label, he, ae, ha, aa) = item
+            let (label, he, ae, ha, aa, hc, ac, field) = item
             guard he != nil || ae != nil || ha != nil || aa != nil else { continue }
             result.append(PrematchVsActualRow(
                 label: label,
                 homeExpected: he.map(num) ?? "–", homeActual: ha.map(int) ?? "–",
                 awayExpected: ae.map(num) ?? "–", awayActual: aa.map(int) ?? "–",
-                coverage: nil))
+                coverage: coverage(hc, ac, of: home.matches, away.matches, field: field)))
         }
         return result
     }
