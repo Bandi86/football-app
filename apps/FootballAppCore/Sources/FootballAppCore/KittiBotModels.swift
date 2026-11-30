@@ -169,6 +169,8 @@ public struct KittiBotRulesDTO: Codable, Equatable, Sendable {
 public struct KittiBotDayDTO: Codable, Equatable, Sendable {
     public let date: String
     public let status: String
+    /// A szerver döntési lánca (kulcs=érték párok); a kliens nem számol újra.
+    public let decisionNotes: String
     public let portfolio: Double
     public let dayProfit: Double
     public let drawdown: Double
@@ -179,9 +181,26 @@ public struct KittiBotDayDTO: Codable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case date, status, portfolio
+        case decisionNotes = "decision_notes"
         case dayProfit = "day_profit"
         case drawdown
         case ruleVersion = "rule_version"
         case slips, ledger, lessons
+    }
+
+    /// A decision_notes a kittybot-2026-11-30.2-vel jelent meg. A régi daemon
+    /// válaszait is elfogadjuk: ilyenkor a magyarázat üres, nem dekódolási hiba.
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        date = try c.decode(String.self, forKey: .date)
+        status = try c.decode(String.self, forKey: .status)
+        decisionNotes = try c.decodeIfPresent(String.self, forKey: .decisionNotes) ?? ""
+        portfolio = try c.decode(Double.self, forKey: .portfolio)
+        dayProfit = try c.decode(Double.self, forKey: .dayProfit)
+        drawdown = try c.decode(Double.self, forKey: .drawdown)
+        ruleVersion = try c.decode(String.self, forKey: .ruleVersion)
+        slips = try c.decode([KittiBotSlipWithSettlementDTO].self, forKey: .slips)
+        ledger = try c.decode([KittiBotLedgerDTO].self, forKey: .ledger)
+        lessons = try c.decode([KittiBotLessonDTO].self, forKey: .lessons)
     }
 }

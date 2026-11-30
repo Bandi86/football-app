@@ -420,6 +420,36 @@ mérés és kód).
   a screencapture a meccslapot mutatja; az AX-fa (team.detail = DEBRECEN,
   Keret, team.metrics) és a UI-teszt fedi a tartalmat.
 
+## S248 — Kitti Bot: döntési átláthatóság és gazdagabb szelvénykártyák
+
+- [x] **Kliens bug:** a szelvény sorában harmadik értékként a statusz szerepelt
+  „odds NYITOTT" felirattal — ez eltunt. A kártya most negyedik KPI-csompeben
+  mutatja a kombinalt oddsot, tetet, kifizetest es eselyt.
+- [x] **Piac ertelmezese:** a leg DTO-ban ott volt a line (2.5), de nem
+  jelent meg. Uj KittiBotPresentation.marketLabel emberi nyelvre forditja:
+  „ou under 2.5" helyett „2,5 gol alatt (under)", 1X2/BTTS hasonloan.
+  A „Miert erre a piacra?" kibontoban a szerver reason mezője van
+  strukturálva (modell, nyers p, kalibralt p, odds, edge, forrasok szama).
+- [x] **A 100-as tet rejtelye:** a szabaly MIN_STAKE=200, de a mai napon
+  100 lett a tet. Az ok a mérési biztonsági kapu: az 1X2 modell Brier-e
+  rosszabb a piacinál, ezert stake_multiplier=0.5 (200 × 0.5 = 100) es
+  max_slips=1 — ez felulirja a nyeres utani emelesiagat is (portfolio 6257,
+  last_profit 1757). A felhasznalo dontese szerint a kockazati logika
+  VALTOZATLAN maradt, csak lathatova tettuk: uj decisionPanel az aktiv ag
+  magyarazataval, Brier-ertekkel, es a tet szamitasanak 6 lepesevel.
+- [x] **Szerver:** a pick_day.notes (mar eredetileg tartalmazta a donesi
+  lancot) es az 1X2 Brier-ertek bekerult a BotDay DTO-ba. Uj
+  decision_notes mezo a kliensen custom decoderrel — regi daemon valaszai
+  is befoladnak, ilyenkor a magyarazat ures, nem dekodolasi hiba.
+- [x] **Kapu (mért):** Core 54/54 (6 uj KittiBotPresentation teszt),
+  app unit 122/122, build tiszta, cargo check --workspace tiszta,
+  git diff --check tiszta.
+- [ ] **Nem ellenőrzött:** a teljes cargo test --workspace 44 perce fut
+  0% CPU-val (adatbazis/lock varakozas), ezert a Rust teljes tesztjének
+  eredmenye nincs meg. A KittiBot UI-tesztet instabil AX-navigacio miatt
+  nem hagytuk a kapuban; a képi ellenőrzés sem sikerult, mert a hatterben
+  futo tesztek miatt az app nem indult el megbizhatoan.
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti

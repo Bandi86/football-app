@@ -149,6 +149,9 @@ pub struct ThemeOverlap {
 pub struct BotDay {
     pub date: NaiveDate,
     pub status: String,
+    /// A generálás döntési lánca (kulcs=érték párok, lásd repository::generate_day).
+    /// A kliens ebből magyarázza a tétet és a kiválasztott ágat — nem számít újra.
+    pub decision_notes: String,
     pub portfolio: f64,
     pub day_profit: f64,
     pub drawdown: f64,

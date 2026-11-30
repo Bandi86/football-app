@@ -60,7 +60,9 @@ struct KittiBotView: View {
                     }
 
                     if let day {
+                        let decision = KittiBotDecision(notes: day.decisionNotes)
                         kpiRow(day)
+                        decisionPanel(decision)
                         sparkline(day.ledger)
                         rulesPanel
 
@@ -76,7 +78,7 @@ struct KittiBotView: View {
                                 .accessibilityIdentifier("kittibot.empty")
                         }
                         ForEach(Array(day.slips.enumerated()), id: \.element.slipId) { slipIndex, item in
-                            slipCard(item, index: slipIndex)
+                            slipCard(item, index: slipIndex, decision: decision)
                         }
                         if !day.lessons.isEmpty {
                             SectionHeader(title: "Tanulási napló")
@@ -134,7 +136,8 @@ struct KittiBotView: View {
                 .frame(maxWidth: .infinity, alignment: .leading)
             }
         }
-        .background(AppTheme.background.accessibilityIdentifier("kittibot.view"))
+        .background(AppTheme.background)
+        .accessibilityIdentifier("kittibot.view")
         .task(id: selectedDate) { await load() }
     }
 
@@ -330,89 +333,157 @@ struct KittiBotView: View {
         .accessibilityIdentifier("kittibot.rules.\(key)")
     }
 
-    // MARK: - Szelvények
+    // MARK: - Döntési átláthatóság
 
-    @ViewBuilder
-    private func slipCard(_ item: KittiBotSlipWithSettlementDTO, index: Int) -> some View {
-        let settled = item.status == "settled"
-        let statusTint = settled ? AppTheme.liveGreen : AppTheme.accent
-        VStack(alignment: .leading, spacing: 8) {
-            HStack {
-                Text("Szelvény \(index + 1)\(item.slip.kind == "experiment" ? " · kísérleti" : "") · \(item.slip.theme)")
+    private func decisionPanel(_ decision: KittiBotDecision) -> some View {
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Image(systemName: "brain.head.profile")
+                    .foregroundStyle(AppTheme.accent)
+                Text("Miért így döntött?")
                     .font(.system(size: 13, weight: .semibold))
                     .foregroundStyle(AppTheme.primaryText)
                 Spacer()
+                Text(decision.activeBranch.uppercased())
+                    .font(.system(size: 9, weight: .bold))
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
+                    .background(AppTheme.accent.opacity(0.16), in: Capsule())
+                    .foregroundStyle(AppTheme.accent)
+                    .accessibilityIdentifier("kittibot.decision.branch")
+            }
+            Text(decision.branchExplanation)
+                .font(.system(size: 11))
+                .foregroundStyle(AppTheme.secondaryText)
+                .accessibilityIdentifier("kittibot.decision.explanation")
+            LazyVGrid(columns: [GridItem(.flexible()), GridItem(.flexible())], spacing: 8) {
+                factTile("Portfólió", decision.portfolio.map { money($0) } ?? "–")
+                factTile("Utolsó P/L", decision.lastProfit.map { signedMoney($0) } ?? "–")
+                factTile("Drawdown", decision.drawdown.map { percent($0) } ?? "–")
+                factTile("Tét-szorzó", decision.stakeMultiplier.map { "×\(KittiBotPresentation.num($0, digits: 2))" } ?? "–")
+                factTile("Max szelvény", decision.maxSlips.map { "\($0)" } ?? "–")
+                factTile("Jelölt meccs", decision.candidates.map { "\($0)" } ?? "–")
+                if let model = decision.modelBrier {
+                    factTile("Modell Brier", KittiBotPresentation.num(model, digits: 3))
+                }
+                if let market = decision.marketBrier {
+                    factTile("Piaci Brier", KittiBotPresentation.num(market, digits: 3))
+                }
+            }
+        }
+        .padding(12)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 8))
+        .overlay(RoundedRectangle(cornerRadius: 8).strokeBorder(AppTheme.accent.opacity(0.35), lineWidth: 1))
+        .accessibilityIdentifier("kittibot.decision")
+    }
+
+    private func factTile(_ label: String, _ value: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 9)).foregroundStyle(AppTheme.secondaryText)
+            Text(value).font(.system(size: 12, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(AppTheme.primaryText).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(6)
+        .background(AppTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label): \(value)")
+    }
+
+    // MARK: - Szelvények
+
+    @ViewBuilder
+    private func slipCard(_ item: KittiBotSlipWithSettlementDTO, index: Int, decision: KittiBotDecision) -> some View {
+        let settled = item.status == "settled"
+        let statusTint = settled ? AppTheme.liveGreen : AppTheme.accent
+        let slip = item.slip
+        VStack(alignment: .leading, spacing: 10) {
+            HStack(spacing: 8) {
+                Text("SZELVÉNY \(index + 1)")
+                    .font(.system(size: 10, weight: .bold))
+                    .foregroundStyle(AppTheme.tertiaryText)
+                Text(slip.theme.capitalized)
+                    .font(.system(size: 12, weight: .semibold))
+                    .foregroundStyle(AppTheme.primaryText)
+                if slip.kind == "experiment" {
+                    Text("KÍSÉRLET")
+                        .font(.system(size: 9, weight: .bold))
+                        .foregroundStyle(AppTheme.warning)
+                }
+                Spacer()
                 Text(settled ? "LEZÁRT" : "NYITOTT")
                     .font(.system(size: 9, weight: .bold))
-                    .padding(.horizontal, 6)
-                    .padding(.vertical, 3)
+                    .padding(.horizontal, 7)
+                    .padding(.vertical, 4)
                     .background(statusTint.opacity(0.16), in: Capsule())
                     .foregroundStyle(statusTint)
                     .accessibilityIdentifier("kittibot.slip.status.\(index)")
             }
             .accessibilityIdentifier("kittibot.slip.\(index)")
 
-            Text("odds \(format(item.slip.combinedOdds)) · tét \(money(item.slip.stake)) · odds \(item.status)")
-                .font(.system(size: 12))
-                .foregroundStyle(AppTheme.secondaryText)
+            HStack(spacing: 6) {
+                metricTile("KOMBINÁLT ODDS", KittiBotPresentation.num(slip.combinedOdds), "\(index).odds")
+                metricTile("TÉT", money(slip.stake), "\(index).stake")
+                metricTile("KIFIZETÉS", money(item.payout), "\(index).payout")
+                metricTile("ESÉLY", KittiBotPresentation.percent(slip.combinedProbability), "\(index).prob")
+            }
 
-            if !item.slip.experimentReason.isEmpty {
-                Text(item.slip.experimentReason)
-                    .font(.system(size: 11))
-                    .foregroundStyle(AppTheme.secondaryText)
+            ForEach(Array(slip.legs.enumerated()), id: \.element.matchId) { legIndex, leg in
+                legCard(leg, slipIndex: index, legIndex: legIndex, settlement: item.legs.first {
+                    $0.matchId == leg.matchId && $0.market == leg.market && $0.outcome == leg.outcome
+                })
+            }
+
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 6) {
+                    ForEach(Array(KittiBotPresentation.stakeSteps(
+                        slip: slip, decision: decision, minStake: 200
+                    ).enumerated()), id: \.offset) { stepIndex, step in
+                        HStack(spacing: 8) {
+                            Text("\(stepIndex + 1)")
+                                .font(.system(size: 9, weight: .bold))
+                                .foregroundStyle(AppTheme.tertiaryText)
+                                .frame(width: 14)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(step.label).font(.system(size: 10)).foregroundStyle(AppTheme.secondaryText)
+                                if let detail = step.detail {
+                                    Text(detail).font(.system(size: 9)).foregroundStyle(AppTheme.tertiaryText)
+                                }
+                            }
+                            Spacer()
+                            Text(step.value)
+                                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                                .foregroundStyle(step.label == "Végeredmény" ? AppTheme.accent : AppTheme.primaryText)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("kittibot.stake.step.\(index).\(stepIndex)")
+                    }
+                }
+                .padding(.top, 6)
+            } label: {
+                HStack(spacing: 6) {
+                    Image(systemName: "function")
+                    Text("Tét számítása: \(money(slip.stake)) → miért?")
+                        .font(.system(size: 11, weight: .semibold))
+                }
+                .foregroundStyle(AppTheme.primaryText)
+            }
+            .accessibilityIdentifier("kittibot.slip.stake.\(index)")
+
+            if !slip.experimentReason.isEmpty {
+                Text(slip.experimentReason)
+                    .font(.system(size: 10))
+                    .foregroundStyle(AppTheme.warning)
                     .accessibilityIdentifier("kittibot.experiment.\(index)")
             }
 
-            ForEach(Array(item.slip.legs.enumerated()), id: \.element.matchId) { legIndex, leg in
-                let legResult = item.legs.first {
-                    $0.matchId == leg.matchId && $0.market == leg.market && $0.outcome == leg.outcome
-                }
-                let mark = legResult.map { $0.correct ? "✓" : "✗" } ?? "·"
-                let voidNote = legResult?.resultKind == "void" ? " (érvénytelen)" : ""
-                VStack(alignment: .leading, spacing: 2) {
-                    HStack {
-                        Text("\(leg.home) – \(leg.away)")
-                        Spacer()
-                        Text("\(leg.market)/\(leg.outcome) @\(format(leg.odds))")
-                    }
-                    .accessibilityElement(children: .combine)
-                    .accessibilityLabel("\(leg.home) – \(leg.away), \(leg.market)/\(leg.outcome), odds \(format(leg.odds))")
-                    .accessibilityIdentifier("kittibot.leg.\(index).\(legIndex)")
-                    HStack(spacing: 6) {
-                        Text("p=\(percent(leg.modelProbability)) · edge=\(percent(leg.edge))")
-                        if let url = URL(string: leg.sourceUrl) {
-                            Link("Forrás megnyitása", destination: url)
-                                .font(.system(size: 10))
-                                .accessibilityLabel("Forrás megnyitása: \(leg.sourceUrl)")
-                                .accessibilityIdentifier("kittibot.leg.source.\(index).\(legIndex)")
-                        }
-                    }
-                    .font(.system(size: 10))
-                    .foregroundStyle(AppTheme.secondaryText)
-                    Text(leg.reason)
-                        .font(.system(size: 10))
-                        .foregroundStyle(AppTheme.tertiaryText)
-                        .accessibilityIdentifier("kittibot.leg.reason.\(index).\(legIndex)")
-                    if let legResult {
-                        Text("\(mark)\(voidNote) \(legResult.explanation)")
-                            .font(.system(size: 11))
-                            .foregroundStyle(legResult.correct ? AppTheme.liveGreen : AppTheme.warning)
-                            .accessibilityLabel("Láb eredménye \(mark)\(voidNote): \(legResult.explanation)")
-                    }
-                }
-                .font(.system(size: 12))
-                .foregroundStyle(AppTheme.primaryText)
-            }
-
             HStack {
-                Text("Kifizetés: \(money(item.payout))")
-                Text("·")
-                Text("Tényleges odds: \(item.effectiveOdds.map { format($0) } ?? "–")")
+                Text("Tényleges odds: \(item.effectiveOdds.map { KittiBotPresentation.num($0) } ?? "–")")
+                Spacer()
+                Text("\(slip.legs.count) láb")
             }
-            .font(.system(size: 12))
-            .foregroundStyle(AppTheme.secondaryText)
-            .accessibilityElement(children: .combine)
-            .accessibilityLabel("Kifizetés \(money(item.payout)), tényleges odds \(item.effectiveOdds.map { format($0) } ?? "nem elérhető")")
+            .font(.system(size: 10))
+            .foregroundStyle(AppTheme.tertiaryText)
             .accessibilityIdentifier("kittibot.payout.\(index)")
         }
         .padding(12)
@@ -421,6 +492,112 @@ struct KittiBotView: View {
             RoundedRectangle(cornerRadius: 8)
                 .strokeBorder(statusTint.opacity(settled ? 0.35 : 0.7), lineWidth: 1)
         )
+    }
+
+    private func metricTile(_ label: String, _ value: String, _ id: String) -> some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text(label).font(.system(size: 8)).foregroundStyle(AppTheme.tertiaryText).lineLimit(1)
+            Text(value).font(.system(size: 13, weight: .semibold)).monospacedDigit()
+                .foregroundStyle(AppTheme.primaryText).lineLimit(1)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(7)
+        .background(AppTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel("\(label): \(value)")
+        .accessibilityIdentifier("kittibot.slip.\(id)")
+    }
+
+    @ViewBuilder
+    private func legCard(_ leg: KittiBotLegDTO, slipIndex: Int, legIndex: Int,
+                         settlement: KittiBotSettlementLegDTO?) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack(spacing: 8) {
+                Image(systemName: leg.market.lowercased().contains("ou") ? "arrow.up.arrow.down" : "target")
+                    .font(.system(size: 11))
+                    .foregroundStyle(AppTheme.accent)
+                Text("\(leg.home) – \(leg.away)")
+                    .font(.system(size: 12, weight: .medium))
+                    .foregroundStyle(AppTheme.primaryText)
+                    .lineLimit(1)
+                Spacer(minLength: 4)
+                Text("@\(KittiBotPresentation.num(leg.odds))")
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(AppTheme.primaryText)
+            }
+            HStack(spacing: 6) {
+                Text(KittiBotPresentation.marketLabel(leg))
+                    .font(.system(size: 11, weight: .semibold))
+                    .foregroundStyle(AppTheme.accent)
+                Spacer()
+                Text(KittiBotPresentation.selectionSummary(leg))
+                    .font(.system(size: 9))
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .lineLimit(1)
+            }
+            edgeBar(leg.edge)
+            DisclosureGroup {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(Array(KittiBotPresentation.selectionFacts(leg.reason).enumerated()), id: \.offset) { factIndex, fact in
+                        HStack {
+                            Text(fact.label).font(.system(size: 10)).foregroundStyle(AppTheme.secondaryText)
+                            Spacer()
+                            Text(fact.value).font(.system(size: 10, weight: .medium)).monospacedDigit()
+                                .foregroundStyle(AppTheme.primaryText)
+                        }
+                        .accessibilityElement(children: .combine)
+                        .accessibilityIdentifier("kittibot.fact.\(slipIndex).\(legIndex).\(factIndex)")
+                    }
+                    if let url = URL(string: leg.sourceUrl) {
+                        Link("Forrás megnyitása", destination: url)
+                            .font(.system(size: 10))
+                            .accessibilityIdentifier("kittibot.leg.source.\(slipIndex).\(legIndex)")
+                    }
+                    Text(leg.reason)
+                        .font(.system(size: 9))
+                        .foregroundStyle(AppTheme.tertiaryText)
+                        .accessibilityIdentifier("kittibot.leg.reason.\(slipIndex).\(legIndex)")
+                }
+                .padding(.top, 4)
+            } label: {
+                Text("Miért erre a piacra?")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(AppTheme.secondaryText)
+            }
+            .accessibilityIdentifier("kittibot.leg.why.\(slipIndex).\(legIndex)")
+            if let settlement {
+                HStack(spacing: 6) {
+                    Image(systemName: settlement.correct ? "checkmark.circle.fill" : "xmark.circle.fill")
+                        .foregroundStyle(settlement.correct ? AppTheme.liveGreen : AppTheme.warning)
+                    Text(settlement.resultKind == "void" ? "érvénytelen"
+                         : (settlement.correct ? "talált" : "nem talált"))
+                        .font(.system(size: 10, weight: .semibold))
+                    Text(settlement.explanation)
+                        .font(.system(size: 10))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(2)
+                }
+                .accessibilityIdentifier("kittibot.leg.result.\(slipIndex).\(legIndex)")
+            }
+        }
+        .padding(9)
+        .background(AppTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: 6))
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier("kittibot.leg.\(slipIndex).\(legIndex)")
+    }
+
+    private func edgeBar(_ edge: Double) -> some View {
+        let strength = min(max(edge, 0) / 0.50, 1)
+        let tint = edge >= 0 ? AppTheme.liveGreen : AppTheme.warning
+        return GeometryReader { geo in
+            ZStack(alignment: .leading) {
+                Capsule().fill(AppTheme.surface).frame(height: 5)
+                Capsule().fill(tint)
+                    .frame(width: max(4, geo.size.width * strength), height: 5)
+            }
+        }
+        .frame(height: 5)
+        .accessibilityLabel("Érték: \(KittiBotPresentation.percent(edge))")
     }
 
     // MARK: - Adatbetöltés

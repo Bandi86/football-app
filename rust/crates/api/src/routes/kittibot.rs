@@ -27,6 +27,7 @@ fn empty_day(date: NaiveDate) -> BotDay {
     BotDay {
         date,
         status: "no_day".into(),
+        decision_notes: String::new(),
         portfolio: 0.0,
         day_profit: 0.0,
         drawdown: 0.0,

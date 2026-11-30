@@ -175,8 +175,13 @@ pub async fn generate_day(
     let config = crate::math::apply_measurement_safety_gate(config, model_brier, market_brier);
     let slips = select_slips(&candidates, date, portfolio, config);
     let status = if slips.is_empty() { "no_bet" } else { "ready" };
+    let brier_note = if model_brier.is_finite() && market_brier.is_finite() {
+        format!(" model_brier={:.4} market_brier={:.4}", model_brier, market_brier)
+    } else {
+        String::new()
+    };
     let notes = format!(
-        "candidates={} portfolio={:.2} last_profit={:.2} drawdown={:.3} stake_mult={:.2} max_slips={} exposure={:.2} experiment={} rule={}",
+        "candidates={} portfolio={:.2} last_profit={:.2} drawdown={:.3} stake_mult={:.2} max_slips={} exposure={:.2} experiment={} rule={}{}",
         candidates.len(),
         portfolio,
         last_profit,
@@ -185,7 +190,8 @@ pub async fn generate_day(
         config.max_slips,
         config.max_daily_exposure_pct,
         config.experiment,
-        RULE_VERSION
+        RULE_VERSION,
+        brier_note
     );
 
     let mut tx = pool.begin().await?;
@@ -486,6 +492,7 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
 struct DayRow {
     status: String,
     portfolio_before: f64,
+    notes: String,
 }
 #[derive(sqlx::FromRow)]
 struct LedgerDbRow {
@@ -542,7 +549,7 @@ struct LegDbRow {
 
 pub async fn fetch_day(pool: &PgPool, date: NaiveDate) -> Result<Option<BotDay>> {
     let day: Option<DayRow> = sqlx::query_as::<_, DayRow>(
-        "SELECT status, portfolio_before::double precision FROM kitti_bot.pick_day WHERE date=$1",
+        "SELECT status, portfolio_before::double precision, notes FROM kitti_bot.pick_day WHERE date=$1",
     )
     .bind(date)
     .fetch_optional(pool)
@@ -673,6 +680,7 @@ pub async fn fetch_day(pool: &PgPool, date: NaiveDate) -> Result<Option<BotDay>>
     Ok(Some(BotDay {
         date,
         status: day.status,
+        decision_notes: day.notes,
         portfolio,
         day_profit,
         drawdown,
