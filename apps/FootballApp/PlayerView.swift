@@ -74,33 +74,67 @@ struct PlayerView: View {
     @ViewBuilder
     private func content(_ feed: PlayerFeed) -> some View {
         ScrollView {
-            VStack(alignment: .leading, spacing: 16) {
-                VStack(alignment: .leading, spacing: 4) {
-                    Text(feed.player.name)
-                        .font(.system(size: 22, weight: .semibold))
-                        .foregroundStyle(AppTheme.primaryText)
-                        .accessibilityIdentifier("player.name")
-                    Text("Ország: \(feed.player.countryCode ?? "Nincs adat")")
-                        .font(.appText(12))
-                        .foregroundStyle(AppTheme.secondaryText)
-                        .accessibilityIdentifier("player.country")
+            VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
+                VStack(alignment: .leading, spacing: 6) {
+                    HStack(spacing: 10) {
+                        Image(systemName: "person.circle.fill")
+                            .font(.system(size: 34))
+                            .foregroundStyle(AppTheme.accent)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(feed.player.name)
+                                .font(.system(size: 22, weight: .semibold))
+                                .foregroundStyle(AppTheme.primaryText)
+                                .accessibilityIdentifier("player.name")
+                            Text(CountryDisplay.display(code: feed.player.countryCode, name: nil).name)
+                                .font(.appLabel(10))
+                                .foregroundStyle(AppTheme.secondaryText)
+                                .accessibilityIdentifier("player.country")
+                        }
+                        Spacer()
+                    }
+                    HStack(spacing: 8) {
+                        ForEach(PlayerPresentation.metrics(feed), id: \.label) { m in
+                            VStack(spacing: 2) {
+                                Text(m.value)
+                                    .font(.scoreboard(15))
+                                    .foregroundStyle(AppTheme.primaryText)
+                                Text(m.label.uppercased())
+                                    .font(.appLabel(8))
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            .frame(minWidth: 72)
+                            .padding(.vertical, 6)
+                            .background(AppTheme.surface,
+                                        in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip,
+                                                             style: .continuous))
+                        }
+                    }
+                    .accessibilityIdentifier("player.metrics")
                 }
 
-                section("Csapattagság") {
+                DetailSectionCard(
+                    title: "Csapattagság",
+                    symbol: "shirt",
+                    accessibilityID: "player.spells.card"
+                ) {
                     if feed.spells.isEmpty {
                         missing("Nincs csapattagság-adat")
                     } else {
                         ForEach(Array(feed.spells.enumerated()), id: \.offset) { _, spell in
-                            row(
-                                spell.teamName,
+                            row(spell.teamName,
                                 "\(spell.validFrom) – \(spell.validTo ?? "jelenlegi")\(spell.loan ? " · kölcsön" : "")",
-                                identifier: "player.spell"
-                            )
+                                identifier: "player.spell")
                         }
                     }
                 }
 
-                section("Fellépések") {
+                DetailSectionCard(
+                    title: "Fellépések",
+                    symbol: "calendar",
+                    note: "\(feed.appearances.count) meccs",
+                    accessibilityID: "player.appearances.card"
+                ) {
                     if feed.appearances.isEmpty {
                         missing("Nincs fellépés-adat")
                     } else {
@@ -108,29 +142,33 @@ struct PlayerView: View {
                             matchRow(
                                 "\(Self.dateFormatter.string(from: appearance.kickoffAt)) · \(appearance.competitionName ?? "Ismeretlen verseny")",
                                 "\(appearance.side ?? "?") · \(appearance.role)\(Self.ratingText(appearance.rating))",
-                                matchId: appearance.matchId,
-                                identifier: "player.appearance"
-                            )
+                                matchId: appearance.matchId, identifier: "player.appearance")
                         }
                     }
                 }
 
-                section("Meccs-statisztika") {
-                    if feed.stats.isEmpty {
+                DetailSectionCard(
+                    title: "Szezonátlag",
+                    symbol: "chart.bar.xaxis",
+                    note: "csak rögzített értékekből",
+                    accessibilityID: "player.stats.card"
+                ) {
+                    let groups = PlayerPresentation.statGroups(feed.stats)
+                    if groups.isEmpty {
                         missing("Nincs játékosstatisztika")
                     } else {
-                        ForEach(Array(feed.stats.enumerated()), id: \.offset) { _, stat in
-                            matchRow(
-                                stat.statKey,
-                                Self.valueText(stat.value),
-                                matchId: stat.matchId,
-                                identifier: "player.stat"
-                            )
+                        ForEach(groups, id: \.key) { group in
+                            row(group.key, "\(group.text) · \(group.matches) meccs",
+                                identifier: "player.stat")
                         }
                     }
                 }
 
-                section("Események") {
+                DetailSectionCard(
+                    title: "Események",
+                    symbol: "bolt",
+                    accessibilityID: "player.incidents.card"
+                ) {
                     if feed.incidents.isEmpty {
                         missing("Nincs esemény-adat")
                     } else {
@@ -138,27 +176,17 @@ struct PlayerView: View {
                             matchRow(
                                 "\(incident.minute.map { "\($0). perc" } ?? "Ismeretlen perc") · \(incident.incidentType)",
                                 [incident.playerName, incident.relatedPlayerName]
-                                    .compactMap { $0 }
-                                    .joined(separator: " ↔ "),
-                                matchId: incident.matchId,
-                                identifier: "player.incident"
-                            )
+                                    .compactMap { $0 }.joined(separator: " ↔ "),
+                                matchId: incident.matchId, identifier: "player.incident")
                         }
                     }
                 }
             }
+            .padding(AppTheme.Spacing.m)
         }
         .accessibilityIdentifier("player.content")
     }
 
-    private func section(_ title: String, @ViewBuilder content: () -> some View) -> some View {
-        VStack(alignment: .leading, spacing: 6) {
-            Text(title)
-                .font(.appLabel(9))
-                .foregroundStyle(AppTheme.secondaryText)
-            content()
-        }
-    }
 
     private func row(_ title: String, _ detail: String, identifier: String) -> some View {
         HStack {

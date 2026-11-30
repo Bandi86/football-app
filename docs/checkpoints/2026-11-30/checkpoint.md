@@ -371,6 +371,21 @@ mérés és kód).
   testCompetitionSheetSections TEST SUCCEEDED, build tiszta. Valódi macOS:
   /tmp/fb-comp-detail.png — Serie A adatlap bővített fejléccel.
 
+## S245 — játékosadatlap rendezése
+
+- [x] **Új Core PlayerPresentation** + 3 teszt: fellépések száma, átlag
+  értékelés (csak rögzített ratingekből), rögzített gólok/lapok,
+  statKey szerinti átlag meccsszámmal. Hiány „–", nem kitalált 0.
+- [x] **Játékosadatlap:** összesítő fejléc (ország magyar megnevezéssel),
+  majd négy egységes kártya: csapattagság, fellépések, szezonátlag,
+  események. A nyers statisztika-lista helyett statKey szerint
+  csoportosított átlag — kevesebb duplikáció, több információ.
+- [x] **Kapu (mért):** Core 46/46, app unit 122/122, UI-teszt
+  testSearchTeamResultOpensTheEntity TEST SUCCEEDED, build tiszta.
+- [ ] **Nem ellenőrzött:** a játékosadatlap vizuális képe — az AX-kereső
+  sheet nem nyílt meg megbízhatóan a futtató környezetben; az AX-azonosítók
+  és a UI-teszt fedik a tartalmat.
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti
