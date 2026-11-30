@@ -50,6 +50,17 @@ public struct ShadowPrediction: Equatable, Sendable {
     public let bttsYes: Double?
     public let bttsNo: Double?
 
+    public init(modelVersion: String, asOf: Date, quality: String,
+                home: Double, draw: Double, away: Double,
+                fairHome: Double?, fairDraw: Double?, fairAway: Double?,
+                over25: Double?, under25: Double?, bttsYes: Double?, bttsNo: Double?) {
+        self.modelVersion = modelVersion; self.asOf = asOf; self.quality = quality
+        self.home = home; self.draw = draw; self.away = away
+        self.fairHome = fairHome; self.fairDraw = fairDraw; self.fairAway = fairAway
+        self.over25 = over25; self.under25 = under25
+        self.bttsYes = bttsYes; self.bttsNo = bttsNo
+    }
+
     public init?(dto: PredictionResponseDTO) {
         guard let first = dto.rows.first else { return nil }
         func row(_ outcome: String) -> PredictionRowDTO? {

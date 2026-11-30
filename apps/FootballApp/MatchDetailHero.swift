@@ -83,6 +83,24 @@ struct MatchHeroHeader: View {
     /// egy hamis pontszámot.
     private var voidNote: String? { DetailPresentation.voidResultNote(status: detail.status) }
 
+    /// A lezárt meccs eredménye egy blokkban: nagy döntő szám, alatta a
+    /// félidő és — ha volt — a hosszabbítás/tizenegyesállás.
+    private var breakdown: ScoreBreakdown? {
+        let ftH = detail.homeFt.map { Int($0) }
+        let ftA = detail.awayFt.map { Int($0) }
+        let htH = detail.homeHt.map { Int($0) }
+        let htA = detail.awayHt.map { Int($0) }
+        let etH = detail.homeEt.map { Int($0) }
+        let etA = detail.awayEt.map { Int($0) }
+        let pH = detail.homePens.map { Int($0) }
+        let pA = detail.awayPens.map { Int($0) }
+        return ScoreBreakdown.make(
+            status: detail.status, homeFt: ftH, awayFt: ftA,
+            homeHt: htH, awayHt: htA, homeEt: etH, awayEt: etA,
+            homePens: pH, awayPens: pA, decidedBy: detail.decidedBy
+        )
+    }
+
     private var statusColor: Color {
         if isLive { return AppTheme.liveGreen }
         if detail.status == "postponed" || detail.status == "canceled" { return AppTheme.warning }
@@ -119,19 +137,40 @@ struct MatchHeroHeader: View {
                         .lineLimit(3)
                         .accessibilityIdentifier("\(accessibilityPrefix).hero.void")
                 }
-            } else {
-                Text(scoreText)
+            } else if let b = breakdown {
+                Text(b.finalText)
                     .font(.scoreboard(38))
                     .foregroundStyle(AppTheme.primaryText)
                     .accessibilityIdentifier("\(accessibilityPrefix).hero.score")
-                if let note = scoreNote {
-                    Text(note).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText)
-                } else {
-                    Text(statusText).font(.appLabel(10)).foregroundStyle(statusColor)
+                if let label = b.finishLabel {
+                    Text(label)
+                        .font(.system(size: 10, weight: .bold))
+                        .foregroundStyle(AppTheme.liveGreen)
                 }
+                if let half = b.halfTimeText {
+                    Text(half)
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("\(accessibilityPrefix).hero.halftime")
+                }
+                if let extra = b.extraText {
+                    Text(extra)
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.tertiaryText)
+                        .lineLimit(1)
+                        .accessibilityIdentifier("\(accessibilityPrefix).hero.extra")
+                }
+            } else {
+                Text(scoreText)
+                    .font(.scoreboard(34))
+                    .foregroundStyle(AppTheme.primaryText)
+                    .accessibilityIdentifier("\(accessibilityPrefix).hero.score")
+                Text(statusText).font(.appLabel(10)).foregroundStyle(statusColor)
             }
         }
-        .frame(minWidth: 110)
+        .frame(width: 190)
+        .fixedSize(horizontal: false, vertical: true)
     }
 
     @ViewBuilder
@@ -197,12 +236,19 @@ struct MatchHeroHeader: View {
                 StatusBadge(state: detail.gateState ?? .unknown)
             }
 
+            // Fix szélességű oldalak + rugalmas térközök: a pontszám így
+            // garantáltan a két csapat közepén marad, függetlenül a panel
+            // szélességétől (korábban a maxInfinity oldalak kinyomták).
             HStack(alignment: .center, spacing: AppTheme.Spacing.s) {
                 teamSide(name: detail.homeName, logo: detail.homeLogo,
                          id: detail.homeTeamId, isHome: true)
+                    .frame(maxWidth: 240)
+                Spacer(minLength: 4)
                 centerDisplay
+                Spacer(minLength: 4)
                 teamSide(name: detail.awayName, logo: detail.awayLogo,
                          id: detail.awayTeamId, isHome: false)
+                    .frame(maxWidth: 240)
             }
 
             HeroFormOddsStrip(
@@ -219,18 +265,21 @@ struct MatchHeroHeader: View {
                 Text(kickoffDisplay.fullText)
                     .font(.appLabel(10))
                     .foregroundStyle(AppTheme.secondaryText)
-                HStack(spacing: 6) {
-                    if let referee = detail.referee, !referee.isEmpty {
-                        metaChip("jv: \(referee)")
-                    }
-                    if let venue = detail.venue?.displayText {
-                        metaChip(venue)
+                // Chipek két sorban: a hosszú stadion/időjárás szöveg
+                // nem vágódik le a panel szélén.
+                VStack(spacing: 3) {
+                    HStack(spacing: 6) {
+                        if let referee = detail.referee, !referee.isEmpty {
+                            metaChip("jv: \(referee)")
+                        }
+                        if let venue = detail.venue?.displayText {
+                            metaChip(venue)
+                        }
                     }
                     if let weather = detail.weather?.displayText {
                         metaChip(weather)
                     }
                 }
-                .lineLimit(1)
                 if let source = DetailPresentation.sourceLabel(detail.statsSource) {
                     Text("Statisztika: \(source)")
                         .font(.appLabel(9))

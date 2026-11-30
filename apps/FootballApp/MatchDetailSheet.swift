@@ -550,6 +550,11 @@ struct MatchDetailContent: View {
         )
     }
 
+    /// Lezárt meccsnél a mérkőzés adatai a fontosak — a pre-match csak háttér.
+    private var isFinished: Bool {
+        detail.status == "finished" || detail.status == "awarded"
+    }
+
     /// A kijelzett/olvasott státusz a hero szabálya szerint.
     private var effectiveStatus: String {
         MatchCardModel.effectiveStatus(
@@ -640,29 +645,57 @@ struct MatchDetailContent: View {
                 ScrollView {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
                         detailSection(.overview) { overviewContent }
-                        if isAvailable(.events) {
-                            detailSection(.events) { eventsContent }
-                        }
-                        if isAvailable(.prematch) {
-                            detailSection(.prematch) { prematchContent }
+                        // Lezárt meccsnél a meccsen történt adatok elöl vannak;
+                        // a Pre-match a végére kerül, összecsukva.
+                        if isFinished {
+                            if isAvailable(.events) {
+                                detailSection(.events) { eventsContent }
+                            }
+                            if isAvailable(.stats) {
+                                detailSection(.stats) { statsContent }
+                            }
+                            if isAvailable(.lineups) {
+                                detailSection(.lineups) { lineupsContent }
+                            }
+                            if isAvailable(.shots) {
+                                detailSection(.shots) { shotsContent }
+                            }
                         }
                         if isAvailable(.h2h) {
                             detailSection(.h2h) { h2hContent }
-                        }
-                        if isAvailable(.stats) {
-                            detailSection(.stats) { statsContent }
-                        }
-                        if isAvailable(.lineups) {
-                            detailSection(.lineups) { lineupsContent }
-                        }
-                        if isAvailable(.shots) {
-                            detailSection(.shots) { shotsContent }
                         }
                         if isAvailable(.odds) {
                             detailSection(.odds) { oddsContent }
                         }
                         if isAvailable(.research) {
                             detailSection(.research) { researchContent }
+                        }
+                        if !isFinished {
+                            if isAvailable(.events) {
+                                detailSection(.events) { eventsContent }
+                            }
+                            if isAvailable(.shots) {
+                                detailSection(.shots) { shotsContent }
+                            }
+                            if isAvailable(.stats) {
+                                detailSection(.stats) { statsContent }
+                            }
+                            if isAvailable(.lineups) {
+                                detailSection(.lineups) { lineupsContent }
+                            }
+                        }
+                        if isAvailable(.prematch) {
+                            if isFinished {
+                                DisclosureGroup("Pre-match adatok (a meccs előtt)") {
+                                    prematchContent
+                                }
+                                .font(.appLabel(11))
+                                .foregroundStyle(AppTheme.secondaryText)
+                                .accessibilityIdentifier("\(accessibilityPrefix).prematch.disclosure")
+                                .id(Section.prematch.anchorID(prefix: accessibilityPrefix))
+                            } else {
+                                detailSection(.prematch) { prematchContent }
+                            }
                         }
                     }
                     .padding(AppTheme.Spacing.xl)
@@ -791,11 +824,14 @@ struct MatchDetailContent: View {
                 .accessibilityIdentifier("\(accessibilityPrefix).unresolved-pair")
         }
 
-        // Törölt/elhalasztott/félbeszakadt meccsnél a félidő/hosszabbítás/
-        // tizenegyes sorok sem érvényes eredményt mutatnak, ezért rejtve vannak.
-        if DetailPresentation.voidResultNote(status: detail.status) == nil,
-           detail.homeHt != nil || detail.homeEt != nil || detail.homePens != nil {
-            periodChips
+
+        if isFinished, detail.homePrematch != nil, detail.awayPrematch != nil {
+            PrematchVsActualBlock(
+                home: detail.homePrematch,
+                away: detail.awayPrematch,
+                detail: detail,
+                accessibilityPrefix: accessibilityPrefix
+            )
         }
 
         VerificationStrip(
@@ -875,17 +911,14 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var h2hContent: some View {
-        HeadToHeadSummaryBlock(
+        HeadToHeadWidget(
             summary: detail.h2hSummary,
-            accessibilityPrefix: accessibilityPrefix
+            entries: detail.headToHead ?? [],
+            homeName: detail.homeName,
+            awayName: detail.awayName,
+            accessibilityPrefix: accessibilityPrefix,
+            onSelectMatch: onSelectMatch
         )
-        if let headToHead = detail.headToHead, !headToHead.isEmpty {
-            HeadToHeadList(
-                entries: headToHead,
-                accessibilityPrefix: accessibilityPrefix,
-                onSelectMatch: onSelectMatch
-            )
-        }
         if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
             NextMatchesStrip(
                 homeName: detail.homeName,
@@ -982,6 +1015,14 @@ struct MatchDetailContent: View {
         if let markets, !markets.quotes.isEmpty {
             MarketOddsList(response: markets)
         }
+        if detail.status == "finished" || detail.status == "awarded" {
+            PredictionValidationBlock(
+                research: detail.insight?.prediction,
+                shadow: prediction,
+                detail: detail,
+                accessibilityPrefix: accessibilityPrefix
+            )
+        }
         if let prediction {
             DetailSectionCard(
                 title: "Saját predikció",
@@ -1006,34 +1047,6 @@ struct MatchDetailContent: View {
         HistoryPanel(entries: history)
     }
 
-    private var periodChips: some View {
-        HStack(spacing: AppTheme.Spacing.s) {
-            if let hh = detail.homeHt, let ah = detail.awayHt {
-                chip("Félidő", "\(hh)–\(ah)")
-            }
-            if let he = detail.homeEt, let ae = detail.awayEt {
-                chip("120'", "\(he)–\(ae)")
-            }
-            if let hp = detail.homePens, let ap = detail.awayPens {
-                chip("Büntetők", "\(hp)–\(ap)")
-            }
-            if detail.homeFt != nil {
-                chip("90'", scoreText)
-            }
-            Spacer()
-        }
-    }
-
-    private func chip(_ label: String, _ value: String) -> some View {
-        VStack(spacing: 0) {
-            Text(value).font(.scoreboard(16, weight: .semibold))
-                .foregroundStyle(AppTheme.primaryText)
-            Text(label).sectionLabel()
-        }
-        .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.vertical, 7)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip, style: .continuous))
-    }
 
     private var statRows: [(label: String, home: Double?, away: Double?, format: String)] {
         var rows: [(String, Double?, Double?, String)] = [
@@ -1226,97 +1239,6 @@ struct FormStrip: View {
         }
     }
 }
-
-/// Korábbi egymás elleni meccsek tömör listája.
-struct HeadToHeadList: View {
-    let entries: [HeadToHeadEntry]
-    let accessibilityPrefix: String
-    let onSelectMatch: (UUID) -> Void
-
-    @FocusState private var focusedMatch: UUID?
-    @State private var hoveredMatch: UUID?
-
-    private static let dayFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "hu_HU")
-        formatter.dateFormat = "yyyy. MM. dd."
-        return formatter
-    }()
-
-    var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            Text("EGYMÁS ELLEN")
-                .font(.appLabel(9))
-                .tracking(1.4)
-                .foregroundStyle(AppTheme.secondaryText)
-                .accessibilityIdentifier("\(accessibilityPrefix).h2h")
-            ForEach(entries) { entry in
-                Button {
-                    onSelectMatch(entry.matchId)
-                } label: {
-                    HStack(spacing: AppTheme.Spacing.m) {
-                        Text(Self.dayFormatter.string(from: entry.kickoffAt))
-                            .font(.appText(11))
-                            .foregroundStyle(AppTheme.tertiaryText)
-                            .frame(width: 96, alignment: .leading)
-                        Text("\(entry.homeName) – \(entry.awayName)")
-                            .font(.appText(12))
-                            .foregroundStyle(AppTheme.primaryText)
-                            .lineLimit(1)
-                        Spacer()
-                        Text(scoreText(entry))
-                            .font(.scoreboard(13, weight: .semibold))
-                            .foregroundStyle(AppTheme.primaryText)
-                        Text(entry.competitionName)
-                            .font(.appLabel(9))
-                            .foregroundStyle(AppTheme.tertiaryText)
-                            .lineLimit(1)
-                            .frame(width: 150, alignment: .trailing)
-                        Image(systemName: "chevron.right")
-                            .font(.system(size: 9, weight: .semibold))
-                            .foregroundStyle(AppTheme.tertiaryText)
-                    }
-                    .padding(.horizontal, AppTheme.Spacing.m)
-                    .padding(.vertical, 8)
-                    .frame(minHeight: 36)
-                    .background(AppTheme.surfaceElevated, in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip, style: .continuous))
-                    .overlay(
-                        RoundedRectangle(cornerRadius: AppTheme.Radius.chip, style: .continuous)
-                            .strokeBorder(
-                                focusedMatch == entry.matchId ? AppTheme.accent
-                                    : (hoveredMatch == entry.matchId ? AppTheme.hairlineStrong : Color.clear),
-                                lineWidth: focusedMatch == entry.matchId ? 2 : 1
-                            )
-                    )
-                }
-                .buttonStyle(.plain)
-                .contentShape(Rectangle())
-                .accessibilityLabel(AccessibilityLabels.headToHeadMatchLabel(entry))
-                .accessibilityIdentifier(AccessibilityLabels.headToHeadMatchIdentifier(
-                    for: entry.matchId,
-                    detailPrefix: accessibilityPrefix
-                ))
-                .focusAccessibility(focusedMatch == entry.matchId)
-                .focusable()
-                .focused($focusedMatch, equals: entry.matchId)
-                .onKeyPress(.return) {
-                    onSelectMatch(entry.matchId)
-                    return .handled
-                }
-                .onHover { hovering in hoveredMatch = hovering ? entry.matchId : nil }
-            }
-        }
-        .padding(AppTheme.Spacing.m)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.panel, style: .continuous))
-    }
-
-    private func scoreText(_ entry: HeadToHeadEntry) -> String {
-        guard let home = entry.homeGoals, let away = entry.awayGoals else { return "–" }
-        return "\(home)–\(away)"
-    }
-}
-
 
 /// A két csapat következő meccsei: ki ellen, hol és mikor.
 struct NextMatchesStrip: View {

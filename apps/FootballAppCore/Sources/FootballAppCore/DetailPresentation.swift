@@ -36,12 +36,18 @@ public enum DetailPresentation {
         }
         let candidates: [(String, (InsightSeasonStat) -> String?)] = [
             ("Helyezés", { $0.rankLabel ?? $0.position.map { "\($0)." } }),
+            ("Csoport", { $0.group }),
             ("Mérkőzés", { $0.matches.map(intText) }),
             ("Győzelem / döntetlen / vereség", {
                 guard let w = $0.wins, let d = $0.draws, let l = $0.losses else { return nil }
                 return "\(w)/\(d)/\(l)"
             }),
             ("Pontok", { $0.points.map(intText) }),
+            ("Győzelmi arány", {
+                guard let w = $0.wins, let m = $0.matches, m > 0 else { return nil }
+                return String(format: "%.0f%%", locale: Locale(identifier: "hu_HU"),
+                              Double(w) * 100.0 / Double(m))
+            }),
             ("Gólok (szerzett : kapott)", {
                 guard let gf = $0.goalsFor, let ga = $0.goalsAgainst else { return nil }
                 return "\(gf):\(ga)"

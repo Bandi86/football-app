@@ -282,6 +282,33 @@ mérés és kód).
   7,4 GB szabad; ezt a szelet nem növelte érdemben (Swift-only, Rust cache-t
   nem írtuk újra).
 
+## S238–S240 — meccsrészletező: header, adaptív rend, H2H és predikciók
+
+- [x] **Header belső rendeztettsége:** a csapatoldalak fix 240 pt-esek,
+  közöttük rugalmas térköz — a pontszám garantáltan középen marad. A meta-
+  chipek két sorba törnek, nem vágódnak le a panel szélén.
+- [x] **Félidő a headerben:** új Core ScoreBreakdown + 4 teszt — a nagy
+  döntő eredmény alatt „Félidő 1–0", hosszabbításnál a 120' állás,
+  tizenegyesnél mindhárom szám. A két külön chip eltűnt.
+- [x] **Adaptív sorrend:** lezárt meccsnél Események → Statisztika →
+  Felállás → Lövések → H2H → Odds → Research → Pre-match (összecsukva);
+  jövőbelinél a Pre-match elöl. A pre-match adatok háttérbe kerülnek,
+  ahol már van tényleges meccsadat.
+- [x] **Várakozás vs. valóság:** új Core PrematchComparison + 3 teszt és
+  PrematchVsActualBlock — az öt mecces átlag és a lezárt meccs tényleges
+  gól/xG/szöglet értéke egymás mellett, coverage-szal, hiány „–".
+- [x] **H2H egy widget:** az összesítő és a meccslista egybeolvasztva
+  HeadToHeadWidget-be, új vizuális hierarchiával; a két régi komponens törölve.
+- [x] **Predikciók utólag:** új Core PredictionValidation + 2 teszt és
+  PredictionValidationBlock — a research és a shadow modell külön sorban,
+  jelzett vs. tény értékekkel (talált / nem talált / eltérés), csak lezártnál.
+- [x] **Szezon-összehasonlítás:** csoport és győzelmi arány sorokkal bővült.
+- [x] **Kapu (mért):** Core 40/40, app unit 122/122, új UI-teszt
+  (testFinishedMatchHeaderComparisonAndH2HWidget) TEST SUCCEEDED, build
+  tiszta. Valódi macOS: /tmp/fb-s238-final.png — szimmetrikus
+  3–2 / FT / Félidő 1–0 header, két sorba rendezett meta, összehasonlító
+  blokk. A daemon új binárissal fut, health 200.
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti

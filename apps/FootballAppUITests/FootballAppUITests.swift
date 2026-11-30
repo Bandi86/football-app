@@ -670,6 +670,36 @@ final class FootballAppUITests: XCTestCase {
     /// A research időbélyeg hónapot, nem percet ír ki (`MM` ≠ `mm`).
     /// S237: a research-adatok látható kártyákban, nem egy összecsukott
     /// DisclosureGroup mögött — minden forrás egyszer, magyar címkével.
+    /// S238–S240: lezárt meccsnél a félidő a headerben, nincs külön chip,
+    /// az összehasonlítás és a H2H egy widgetben, predikciók utólag ellenőrizve.
+    func testFinishedMatchHeaderComparisonAndH2HWidget() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        card.click()
+        XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
+                      "a részletező nem nyílt meg")
+
+        XCTAssertTrue(element("match.detail.hero.score", in: app).exists, "a végeredmény hiányzik")
+        XCTAssertTrue(element("match.detail.hero.halftime", in: app).exists,
+                      "a félidő nincs a headerben")
+        XCTAssertTrue(element("match.detail.block.comparison", in: app).exists,
+                      "a várakozás vs. valóság blokk hiányzik")
+
+        let h2h = element("match.detail.section.h2h", in: app)
+        XCTAssertTrue(h2h.waitForExistence(timeout: 10), "a H2H fül hiányzik")
+        h2h.click()
+        XCTAssertTrue(element("match.detail.block.h2h", in: app).waitForExistence(timeout: 10),
+                      "az egységes H2H widget hiányzik")
+
+        let odds = element("match.detail.section.odds", in: app)
+        XCTAssertTrue(odds.exists, "az Odds fül hiányzik")
+        odds.click()
+        XCTAssertTrue(element("match.detail.block.validation", in: app).waitForExistence(timeout: 10),
+                      "a predikció-ellenőrzés hiányzik")
+    }
+
     func testResearchCardsAreVisibleWithoutExpanding() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()
