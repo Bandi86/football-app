@@ -128,6 +128,44 @@ public struct KittiBotThemeOverlapDTO: Codable, Equatable, Sendable {
     }
 }
 
+/// Egy téma összesített teljesítménye a `/v1/kittibot/stats` válaszából.
+/// A dátumokat a szerver `NaiveDate` formátumban küldi; itt szövegként tartjuk.
+public struct KittiBotThemeStatDTO: Codable, Equatable, Sendable {
+    public let theme: String
+    public let slips: Int
+    public let openSlips: Int
+    public let wins: Int
+    public let staked: Double
+    public let payout: Double
+    public let profit: Double
+
+    enum CodingKeys: String, CodingKey {
+        case theme, slips, wins, staked, payout, profit
+        case openSlips = "open_slips"
+    }
+}
+
+/// A `/v1/kittibot/rules` aktuális kockázati szabályai.
+public struct KittiBotRulesDTO: Codable, Equatable, Sendable {
+    public let ruleVersion: String
+    public let minStake: Double
+    public let maxStakePct: Double
+    public let kellyFraction: Double
+    public let minCombinedOdds: Double
+    public let maxCombinedOdds: Double
+    public let startPortfolio: Double
+
+    enum CodingKeys: String, CodingKey {
+        case ruleVersion = "rule_version"
+        case minStake = "min_stake"
+        case maxStakePct = "max_stake_pct"
+        case kellyFraction = "kelly_fraction"
+        case minCombinedOdds = "min_combined_odds"
+        case maxCombinedOdds = "max_combined_odds"
+        case startPortfolio = "start_portfolio"
+    }
+}
+
 public struct KittiBotDayDTO: Codable, Equatable, Sendable {
     public let date: String
     public let status: String

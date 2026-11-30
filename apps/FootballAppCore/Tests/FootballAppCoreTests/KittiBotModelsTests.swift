@@ -51,4 +51,38 @@ final class KittiBotModelsTests: XCTestCase {
         XCTAssertEqual(day.slips[0].slip.kind, "core")
         XCTAssertEqual(day.slips[0].slip.theme, "mixed")
     }
+
+    /// Valódi `/v1/kittibot/stats?from=…&to=…` válasz (2026-11-30 08:03 CET).
+    func testDecodesRealStatsResponse() throws {
+        let json = #"""
+        [{"theme":"mixed","slips":2,"open_slips":1,"wins":1,"staked":1000.0,
+          "payout":2257.2,"profit":1257.1999999999998}]
+        """#
+        let rows = try APIDecoding.makeDecoder().decode([KittiBotThemeStatDTO].self, from: Data(json.utf8))
+        XCTAssertEqual(rows.count, 1)
+        XCTAssertEqual(rows[0].theme, "mixed")
+        XCTAssertEqual(rows[0].slips, 2)
+        XCTAssertEqual(rows[0].openSlips, 1)
+        XCTAssertEqual(rows[0].wins, 1)
+        XCTAssertEqual(rows[0].staked, 1000)
+        XCTAssertEqual(rows[0].payout, 2257.2)
+        XCTAssertEqual(rows[0].profit, 1257.2, accuracy: 0.001)
+    }
+
+    /// Valódi `/v1/kittibot/rules` válasz (2026-11-30 08:03 CET).
+    func testDecodesRealRulesResponse() throws {
+        let json = #"""
+        {"kelly_fraction":0.2,"max_combined_odds":5.0,"max_stake_pct":0.1,
+         "min_combined_odds":3.0,"min_stake":200.0,"rule_version":"kittybot-2026-11-29.1",
+         "start_portfolio":5000.0}
+        """#
+        let rules = try APIDecoding.makeDecoder().decode(KittiBotRulesDTO.self, from: Data(json.utf8))
+        XCTAssertEqual(rules.ruleVersion, "kittybot-2026-11-29.1")
+        XCTAssertEqual(rules.kellyFraction, 0.2)
+        XCTAssertEqual(rules.minStake, 200)
+        XCTAssertEqual(rules.maxStakePct, 0.1)
+        XCTAssertEqual(rules.minCombinedOdds, 3)
+        XCTAssertEqual(rules.maxCombinedOdds, 5)
+        XCTAssertEqual(rules.startPortfolio, 5000)
+    }
 }
