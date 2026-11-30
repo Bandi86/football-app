@@ -89,10 +89,22 @@ struct TeamSheet: View {
             if !(detail.form ?? []).isEmpty || !(detail.next ?? []).isEmpty {
                 HStack(alignment: .top, spacing: AppTheme.Spacing.m) {
                     if let form = detail.form, !form.isEmpty {
-                        TeamFormCard(teamName: detail.detail.name, form: form)
+                        DetailSectionCard(
+                            title: "Forma · utolsó 5 meccs",
+                            symbol: "chart.line.uptrend.xyaxis",
+                            accessibilityID: "team.form.card"
+                        ) {
+                            TeamFormCard(teamName: detail.detail.name, form: form)
+                        }
                     }
                     if let next = detail.next, !next.isEmpty {
-                        TeamNextCard(teamName: detail.detail.name, next: next)
+                        DetailSectionCard(
+                            title: "Következő meccsek",
+                            symbol: "calendar",
+                            accessibilityID: "team.next.card"
+                        ) {
+                            TeamNextCard(teamName: detail.detail.name, next: next)
+                        }
                     }
                 }
                 .padding(AppTheme.Spacing.l)
@@ -100,11 +112,13 @@ struct TeamSheet: View {
                 Rectangle().fill(AppTheme.hairline).frame(height: 1)
             }
             if let players = detail.players, !players.isEmpty {
-                VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-                    Text("KERET · \(players.count)")
-                        .font(.appLabel(9))
-                        .tracking(1.4)
-                        .foregroundStyle(AppTheme.secondaryText)
+                DetailSectionCard(
+                    title: "Keret",
+                    symbol: "person.3",
+                    note: "\(players.count) játékos",
+                    accessibilityID: "team.squad.card"
+                ) {
+                    VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
                     ForEach(players) { player in
                         Group {
                             if let playerId = player.playerEntityId {
@@ -124,9 +138,8 @@ struct TeamSheet: View {
                         .foregroundStyle(AppTheme.primaryText)
                         .accessibilityIdentifier("team.player.\(player.sourcePlayerId)")
                     }
+                    }
                 }
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .padding(AppTheme.Spacing.l)
                 Rectangle().fill(AppTheme.hairline).frame(height: 1)
             }
             if detail.matches.isEmpty {
@@ -178,12 +191,14 @@ struct TeamSheet: View {
                 }
             }
             Spacer()
-            HStack(spacing: 8) {
-                formChip("M", "\(detail.detail.played)")
-                formChip("GY", "\(detail.detail.wins)")
-                formChip("D", "\(detail.detail.draws)")
-                formChip("V", "\(detail.detail.losses)")
-                formChip("GÓL", "\(detail.detail.goalsFor)–\(detail.detail.goalsAgainst)")
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(TeamPresentation.metrics(detail.detail), id: \.label) { m in
+                        formChip(m.label, m.value)
+                    }
+                }
+            }
+            .accessibilityIdentifier("team.metrics")
                 Button {
                     showLogoImporter = true
                 } label: {
@@ -193,7 +208,6 @@ struct TeamSheet: View {
                 .buttonStyle(.borderless)
                 .foregroundStyle(AppTheme.accent)
                 .accessibilityIdentifier("team.logo.upload")
-            }
         }
         .padding(.horizontal, 24)
         .padding(.vertical, 18)
@@ -245,10 +259,6 @@ private struct TeamFormCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            Text("FORMA · UTOLSÓ 5 MECCS")
-                .font(.appLabel(9))
-                .tracking(1.4)
-                .foregroundStyle(AppTheme.secondaryText)
             HStack(spacing: AppTheme.Spacing.s) {
                 ForEach(form) { entry in
                     Text(entry.outcome)
@@ -262,9 +272,7 @@ private struct TeamFormCard: View {
                 Spacer()
             }
         }
-        .padding(AppTheme.Spacing.m)
         .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.panel, style: .continuous))
     }
 
     private func chipColor(_ outcome: String) -> Color {
@@ -295,10 +303,6 @@ private struct TeamNextCard: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
-            Text("KÖVETKEZŐ MECCS")
-                .font(.appLabel(9))
-                .tracking(1.4)
-                .foregroundStyle(AppTheme.secondaryText)
             ForEach(next) { entry in
                 HStack(spacing: AppTheme.Spacing.s) {
                     Text(Self.formatter.string(from: entry.kickoffAt))

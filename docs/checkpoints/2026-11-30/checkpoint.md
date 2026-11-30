@@ -386,6 +386,19 @@ mérés és kód).
   sheet nem nyílt meg megbízhatóan a futtató környezetben; az AX-azonosítók
   és a UI-teszt fedik a tartalmat.
 
+## S246 — csapatadatlap profi szintre hozása
+
+- [x] **Új Core TeamPresentation** + 2 teszt: pont (3/1/0), győzelem/döntetlen/
+  vereség arány, gól/meccs, kapott gól/meccs, előjeles gólkülönbség. Hiány „–".
+- [x] **Csapatfejlék:** a hat fix szám helyett görgethető, 8 mutatós sor;
+  a logófeltöltő gomb megmaradt. Ország magyar megnevezéssel, nemzetközi
+  csapatnál „Nemzetközi".
+- [x] **Forma, következő meccsek, keret:** mindhárom egységes
+  DetailSectionCard-ba, duplikált belső címek és külön hátterek nélkül.
+- [x] **Kapu (mért):** Core 48/48, app unit 122/122, UI-teszt
+  testCompetitionTeamRowsOpenTeamSheet TEST SUCCEEDED — ez a verseny →
+  csapat → játékos navigációs láncot is ellenőrzi. Build tiszta.
+
 ## Nem ellenőrzött
 
 - **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti
