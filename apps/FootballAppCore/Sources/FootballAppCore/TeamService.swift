@@ -15,7 +15,7 @@ public struct HTTPTeamService: TeamService {
         baseURL: URL,
         readToken: String,
         session: URLSession = .shared,
-        calendar: Calendar = Calendar(identifier: .gregorian)
+        calendar: Calendar = DayBoundary.calendar
     ) {
         self.baseURL = baseURL
         self.readToken = readToken

@@ -436,7 +436,7 @@ struct HomeView: View {
     /// nap elavult `live` státusza így nem polloz örökre.
     private var liveMatchCount: Int {
         guard case .loaded(let feed) = model.state else { return 0 }
-        guard Calendar.current.isDateInToday(model.selectedDate) else { return 0 }
+        guard DayBoundary.isToday(model.selectedDate) else { return 0 }
         let now = Date()
         return feed.matches.filter { MatchFilter.live.matches($0, now: now) }.count
     }

@@ -324,7 +324,7 @@ struct OperationsView: View {
                 Text("Minden hiány").tag("")
                 ForEach(["missing_logo", "missing_odds", "open_past", "missing_result",
                          "duplicate_suspect", "identity_review", "stale_status",
-                         "source_conflict"], id: \.self) { code in
+                         "source_conflict", "result_status_conflict"], id: \.self) { code in
                     Text(OpsFormatting.issueCodeLabel(issueCode(from: code))).tag(code)
                 }
             }
@@ -484,6 +484,7 @@ struct OperationsView: View {
         case "identity_review": return .identityReview
         case "stale_status": return .staleStatus
         case "source_conflict": return .sourceConflict
+        case "result_status_conflict": return .resultStatusConflict
         default: return .other(raw)
         }
     }

@@ -566,11 +566,22 @@ struct MatchItemRow: View {
                         Text(match.timeDisplay)
                             .font(.system(size: 10, weight: .medium).monospacedDigit())
                             .foregroundStyle(AppTheme.secondaryText)
+                        if let zone = match.kickoffZoneLabel {
+                            zoneCaption(zone)
+                        }
                     }
-                    Text("FT")
-                        .font(.system(size: 12, weight: .bold))
-                        .foregroundStyle(AppTheme.primaryText)
-                        .accessibilityIdentifier("match.ft.\(match.id)")
+                    // A jelölés a végeredmény természetét követi
+                    // (FT / H.U. / BÜNTETŐK / MEGÍTÉLT) — ugyanaz a szabály,
+                    // mint a pontszám alatti megjegyzésé.
+                    if let finish = match.finishLabel {
+                        Text(finish)
+                            // A hosszabb jelölés (BÜNTETŐK, MEGÍTÉLT) kisebb
+                            // betűvel fér el a fix 76 pt-es oszlopban.
+                            .font(.system(size: finish.count > 4 ? 9.5 : 12, weight: .bold))
+                            .lineLimit(1)
+                            .foregroundStyle(AppTheme.primaryText)
+                            .accessibilityIdentifier("match.ft.\(match.id)")
+                    }
                 }
             } else if let clock {
                 HStack(spacing: 4) {
@@ -587,6 +598,9 @@ struct MatchItemRow: View {
                     .font(.system(size: 13, weight: .semibold).monospacedDigit())
                     .foregroundStyle(AppTheme.primaryText)
                     .accessibilityIdentifier("match.kickoff.\(match.id)")
+                if let zone = match.kickoffZoneLabel {
+                    zoneCaption(zone)
+                }
             } else if let note = match.kickoffNote {
                 Text(note)
                     .font(.system(size: 9.5, weight: .medium))
@@ -600,6 +614,18 @@ struct MatchItemRow: View {
             }
         }
         .frame(width: Self.kickoffWidth, alignment: .leading)
+    }
+
+    /// A kezdési idő időzóna-felirata („Budapest idő”): a kártya órája a
+    /// Budapest-nap naptárában jár, ezt ki kell mondani — ugyanúgy, ahogy a
+    /// hero és az adatlap teszi. A 76 pt-os oszlopban kicsi, zsugorodó betű.
+    private func zoneCaption(_ label: String) -> some View {
+        Text(label)
+            .font(.system(size: 8, weight: .medium))
+            .foregroundStyle(AppTheme.tertiaryText)
+            .lineLimit(1)
+            .minimumScaleFactor(0.7)
+            .accessibilityIdentifier("match.zone.\(match.id)")
     }
 
     /// Két csapatnév a címerrel. A forduló kizárólag a liga fejlécében jelenik
@@ -629,11 +655,23 @@ struct MatchItemRow: View {
     }
 
     private var scoreColumn: some View {
-        Text(match.scoreText)
-            .font(.scoreboard(19, weight: .bold))
-            .foregroundStyle(match.finalScore == nil ? AppTheme.secondaryText : AppTheme.primaryText)
-            .lineLimit(1)
-            .frame(minWidth: 56, alignment: .trailing)
+        VStack(alignment: .trailing, spacing: 1) {
+            Text(match.scoreText)
+                .font(.scoreboard(19, weight: .bold))
+                .foregroundStyle(match.finalScore == nil ? AppTheme.secondaryText : AppTheme.primaryText)
+                .lineLimit(1)
+            if let note = match.scoreNote {
+                Text(note)
+                    .font(.appLabel(8))
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .lineLimit(1)
+                    .minimumScaleFactor(0.8)
+                    .accessibilityIdentifier("match.score-note.\(match.id)")
+            }
+        }
+        .frame(minWidth: 56, alignment: .trailing)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(match.scoreDisplay?.accessibilityText ?? match.scoreText)
     }
 
     /// Csak az 1X2 három pillje; BTTS, 2,5 és a piacok a részletes nézetben.

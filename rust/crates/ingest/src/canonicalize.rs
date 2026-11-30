@@ -246,13 +246,10 @@ impl Canonicalizer {
             }
             match team.id {
                 // Fixture-út: az id-hint kanonikus; a seed-ref a demóhoz tartozik.
-                Some(_) => {
+                Some(team_id) => {
                     let team_country = team_country_id(&mut tx, team, country_id).await?;
                     upsert_team(&mut tx, team, team_country, day.source_code.as_str()).await?;
-                    team_ids.insert(
-                        team.source_entity_id.clone(),
-                        team.id.expect("hint jelen van"),
-                    );
+                    team_ids.insert(team.source_entity_id.clone(), team_id);
                 }
                 // Élő út: a fail-closed linker oldja fel; nem egzakt → kimarad.
                 None => {
@@ -596,6 +593,24 @@ impl Canonicalizer {
                     .await?;
             }
 
+            // S236: a híd/név-variáns út eddig csak a státuszt írta, ezért egy
+            // helyőrző 00:00Z `exact` sor `exact` maradt, miközben minden
+            // linkelt obszerváció `date_only`-t mond. A pontosságot monoton
+            // módon rontjuk: csak a 00:00Z placeholdert és csak exact→date_only
+            // irányban; valódi időt nem írunk felül.
+            if !link.writes_canonical() && fixture_match.kickoff_precision == "date_only" {
+                sqlx::query(
+                    "UPDATE core.match
+                     SET kickoff_precision = 'date_only', updated_at = now()
+                     WHERE id = $1
+                       AND kickoff_precision = 'exact'
+                       AND (kickoff_at AT TIME ZONE 'UTC')::time = '00:00:00'",
+                )
+                .bind(match_id)
+                .execute(&mut *tx)
+                .await?;
+            }
+
             // S37b: meccs-szintű forrás-híd (eddig csak csapat-szintű volt).
             // Név-variáns linknél alacsonyabb bizalmi szint, hogy a
             // későbbi audit lássa, nem ID-egyezés hozta létre.
@@ -626,6 +641,7 @@ impl Canonicalizer {
                 away_et: r.away_et,
                 home_pens: r.home_pens,
                 away_pens: r.away_pens,
+                validity: football_domain::StoredResultValidity::Valid,
             });
 
             // S90: az eredmény csak konzisztens státusz mellett írható. A
@@ -1167,8 +1183,10 @@ async fn inferred_team_country_code(
     .fetch_all(&mut **tx)
     .await?;
     let unique: std::collections::BTreeSet<String> = codes.into_iter().collect();
-    if unique.len() == 1 {
-        return Ok(unique.into_iter().next().expect("egyetlen elem"));
+    if unique.len() == 1
+        && let Some(code) = unique.into_iter().next()
+    {
+        return Ok(code);
     }
     Ok(canonical)
 }

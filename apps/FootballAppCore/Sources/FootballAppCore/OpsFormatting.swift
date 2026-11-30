@@ -21,6 +21,7 @@ public enum OpsFormatting {
         case .identityReview: return "Identitás-review"
         case .staleStatus: return "Elavult státusz"
         case .sourceConflict: return "Forrásütközés"
+        case .resultStatusConflict: return "Állapot–eredmény ellentmondás"
         case .other(let raw): return raw.isEmpty ? "Egyéb hiány" : "Egyéb hiány: \(raw)"
         }
     }
@@ -69,17 +70,11 @@ public enum OpsFormatting {
         timestampFormatter.string(from: date)
     }
 
-    private static let dateKeyFormatter: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        formatter.timeZone = .current
-        return formatter
-    }()
-
     /// A `/v1/ops/summary?date=` és a DTO `date` mezőjének közös kulcsa.
+    /// Az API a napot Europe/Budapest szerint értelmezi, ezért itt sem a gép
+    /// időzónája dönt.
     public static func dateKey(_ date: Date) -> String {
-        dateKeyFormatter.string(from: date)
+        DayBoundary.dateKey(for: date)
     }
 
     /// Az összefoglaló dátumválasztója: a mai nap és az előző hat nap,
@@ -88,7 +83,7 @@ public enum OpsFormatting {
         from date: Date = Date(),
         count: Int = 7
     ) -> [(key: String, label: String)] {
-        let calendar = Calendar.current
+        let calendar = DayBoundary.calendar
         return (0..<max(1, count)).map { offset in
             let day = calendar.date(byAdding: .day, value: -offset, to: date) ?? date
             let label = offset == 0 ? "Mai nap" : offset == 1 ? "Előző nap" : "\(offset) napja"

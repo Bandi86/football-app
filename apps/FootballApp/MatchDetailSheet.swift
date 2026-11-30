@@ -532,31 +532,47 @@ struct MatchDetailContent: View {
     let onSelectCompetition: (UUID, String) -> Void
     let onSelectPlayer: (UUID) -> Void
 
-    private static let kickoff: DateFormatter = {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "hu_HU")
-        formatter.dateFormat = "yyyy. MMMM d., EEEE HH:mm"
-        return formatter
-    }()
+    /// A kezdés egységes megjelenítése: `date_only` esetén nincs hamis óra.
+    private var kickoffDisplay: DetailPresentation.KickoffDisplay {
+        DetailPresentation.kickoffDisplay(
+            precision: detail.kickoffPrecision,
+            kickoffAt: detail.kickoffAt
+        )
+    }
 
+    /// Ugyanaz az elavultsági szabály, mint a napi kártyán: a 6 óránál
+    /// régebbi `live` sor nem számít élőnek.
     private var isLive: Bool {
-        ["live", "halftime"].contains(detail.status)
+        MatchCardModel.isLiveNow(
+            status: detail.status,
+            kickoffAt: detail.kickoffAt,
+            now: Date()
+        )
     }
 
-    private var scoreText: String {
-        guard let home = detail.homeFt ?? detail.homeEt, let away = detail.awayFt ?? detail.awayEt else {
-            return "–"
-        }
-        return "\(home) – \(away)"
+    /// A kijelzett/olvasott státusz a hero szabálya szerint.
+    private var effectiveStatus: String {
+        MatchCardModel.effectiveStatus(
+            status: detail.status,
+            kickoffAt: detail.kickoffAt,
+            now: Date()
+        )
     }
 
-    private var scoreNote: String? {
-        switch detail.decidedBy {
-        case "et": return "hosszabbítás után"
-        case "pens": return "büntetők után"
-        default: return nil
-        }
+    /// A hero eredménye ugyanabból a szabályból jön, mint a kártyáé: a
+    /// hosszabbításos meccsnél nem esik vissza a rendes játékidőre, és a
+    /// jelzés a megjelenített számhoz tartozik.
+    private var scoreDisplay: ScoreDisplay? {
+        ScoreDisplay(
+            homeFt: detail.homeFt, awayFt: detail.awayFt,
+            homeEt: detail.homeEt, awayEt: detail.awayEt,
+            homePens: detail.homePens, awayPens: detail.awayPens
+        )
     }
+
+    private var scoreText: String { scoreDisplay?.text ?? "–" }
+
+    private var scoreNote: String? { scoreDisplay?.note }
 
     private var hasStats: Bool {
         let counters: [Int?] = [
@@ -775,7 +791,10 @@ struct MatchDetailContent: View {
                 .accessibilityIdentifier("\(accessibilityPrefix).unresolved-pair")
         }
 
-        if detail.homeHt != nil || detail.homeEt != nil || detail.homePens != nil {
+        // Törölt/elhalasztott/félbeszakadt meccsnél a félidő/hosszabbítás/
+        // tizenegyes sorok sem érvényes eredményt mutatnak, ezért rejtve vannak.
+        if DetailPresentation.voidResultNote(status: detail.status) == nil,
+           detail.homeHt != nil || detail.homeEt != nil || detail.homePens != nil {
             periodChips
         }
 
@@ -795,8 +814,8 @@ struct MatchDetailContent: View {
                     preview: detail.insight?.previewHu,
                     competition: detail.competitionName,
                     round: detail.roundLabel,
-                    kickoff: Self.kickoff.string(from: detail.kickoffAt),
-                    status: MatchRowView.statusLabel(for: detail.status),
+                    kickoff: kickoffDisplay.fullText,
+                    status: MatchRowView.statusLabel(for: effectiveStatus),
                     accessibilityPrefix: accessibilityPrefix
                 )
             }
@@ -1023,9 +1042,7 @@ struct MatchDetailContent: View {
             }
             // A `date_only` sorok kickoffAt-je csak ingest-placeholder;
             // óraként olvasni félrevezető, még a „(csak dátum)" toldalékkal is.
-            gridRow("Időpont", detail.kickoffPrecision == "date_only"
-                    ? "időpont egyeztetés alatt (csak dátum ismert)"
-                    : Self.kickoff.string(from: detail.kickoffAt))
+            gridRow("Időpont", kickoffDisplay.gridText)
             if let round = detail.roundLabel {
                 gridRow("Forduló", MatchCardModel.roundText(for: round) ?? round)
             }
@@ -1036,7 +1053,7 @@ struct MatchDetailContent: View {
             if let weather = detail.weather, let weatherText = weather.displayText {
                 gridRow("Időjárás", weatherText)
             }
-            if let source = detail.statsSource {
+            if let source = DetailPresentation.sourceLabel(detail.statsSource) {
                 gridRow("Statisztika forrása", source)
             }
         }

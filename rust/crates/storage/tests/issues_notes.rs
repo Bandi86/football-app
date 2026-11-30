@@ -373,3 +373,207 @@ async fn history_merges_audit_events_and_selected_provenance() {
             == 1
     );
 }
+
+#[tokio::test]
+async fn detector_reports_result_on_a_canceled_match() {
+    let pool = test_pool().await;
+    let (match_id, _) = seed_min_match(&pool).await;
+    sqlx::query("UPDATE core.match SET status = 'canceled' WHERE id = $1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1, 2, 1)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO ops.publish_gate
+          (id, match_id, publish_date, state, rule_set_version, evaluated_at)
+         VALUES ($1, $2, '2026-11-14', 'provisional_publish', '1.0', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let detected = detect::detect_day(&pool, NaiveDate::from_ymd_opt(2026, 11, 14).unwrap())
+        .await
+        .unwrap();
+    let issue = detected
+        .iter()
+        .find(|d| d.subject_id == match_id && d.code == IssueCode::ResultStatusConflict)
+        .expect("törölt meccs góllal: result_status_conflict jel");
+    assert_eq!(issue.severity, IssueSeverity::Hard);
+    assert_eq!(issue.detail["status"], "canceled");
+    assert_eq!(issue.detail["has_result"], true);
+}
+
+#[tokio::test]
+async fn detector_reports_a_finished_match_with_a_future_kickoff() {
+    let pool = test_pool().await;
+    let (match_id, _) = seed_min_match(&pool).await;
+    sqlx::query(
+        "UPDATE core.match
+            SET status = 'finished', kickoff_at = now() + interval '6 hours'
+          WHERE id = $1",
+    )
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1, 1, 0)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO ops.publish_gate
+          (id, match_id, publish_date, state, rule_set_version, evaluated_at)
+         VALUES ($1, $2, '2026-11-14', 'provisional_publish', '1.0', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let detected = detect::detect_day(&pool, NaiveDate::from_ymd_opt(2026, 11, 14).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        detected
+            .iter()
+            .any(|d| d.subject_id == match_id && d.code == IssueCode::ResultStatusConflict),
+        "jövőbeli kezdésű finished: result_status_conflict jel"
+    );
+    assert!(
+        !detected
+            .iter()
+            .any(|d| d.subject_id == match_id && d.code == IssueCode::MissingResult),
+        "van eredmény, ezért nem missing_result"
+    );
+}
+
+/// A detektor és a verifikációs szabály ugyanazt az „eredmény van” fogalmat
+/// használja: nem a `core.match_result` sor létezését, hanem a gólértéket.
+/// Egy üres eredmény-sor (puszta sor) nem tüzelhet.
+#[tokio::test]
+async fn detector_ignores_an_empty_result_row() {
+    let pool = test_pool().await;
+    let (match_id, _) = seed_min_match(&pool).await;
+    sqlx::query("UPDATE core.match SET status = 'canceled' WHERE id = $1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id) VALUES ($1)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO ops.publish_gate
+          (id, match_id, publish_date, state, rule_set_version, evaluated_at)
+         VALUES ($1, $2, '2026-11-14', 'provisional_publish', '1.0', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let detected = detect::detect_day(&pool, NaiveDate::from_ymd_opt(2026, 11, 14).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !detected
+            .iter()
+            .any(|d| d.subject_id == match_id && d.code == IssueCode::ResultStatusConflict),
+        "üres eredmény-sor nem eredmény: nincs result_status_conflict"
+    );
+}
+
+/// A `void` érvényességű sor gólszámai nem eredményként értelmezhetők, ezért
+/// törölt meccsnél sem hamis jel.
+#[tokio::test]
+async fn detector_respects_a_void_result() {
+    let pool = test_pool().await;
+    let (match_id, _) = seed_min_match(&pool).await;
+    sqlx::query("UPDATE core.match SET status = 'canceled' WHERE id = $1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.match_result (match_id, home_ft, away_ft, validity)
+         VALUES ($1, 1, 1, 'void')",
+    )
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO ops.publish_gate
+          (id, match_id, publish_date, state, rule_set_version, evaluated_at)
+         VALUES ($1, $2, '2026-11-14', 'provisional_publish', '1.0', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let detected = detect::detect_day(&pool, NaiveDate::from_ymd_opt(2026, 11, 14).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !detected
+            .iter()
+            .any(|d| d.subject_id == match_id && d.code == IssueCode::ResultStatusConflict),
+        "semmisített (void) sor nem eredmény"
+    );
+}
+
+/// A félbeszakadt meccs megmaradt részeredménye (`validity = 'abandoned'`)
+/// nem végleges eredmény, ezért nem ad hamis `result_status_conflict` jelet.
+#[tokio::test]
+async fn detector_respects_an_abandoned_result() {
+    let pool = test_pool().await;
+    let (match_id, _) = seed_min_match(&pool).await;
+    sqlx::query("UPDATE core.match SET status = 'abandoned' WHERE id = $1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.match_result (match_id, home_ft, away_ft, validity)
+         VALUES ($1, 1, 1, 'abandoned')",
+    )
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO ops.publish_gate
+          (id, match_id, publish_date, state, rule_set_version, evaluated_at)
+         VALUES ($1, $2, '2026-11-14', 'provisional_publish', '1.0', now())",
+    )
+    .bind(Uuid::now_v7())
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let detected = detect::detect_day(&pool, NaiveDate::from_ymd_opt(2026, 11, 14).unwrap())
+        .await
+        .unwrap();
+    assert!(
+        !detected
+            .iter()
+            .any(|d| d.subject_id == match_id && d.code == IssueCode::ResultStatusConflict),
+        "félbeszakadt (abandoned) sor nem végleges eredmény"
+    );
+}

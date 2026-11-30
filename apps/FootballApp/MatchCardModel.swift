@@ -151,7 +151,19 @@ struct MatchCardModel: Identifiable {
     }
 
     /// A kártya eredmény-oszlopa: hiányzó eredménynél „–", soha nem 0–0.
-    var scoreText: String { finalScore?.text ?? "–" }
+    /// Hosszabbításnál a 120. perc állása látszik, „hosszabbítás után” jelzéssel.
+    var scoreDisplay: ScoreDisplay? {
+        ScoreDisplay(
+            homeFt: homeScore, awayFt: awayScore,
+            homeEt: homeEt, awayEt: awayEt,
+            homePens: homePens, awayPens: awayPens
+        )
+    }
+
+    var scoreText: String { scoreDisplay?.text ?? "–" }
+
+    /// A szám melletti jelzés (`nil` rendes játékidőnél).
+    var scoreNote: String? { scoreDisplay?.note }
 
     /// Ténylegesen élő: a státusz élő/félidős, és a kezdés óta legfeljebb
     /// `liveWindow` telt el. Az ennél régebbi „élő" sor a backend elavult
@@ -214,8 +226,25 @@ struct MatchCardModel: Identifiable {
             return clock.text == "HT" ? "FÉLIDŐ" : "ÉLŐ"
         }
         if Self.isLiveNow(status: status, kickoffAt: kickoffAt, now: now) { return "ÉLŐ" }
-        if isFinished { return "FT" }
+        if isFinished { return finishLabel }
         return nil
+    }
+
+    /// A kezdés-oszlop jelölése a végeredmény természete szerint (`nil`, ha a
+    /// meccs nem lezárt). Ugyanaz a `ScoreDisplay` dönti el, mint a kijelzett
+    /// számot: hosszabbításnál „H.U.”, büntetőknél „BÜNTETŐK”, megítélt
+    /// meccsnél „MEGÍTÉLT”, egyébként „FT”.
+    var finishLabel: String? {
+        ScoreDisplay.finishLabel(
+            status: status,
+            display: scoreDisplay,
+            decidedBy: ManualEditRules.decidedBy(
+                status: status,
+                homeFt: homeScore, awayFt: awayScore,
+                homeEt: homeEt, awayEt: awayEt,
+                homePens: homePens, awayPens: awayPens
+            )
+        )
     }
 
     /// Az élő minutaszám; csak ténylegesen élő meccsnél jelenik meg.
@@ -260,8 +289,15 @@ struct MatchCardModel: Identifiable {
         if let clock = clock(at: now) {
             return clock.text == "HT" ? "halftime" : "live"
         }
+        return Self.effectiveStatus(status: status, kickoffAt: kickoffAt, now: now)
+    }
+
+    /// A nyers státusz kijelzési értéke: a lejárt `live`/`halftime` sor
+    /// `result_pending`, minden más változatlan. A kártya, a hero és az
+    /// adatlap közösen használja, hogy ne legyen három külön szabály.
+    static func effectiveStatus(status: String, kickoffAt: Date, now: Date) -> String {
         if ["live", "halftime"].contains(status),
-           !Self.isLiveNow(status: status, kickoffAt: kickoffAt, now: now) {
+           !isLiveNow(status: status, kickoffAt: kickoffAt, now: now) {
             return "result_pending"
         }
         return status
@@ -275,6 +311,11 @@ struct MatchCardModel: Identifiable {
 
     /// A kezdés-oszlop második sora, ha nincs pontos idő.
     var kickoffNote: String? { hasExactKickoff ? nil : "időpont egyeztetés alatt" }
+
+    /// A kártya órájának időzóna-felirata („Budapest idő”) — ugyanaz a
+    /// megnevezés, mint a hero és az adatlap „Időpont” sora. `date_only`
+    /// kezdésnél nincs óra, ezért nincs felirat sem.
+    var kickoffZoneLabel: String? { hasExactKickoff ? DayBoundary.kickoffZoneLabel : nil }
 
     /// A nyers fordulócímke egységesített kulcsa: ékezet- és kis/nagybetű-
     /// független, trimmelt alak. `nil`, ha nincs használható címke.
@@ -355,28 +396,17 @@ struct MatchCardModel: Identifiable {
 
     // MARK: - Kezdés formázása
 
-    private static func makeFormatter(_ dateFormat: String, timeZone: TimeZone) -> DateFormatter {
-        let formatter = DateFormatter()
-        formatter.locale = Locale(identifier: "hu_HU")
-        formatter.timeZone = timeZone
-        formatter.dateFormat = dateFormat
-        return formatter
+    /// Magyar rövid dátum (pl. „nov. 20.”) a **DayBoundary** naptárában: a
+    /// kártya dátuma ugyanahhoz a Budapest-naphoz tartozik, mint a lista
+    /// csoportfejléce — nem budapesti gépen sem csúszik el a nap.
+    static func dayLabel(for kickoffAt: Date, timeZone: TimeZone = DayBoundary.timeZone) -> String {
+        DayBoundary.shortDayLabel(for: kickoffAt, timeZone: timeZone)
     }
 
-    private static let dayFormatter = makeFormatter("MMM d.", timeZone: .current)
-    private static let timeFormatter = makeFormatter("HH:mm", timeZone: .current)
-
-    /// Magyar rövid dátum (pl. „nov. 20."); a `timeZone` a tesztelhetőség miatt
-    /// paraméter, az app az aktuális időzónát használja.
-    static func dayLabel(for kickoffAt: Date, timeZone: TimeZone = .current) -> String {
-        if timeZone == .current { return dayFormatter.string(from: kickoffAt) }
-        return makeFormatter("MMM d.", timeZone: timeZone).string(from: kickoffAt)
-    }
-
-    /// Helyi kezdési idő „HH:mm" formában, monospaced megjelenítéshez.
-    static func timeLabel(for kickoffAt: Date, timeZone: TimeZone = .current) -> String {
-        if timeZone == .current { return timeFormatter.string(from: kickoffAt) }
-        return makeFormatter("HH:mm", timeZone: timeZone).string(from: kickoffAt)
+    /// Kezdési idő „HH:mm" formában, ugyanabban a naptárban, mint a
+    /// `dayLabel` — a nap és az óra ne mondhasson ellent egymásnak.
+    static func timeLabel(for kickoffAt: Date, timeZone: TimeZone = DayBoundary.timeZone) -> String {
+        DayBoundary.clockLabel(for: kickoffAt, timeZone: timeZone)
     }
 
     static func from(_ match: DayMatch) -> MatchCardModel {

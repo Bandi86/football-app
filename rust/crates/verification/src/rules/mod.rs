@@ -82,6 +82,19 @@ impl VerificationRule for ResultConsistencyRule {
     }
 }
 
+/// Állapot–eredmény invariáns: lezárt meccs nem kezdődhet a jövőben, nem
+/// lezárt meccshez pedig nem tartozhat eredmény. A részletes szabály a
+/// domainben van, hogy a detektor és a kliens ugyanazt a definíciót lássa.
+pub struct ResultStatusInvariantRule;
+impl VerificationRule for ResultStatusInvariantRule {
+    fn key(&self) -> &'static str {
+        "RESULT_STATUS_INVARIANT"
+    }
+    fn evaluate(&self, c: &VerificationContext<'_>) -> Vec<Finding> {
+        football_domain::result_status_findings(c.snapshot, Utc::now())
+    }
+}
+
 pub struct MaterialConflictRule;
 impl VerificationRule for MaterialConflictRule {
     fn key(&self) -> &'static str {
@@ -286,6 +299,7 @@ pub fn default_rules() -> Vec<Box<dyn VerificationRule>> {
         Box::new(DuplicateNaturalKeyRule),
         Box::new(KickoffValidRule),
         Box::new(ResultConsistencyRule),
+        Box::new(ResultStatusInvariantRule),
         Box::new(MaterialConflictRule),
         Box::new(TrustLevelRule),
         Box::new(SameTeamBothSidesRule),

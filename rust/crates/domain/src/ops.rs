@@ -68,6 +68,7 @@ impl IssueCode {
             Self::IdentityReview => "Identitás-review",
             Self::StaleStatus => "Elavult státusz",
             Self::SourceConflict => "Forrásütközés",
+            Self::ResultStatusConflict => "Állapot–eredmény ellentmondás",
         }
     }
 }
@@ -85,6 +86,9 @@ pub enum IssueCode {
     IdentityReview,
     StaleStatus,
     SourceConflict,
+    /// Az állapot és az eredmény ellentmond egymásnak: lezárt meccs jövőbeli
+    /// kezdéssel, vagy nem lezárt (pl. törölt) meccshez rögzített gólok.
+    ResultStatusConflict,
 }
 
 impl IssueCode {
@@ -98,6 +102,7 @@ impl IssueCode {
             Self::IdentityReview => "identity_review",
             Self::StaleStatus => "stale_status",
             Self::SourceConflict => "source_conflict",
+            Self::ResultStatusConflict => "result_status_conflict",
         }
     }
 
@@ -111,6 +116,7 @@ impl IssueCode {
             "identity_review" => Some(Self::IdentityReview),
             "stale_status" => Some(Self::StaleStatus),
             "source_conflict" => Some(Self::SourceConflict),
+            "result_status_conflict" => Some(Self::ResultStatusConflict),
             _ => None,
         }
     }
@@ -247,6 +253,7 @@ mod tests {
             IssueCode::IdentityReview,
             IssueCode::StaleStatus,
             IssueCode::SourceConflict,
+            IssueCode::ResultStatusConflict,
         ] {
             assert_eq!(IssueCode::parse(code.as_db_str()), Some(code));
         }

@@ -448,6 +448,11 @@
   "home_prematch": {
     "matches": 5,
     "with_stats": 4,
+    "xg_matches": 4,
+    "shots_matches": 4,
+    "corners_matches": 4,
+    "cards_matches": 4,
+    "fouls_matches": 4,
     "goals_for": 10,
     "goals_against": 6,
     "goals_for_avg": 2.0,
@@ -472,6 +477,11 @@
   "away_prematch": {
     "matches": 5,
     "with_stats": 4,
+    "xg_matches": 4,
+    "shots_matches": 4,
+    "corners_matches": 4,
+    "cards_matches": 4,
+    "fouls_matches": 4,
     "goals_for": 8,
     "goals_against": 7,
     "goals_for_avg": 1.6,

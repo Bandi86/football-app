@@ -1,9 +1,67 @@
 use sqlx::{PgPool, postgres::PgPoolOptions};
 use uuid::Uuid;
 
+/// A repo `.env`-jéből olvas egy kulcsot, ha a folyamat környezetében nincs.
+/// Így a dokumentált `cargo test --workspace` friss shellben is működik,
+/// anélkül hogy a `.env`-et minden hívónak exportálnia kellene. Csak a
+/// teszt-támogatás olvassa; production kód nem függ tőle.
+fn local_env_value(key: &str) -> Option<String> {
+    if let Ok(value) = std::env::var(key) {
+        return Some(value);
+    }
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("../../../.env");
+    let text = std::fs::read_to_string(path).ok()?;
+    text.lines().find_map(|line| {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            return None;
+        }
+        let (name, value) = line.split_once('=')?;
+        (name.trim() == key).then(|| {
+            value
+                .trim()
+                .trim_matches(|c| c == '"' || c == '\'')
+                .to_string()
+        })
+    })
+}
+
+/// A teszt-DB-t használó folyamatok sorosítása. A cargo a különböző
+/// teszt-binárisokat párhuzamosan futtathatja, és mindegyik `test_pool()`-ja
+/// `TRUNCATE`-ol; advisory lock nélkül az egyik folyamat kihúzza a másik alól
+/// az adatot (RowNotFound, lock timeout). A lock a folyamat kilépéséig marad.
+static TEST_DB_LOCK: std::sync::OnceLock<std::sync::Mutex<Option<sqlx::PgConnection>>> =
+    std::sync::OnceLock::new();
+const TEST_DB_ADVISORY_LOCK: i64 = 0x0066_622d_7465_7374;
+
+async fn serialize_test_db(url: &str) {
+    let cell = TEST_DB_LOCK.get_or_init(|| std::sync::Mutex::new(None));
+    if cell
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .is_some()
+    {
+        return;
+    }
+    use sqlx::Connection;
+    let mut conn = sqlx::PgConnection::connect(url)
+        .await
+        .expect("teszt-DB lock kapcsolat");
+    sqlx::query("SELECT pg_advisory_lock($1)")
+        .bind(TEST_DB_ADVISORY_LOCK)
+        .execute(&mut conn)
+        .await
+        .expect("teszt-DB lock");
+    let mut slot = cell.lock().unwrap_or_else(|poisoned| poisoned.into_inner());
+    if slot.is_none() {
+        *slot = Some(conn);
+    }
+}
+
 pub async fn test_pool() -> PgPool {
-    let url = std::env::var("TEST_DATABASE_URL")
-        .expect("TEST_DATABASE_URL kötelező az integrációs tesztekhez");
+    let url = local_env_value("TEST_DATABASE_URL")
+        .expect("TEST_DATABASE_URL kötelező az integrációs tesztekhez (környezet vagy repo .env)");
+    serialize_test_db(&url).await;
     let pool = PgPoolOptions::new()
         .max_connections(2)
         .connect(&url)
@@ -47,6 +105,7 @@ pub async fn test_pool() -> PgPool {
          (gen_random_uuid(), 'EXACT_IDENTITY', '1.0', 'blocker', true, 'Identitás'),
          (gen_random_uuid(), 'DUPLICATE_NATURAL_KEY', '1.0', 'blocker', true, 'Duplikátum'),
          (gen_random_uuid(), 'MATCH_RESULT_CONSISTENT', '1.0', 'blocker', true, 'Eredmény'),
+         (gen_random_uuid(), 'RESULT_STATUS_INVARIANT', '1.0', 'blocker', true, 'Állapot–eredmény'),
          (gen_random_uuid(), 'MATERIAL_SOURCE_CONFLICT', '1.0', 'blocker', true, 'Konfliktus')
          ON CONFLICT (rule_key) DO NOTHING",
     )

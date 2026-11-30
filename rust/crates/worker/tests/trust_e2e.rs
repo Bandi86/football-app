@@ -98,9 +98,22 @@ fn base_fixture(now: DateTime<Utc>) -> FixtureSource {
         .join("../../../tests/fixtures/worker/demo_day.json");
     let text = std::fs::read_to_string(&source).expect("golden fixture olvasása");
     let today = now.date_naive().to_string();
+    // A lezárt meccs kezdése a fixture-ben a "most"-hoz képest a múltban van,
+    // különben a `RESULT_STATUS_INVARIANT` szabály (lezárt meccs jövőbeli
+    // kezdéssel) blokkolná a publikációt — ez a fixture hibája lenne, nem a
+    // szabályé.
+    let finished_kickoff = (now - chrono::Duration::hours(2))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    // A tükrözött pár 1 óra eltéréssel (a dedupe sweep ezt várja), ezért a
+    // másik tag is a múltban van.
+    let mirror_kickoff = (now - chrono::Duration::hours(1))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
     let rewritten = text
-        .replace("2026-11-12", &today)
-        .replace("T22:30:00Z", "T16:00:00Z");
+        .replace("2026-11-12T17:00:00Z", &mirror_kickoff)
+        .replace("2026-11-12T22:30:00Z", &finished_kickoff)
+        .replace("2026-11-12", &today);
     let mut fixture: FixtureSource =
         serde_json::from_str(&rewritten).expect("golden fixture értelmezése");
     for m in &mut fixture.matches {
@@ -238,7 +251,7 @@ async fn demo_two_medium_sources_verified_with_verified_odds() {
     assert_eq!(
         count(
             &pool,
-            "SELECT count(*) FROM ops.publish_gate WHERE rule_set_version='verification-1.3'"
+            "SELECT count(*) FROM ops.publish_gate WHERE rule_set_version='verification-1.4'"
         )
         .await,
         1

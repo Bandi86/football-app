@@ -149,11 +149,7 @@ pub async fn generate_jobs(
                     // egyenlő sávra osztjuk; sávonként egy forrás-szintű job,
                     // a sáv kezdetére ütemezve. A jövőbeli sávok a due_at-ig
                     // pending-ben várnak, a claim csak az esedékeset viszi.
-                    let midnight = now
-                        .date_naive()
-                        .and_hms_opt(0, 0, 0)
-                        .expect("éjfél mindig létezik")
-                        .and_utc();
+                    let midnight = now.date_naive().and_time(chrono::NaiveTime::MIN).and_utc();
                     let slots = (DAILY_INTERVAL_MINUTES / interval) as usize;
                     for slot in 0..slots {
                         inserted += repo::insert_job_counted(

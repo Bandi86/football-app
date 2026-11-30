@@ -116,7 +116,11 @@ impl OpenFootAdapter {
                 international: false,
             };
         }
-        let registry = self.registry.lock().expect("registry lock");
+        // A registry csak cache: mérgezett locknál is olvasható a benne lévő adat.
+        let registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         if let Some(meta) = registry.get(competition_id) {
             return meta.clone();
         }
@@ -191,7 +195,11 @@ impl OpenFootAdapter {
             .get("data")
             .and_then(|d| d.as_array())
             .ok_or_else(|| ParseError::SchemaDrift("hiányzó registry data tömb".into()))?;
-        let mut registry = self.registry.lock().expect("registry lock");
+        // A registry csak cache: mérgezett locknál is folytatható a feltöltés.
+        let mut registry = self
+            .registry
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
         for row in rows {
             let Some(id) = row.get("id").and_then(|v| v.as_str()) else {
                 continue;

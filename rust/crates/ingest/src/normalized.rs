@@ -961,10 +961,19 @@ impl ClubEloDay {
         if rows.is_empty() {
             anyhow::bail!("nincs club_elo observation");
         }
+        let Some(source_code) = source_code else {
+            anyhow::bail!("hiányzó club_elo forráskód");
+        };
+        let Some(captured_at) = captured_at else {
+            anyhow::bail!("hiányzó club_elo rögzítési idő");
+        };
+        let Some(as_of) = as_of else {
+            anyhow::bail!("hiányzó club_elo as-of idő");
+        };
         Ok(Self {
-            source_code: source_code.expect("nem üres"),
-            captured_at: captured_at.expect("nem üres"),
-            as_of: as_of.expect("nem üres"),
+            source_code,
+            captured_at,
+            as_of,
             rows,
         })
     }

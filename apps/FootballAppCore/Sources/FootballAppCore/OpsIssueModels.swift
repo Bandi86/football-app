@@ -22,7 +22,7 @@ public enum IssueSeverity: String, Decodable, Equatable, Sendable {
 
 public enum IssueCode: Decodable, Equatable, Sendable {
     case missingLogo, missingOdds, openPast, missingResult, duplicateSuspect
-    case identityReview, staleStatus, sourceConflict
+    case identityReview, staleStatus, sourceConflict, resultStatusConflict
     case other(String)
 
     public var key: String {
@@ -35,6 +35,7 @@ public enum IssueCode: Decodable, Equatable, Sendable {
         case .identityReview: return "identity_review"
         case .staleStatus: return "stale_status"
         case .sourceConflict: return "source_conflict"
+        case .resultStatusConflict: return "result_status_conflict"
         case .other(let raw): return raw
         }
     }
@@ -50,6 +51,7 @@ public enum IssueCode: Decodable, Equatable, Sendable {
         case "identity_review": .identityReview
         case "stale_status": .staleStatus
         case "source_conflict": .sourceConflict
+        case "result_status_conflict": .resultStatusConflict
         default: .other(raw)
         }
     }

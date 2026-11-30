@@ -273,8 +273,12 @@ fn allows_result(status: MatchStatus) -> bool {
     matches!(status, MatchStatus::Finished | MatchStatus::Awarded)
 }
 
+/// A `date_only` kezdés helyőrzője a normalizált utakon 12:00 UTC, de a
+/// research régi sorai 00:00 UTC-t hordoznak (S148). Mindkettő helyőrző:
+/// egyik sem valódi kezdési idő, ezért a `date_only` szerkesztés mindkettőt
+/// elfogadja, más időpontot viszont nem.
 fn is_date_only_placeholder(kickoff_at: DateTime<Utc>) -> bool {
-    kickoff_at.hour() == 12
+    matches!(kickoff_at.hour(), 0 | 12)
         && kickoff_at.minute() == 0
         && kickoff_at.second() == 0
         && kickoff_at.nanosecond() == 0
@@ -706,7 +710,7 @@ mod tests {
     }
 
     #[test]
-    fn date_only_requires_noon_placeholder() {
+    fn date_only_requires_a_placeholder_time() {
         let mut input = edit(result_ft(1, 0));
         input.kickoff_precision = Some(KickoffPrecision::DateOnly);
         input.kickoff_at = Some(timestamp("2026-11-21T17:00:00Z"));
@@ -715,6 +719,9 @@ mod tests {
             Err(ManualEditError::DateOnlyPlaceholder)
         );
 
+        // A research 00:00Z placeholdere és a normalizált 12:00Z is érvényes.
+        input.kickoff_at = Some(timestamp("2026-11-21T00:00:00Z"));
+        assert!(validate_manual_edit(&input).is_ok());
         input.kickoff_at = Some(timestamp("2026-11-21T12:00:00Z"));
         assert!(validate_manual_edit(&input).is_ok());
     }

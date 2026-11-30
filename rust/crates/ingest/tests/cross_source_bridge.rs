@@ -628,3 +628,52 @@ async fn canceled_candidate_is_not_bridged() {
         "a canceled jelölt kihagyásával új sor keletkezik"
     );
 }
+
+/// S236: a híd-linkelt `date_only` obszerváció leszállítja a helyőrző
+/// 00:00Z `exact` pontosságot, de a tárolt időt nem írja át.
+#[tokio::test]
+async fn bridge_downgrades_placeholder_exact_to_date_only() {
+    let pool = test_pool().await;
+    seed_source(&pool, "sa").await;
+    seed_source(&pool, "sb").await;
+
+    let midnight = Utc.with_ymd_and_hms(2026, 11, 28, 0, 0, 0).unwrap();
+    let day1 = sv_day(
+        "sa",
+        "Primera Division: Apertura",
+        Some("sa:comp1"),
+        &[("h1", "Isidro Metapan"), ("a1", "Inter Santa Tecla")],
+        "h1",
+        "a1",
+        midnight,
+    );
+    let first = Canonicalizer::materialize(&pool, &day1).await.unwrap();
+    let match_id = first.matches[0].match_id;
+
+    let mut day2 = sv_day(
+        "sb",
+        "Salvadoran Primera",
+        Some("sb:comp1"),
+        &[("h2", "Isidro Metapan"), ("a2", "Inter FA")],
+        "h2",
+        "a2",
+        midnight,
+    );
+    day2.matches[0].kickoff_precision = "date_only".into();
+    day2.matches[0].status = "finished".into();
+
+    let second = Canonicalizer::materialize(&pool, &day2).await.unwrap();
+    assert_eq!(
+        second.matches[0].match_id, match_id,
+        "a híd ugyanazt linkeli"
+    );
+    let (precision, kickoff): (String, DateTime<Utc>) =
+        sqlx::query_as("SELECT kickoff_precision, kickoff_at FROM core.match WHERE id=$1")
+            .bind(match_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(precision, "date_only");
+    assert_eq!(kickoff, midnight, "a helyőrző idő változatlan marad");
+    assert_eq!(count(&pool, "SELECT count(*) FROM core.match").await, 1);
+}

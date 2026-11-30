@@ -42,7 +42,18 @@ struct HTTPDayServiceTests {
     }
 
     private var sampleDate: Date {
-        Calendar(identifier: .gregorian).date(from: DateComponents(year: 2026, month: 11, day: 9))!
+        DayBoundary.calendar.date(
+            from: DateComponents(year: 2026, month: 11, day: 9, hour: 12)
+        )!
+    }
+
+    /// A kliens és az API ugyanazt a naphatárt használja: egy 23:30 UTC-s
+    /// pillanat Budapesten már a következő nap.
+    @Test func defaultCalendarUsesTheBudapestDayBoundary() {
+        let late = ISO8601DateFormatter().date(from: "2026-11-29T23:30:00Z")!
+        #expect(DayBoundary.dateKey(for: late) == "2026-11-30")
+        #expect(HTTPDayService.formatDate(late, calendar: DayBoundary.calendar) == "2026-11-30")
+        #expect(DayBoundary.dateKey(for: late.addingTimeInterval(-3600)) == "2026-11-29")
     }
 
     @Test func sendsBearerTokenAndParsesMatches() async throws {
@@ -316,5 +327,36 @@ struct HTTPDayServiceTests {
         } catch let error as APIError {
             #expect(error == .conflict("Már létezik ilyen natural key."))
         }
+    }
+
+    /// A csapat- és versenylista ugyanazt a Budapest-napkulcsot kéri, mint a
+    /// napi lista: 23:30 UTC már a következő nap, függetlenül a gép időzónájától.
+    @Test func teamAndCompetitionServicesUseTheBudapestDayKey() async throws {
+        defer { StubURLProtocol.handler = nil }
+        let captured = CapturedRequest()
+        StubURLProtocol.handler = { request in
+            captured.store(request)
+            return (self.response(request.url, 200), Data("[]".utf8))
+        }
+        let config = URLSessionConfiguration.ephemeral
+        config.protocolClasses = [StubURLProtocol.self]
+        let session = URLSession(configuration: config)
+        let late = ISO8601DateFormatter().date(from: "2026-11-29T23:30:00Z")!
+
+        let teams = HTTPTeamService(
+            baseURL: URL(string: "http://127.0.0.1:56782")!,
+            readToken: "test-token",
+            session: session
+        )
+        _ = try await teams.teams(date: late)
+        #expect(captured.value?.url?.query?.contains("date=2026-11-30") == true)
+
+        let competitions = HTTPCompetitionService(
+            baseURL: URL(string: "http://127.0.0.1:56782")!,
+            readToken: "test-token",
+            session: session
+        )
+        _ = try await competitions.competitions(date: late)
+        #expect(captured.value?.url?.query?.contains("date=2026-11-30") == true)
     }
 }

@@ -6,6 +6,13 @@ import Foundation
 public struct PrematchStats: Decodable, Equatable, Sendable {
     public let matches: Int
     public let withStats: Int
+    /// Mutatónkénti coverage: hány meccshez volt meg az adott mezőpár.
+    /// A hiányzó statisztika nem 0; ebből tudjuk, mennyi meccsből számoltunk.
+    public let xgMatches: Int
+    public let shotsMatches: Int
+    public let cornersMatches: Int
+    public let cardsMatches: Int
+    public let foulsMatches: Int
     public let goalsFor: Int?
     public let goalsAgainst: Int?
     public let goalsForAvg: Double?
@@ -29,6 +36,8 @@ public struct PrematchStats: Decodable, Equatable, Sendable {
 
     public init(
         matches: Int = 0, withStats: Int = 0,
+        xgMatches: Int = 0, shotsMatches: Int = 0,
+        cornersMatches: Int = 0, cardsMatches: Int = 0, foulsMatches: Int = 0,
         goalsFor: Int? = nil, goalsAgainst: Int? = nil,
         goalsForAvg: Double? = nil, goalsAgainstAvg: Double? = nil,
         xgFor: Double? = nil, xgAgainst: Double? = nil,
@@ -41,6 +50,9 @@ public struct PrematchStats: Decodable, Equatable, Sendable {
         bttsPct: Double? = nil, over25Pct: Double? = nil, cleanSheetPct: Double? = nil
     ) {
         self.matches = matches; self.withStats = withStats
+        self.xgMatches = xgMatches; self.shotsMatches = shotsMatches
+        self.cornersMatches = cornersMatches; self.cardsMatches = cardsMatches
+        self.foulsMatches = foulsMatches
         self.goalsFor = goalsFor; self.goalsAgainst = goalsAgainst
         self.goalsForAvg = goalsForAvg; self.goalsAgainstAvg = goalsAgainstAvg
         self.xgFor = xgFor; self.xgAgainst = xgAgainst
@@ -55,6 +67,9 @@ public struct PrematchStats: Decodable, Equatable, Sendable {
 
     enum CodingKeys: String, CodingKey {
         case matches, withStats = "with_stats"
+        case xgMatches = "xg_matches", shotsMatches = "shots_matches"
+        case cornersMatches = "corners_matches", cardsMatches = "cards_matches"
+        case foulsMatches = "fouls_matches"
         case goalsFor = "goals_for", goalsAgainst = "goals_against"
         case goalsForAvg = "goals_for_avg", goalsAgainstAvg = "goals_against_avg"
         case xgFor = "xg_for", xgAgainst = "xg_against"
@@ -72,6 +87,11 @@ public struct PrematchStats: Decodable, Equatable, Sendable {
         let c = try decoder.container(keyedBy: CodingKeys.self)
         matches = try c.decodeIfPresent(Int.self, forKey: .matches) ?? 0
         withStats = try c.decodeIfPresent(Int.self, forKey: .withStats) ?? 0
+        xgMatches = try c.decodeIfPresent(Int.self, forKey: .xgMatches) ?? 0
+        shotsMatches = try c.decodeIfPresent(Int.self, forKey: .shotsMatches) ?? 0
+        cornersMatches = try c.decodeIfPresent(Int.self, forKey: .cornersMatches) ?? 0
+        cardsMatches = try c.decodeIfPresent(Int.self, forKey: .cardsMatches) ?? 0
+        foulsMatches = try c.decodeIfPresent(Int.self, forKey: .foulsMatches) ?? 0
         func d(_ key: CodingKeys) throws -> Double? {
             try c.decodeIfPresent(Double.self, forKey: key)
         }
@@ -436,20 +456,56 @@ public struct HeadToHeadEntry: Decodable, Equatable, Sendable, Identifiable {
 public struct H2HSummary: Decodable, Equatable, Sendable {
     public let matches: Int
     public let withStats: Int
+    /// Mutatónkénti coverage: hány meccshez volt meg a mezőpár mindkét oldalon.
+    /// Régi válaszokból hiányozhat, ezért 0 az alapérték.
+    public let cornersMatches: Int
+    public let cardsMatches: Int
     public let totalGoals: Int?
     public let bttsPct: Double?
     public let over25Pct: Double?
     public let cornersAvg: Double?
     public let cardsAvg: Double?
 
+    public init(
+        matches: Int, withStats: Int,
+        totalGoals: Int?, bttsPct: Double?, over25Pct: Double?,
+        cornersAvg: Double?, cardsAvg: Double?,
+        cornersMatches: Int = 0, cardsMatches: Int = 0
+    ) {
+        self.matches = matches
+        self.withStats = withStats
+        self.cornersMatches = cornersMatches
+        self.cardsMatches = cardsMatches
+        self.totalGoals = totalGoals
+        self.bttsPct = bttsPct
+        self.over25Pct = over25Pct
+        self.cornersAvg = cornersAvg
+        self.cardsAvg = cardsAvg
+    }
+
     enum CodingKeys: String, CodingKey {
         case matches
         case withStats = "with_stats"
+        case cornersMatches = "corners_matches"
+        case cardsMatches = "cards_matches"
         case totalGoals = "total_goals"
         case bttsPct = "btts_pct"
         case over25Pct = "over25_pct"
         case cornersAvg = "corners_avg"
         case cardsAvg = "cards_avg"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        matches = try c.decodeIfPresent(Int.self, forKey: .matches) ?? 0
+        withStats = try c.decodeIfPresent(Int.self, forKey: .withStats) ?? 0
+        cornersMatches = try c.decodeIfPresent(Int.self, forKey: .cornersMatches) ?? 0
+        cardsMatches = try c.decodeIfPresent(Int.self, forKey: .cardsMatches) ?? 0
+        totalGoals = try c.decodeIfPresent(Int.self, forKey: .totalGoals)
+        bttsPct = try c.decodeIfPresent(Double.self, forKey: .bttsPct)
+        over25Pct = try c.decodeIfPresent(Double.self, forKey: .over25Pct)
+        cornersAvg = try c.decodeIfPresent(Double.self, forKey: .cornersAvg)
+        cardsAvg = try c.decodeIfPresent(Double.self, forKey: .cardsAvg)
     }
 }
 

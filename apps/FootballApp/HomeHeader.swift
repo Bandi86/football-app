@@ -33,21 +33,26 @@ struct HomeHeader: View {
     @Environment(\.controlActiveState) private var controlActiveState
     @State private var pulse = false
 
+    // A napfejléc a napi lista Budapest szerinti napját mutatja, nem a gép
+    // időzónáját — különben a felirat és a betöltött lista eltérhet.
     private static let bigDate: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "hu_HU")
+        formatter.timeZone = DayBoundary.timeZone
         formatter.dateFormat = "MMMM d."
         return formatter
     }()
     private static let year: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "hu_HU")
+        formatter.timeZone = DayBoundary.timeZone
         formatter.dateFormat = "yyyy"
         return formatter
     }()
     private static let weekday: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "hu_HU")
+        formatter.timeZone = DayBoundary.timeZone
         formatter.dateFormat = "EEEE"
         return formatter
     }()
@@ -59,7 +64,7 @@ struct HomeHeader: View {
     }()
 
     private var relativeLabel: String? {
-        let calendar = Calendar.current
+        let calendar = DayBoundary.calendar
         if calendar.isDateInToday(date) { return "MA" }
         if calendar.isDateInYesterday(date) { return "TEGNAP" }
         if calendar.isDateInTomorrow(date) { return "HOLNAP" }
@@ -503,7 +508,7 @@ struct HomeHeader: View {
             return RefreshInfo(
                 value: Self.duration(remaining),
                 progress: min(1, max(0, remaining / cycle)),
-                label: "forrás-slot",
+                label: "becsült forrás-slot",
                 help: "A következő meccsadat-frissítés \(Self.refreshTime.string(from: next)) körül várható — ez a FORRÁS következő slotja, nem a kliens frissítése. \(Self.clientPollHint)"
             )
         }
@@ -574,14 +579,14 @@ private struct MonthCalendar: View {
     @State private var month: Date
 
     private static let calendar: Calendar = {
-        var calendar = Calendar(identifier: .gregorian)
+        var calendar = DayBoundary.calendar
         calendar.firstWeekday = 2
-        calendar.locale = Locale(identifier: "hu_HU")
         return calendar
     }()
     private static let monthTitle: DateFormatter = {
         let formatter = DateFormatter()
         formatter.locale = Locale(identifier: "hu_HU")
+        formatter.timeZone = DayBoundary.timeZone
         formatter.dateFormat = "yyyy. MMMM"
         return formatter
     }()

@@ -26,7 +26,7 @@ struct SeasonComparisonBlock: View {
         DetailSectionCard(
             title: "Szezon összehasonlítás",
             symbol: "chart.bar.fill",
-            note: stats?.home?.source ?? stats?.away?.source,
+            note: DetailPresentation.sourceLabel(stats?.home?.source ?? stats?.away?.source),
             accessibilityID: "\(accessibilityPrefix).block.season"
         ) {
             if rows.isEmpty {
@@ -58,7 +58,7 @@ struct SeasonComparisonBlock: View {
                     .accessibilityIdentifier("\(accessibilityPrefix).season.row")
                 }
                 if let generatedAt {
-                    Text("Tabella-pillanatkép: \(Self.stamp.string(from: generatedAt)) · forrás: \(stats?.home?.source ?? "nem megadott")")
+                    Text("Tabella-pillanatkép: \(Self.stamp.string(from: generatedAt)) · forrás: \(DetailPresentation.sourceLabel(stats?.home?.source) ?? "nem megadott")")
                         .font(.appLabel(9))
                         .foregroundStyle(AppTheme.tertiaryText)
                 }

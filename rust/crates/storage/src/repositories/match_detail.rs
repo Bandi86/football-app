@@ -653,8 +653,14 @@ pub struct HeadToHeadEntry {
 pub struct H2HSummary {
     /// Hány H2H-meccs lett figyelembe véve.
     pub matches: usize,
-    /// Hány H2H-meccshez volt `fact.match_stats` sor.
+    /// Hány H2H-meccshez volt bármelyik oldalon statisztika (bármely mező).
     pub with_stats: usize,
+    /// Mutatónkénti coverage: hány meccshez volt meg a mezőpár mindkét oldalon.
+    /// A `cards_matches` a `cards_avg` nevezője: sárga és piros mindkét oldalon.
+    #[serde(default)]
+    pub corners_matches: usize,
+    #[serde(default)]
+    pub cards_matches: usize,
     /// Összes gól a figyelembe vett meccseken (mindkét csapat).
     pub total_goals: Option<i32>,
     /// Hány százalékban szerzett mindkét csapat gólt (BTTS).
@@ -676,6 +682,19 @@ pub struct H2HSummary {
 pub struct PrematchStats {
     pub matches: usize,
     pub with_stats: usize,
+    /// Mutatónkénti coverage: hány meccshez volt meg az adott mezőpár.
+    /// A hiányzó statisztika nem 0, ezért az átlag mellett ez a szám a
+    /// bizonyíték arra, mennyi meccsből számoltunk.
+    #[serde(default)]
+    pub xg_matches: usize,
+    #[serde(default)]
+    pub shots_matches: usize,
+    #[serde(default)]
+    pub corners_matches: usize,
+    #[serde(default)]
+    pub cards_matches: usize,
+    #[serde(default)]
+    pub fouls_matches: usize,
     pub goals_for: Option<i32>,
     pub goals_against: Option<i32>,
     pub goals_for_avg: Option<f64>,
@@ -703,6 +722,11 @@ impl From<football_domain::prematch::PrematchSummary> for PrematchStats {
         Self {
             matches: s.matches,
             with_stats: s.with_stats,
+            xg_matches: s.xg_matches,
+            shots_matches: s.shots_matches,
+            corners_matches: s.corners_matches,
+            cards_matches: s.cards_matches,
+            fouls_matches: s.fouls_matches,
             goals_for: s.goals_for,
             goals_against: s.goals_against,
             goals_for_avg: s.goals_for_avg,
@@ -769,62 +793,57 @@ pub async fn fetch_prematch_stats(pool: &PgPool, form: &[FormEntry]) -> Result<P
             team_goals: f.team_goals,
             opponent_goals: f.opponent_goals,
             stats: by_id.get(&f.match_id).map(|s| {
-                let (sf, sa) = if f.is_home {
-                    (s.home_shots.unwrap_or(0), s.away_shots.unwrap_or(0))
+                // A hiányzó mező `None` marad: a 0 hamis statisztikát adna.
+                let (shots_for, shots_against) = if f.is_home {
+                    (s.home_shots, s.away_shots)
                 } else {
-                    (s.away_shots.unwrap_or(0), s.home_shots.unwrap_or(0))
+                    (s.away_shots, s.home_shots)
                 };
-                let (stf, sta) = if f.is_home {
-                    (
-                        s.home_shots_on_target.unwrap_or(0),
-                        s.away_shots_on_target.unwrap_or(0),
-                    )
+                let (shots_on_target_for, shots_on_target_against) = if f.is_home {
+                    (s.home_shots_on_target, s.away_shots_on_target)
                 } else {
-                    (
-                        s.away_shots_on_target.unwrap_or(0),
-                        s.home_shots_on_target.unwrap_or(0),
-                    )
+                    (s.away_shots_on_target, s.home_shots_on_target)
                 };
-                let (cf, ca) = if f.is_home {
-                    (s.home_corners.unwrap_or(0), s.away_corners.unwrap_or(0))
+                let (corners_for, corners_against) = if f.is_home {
+                    (s.home_corners, s.away_corners)
                 } else {
-                    (s.away_corners.unwrap_or(0), s.home_corners.unwrap_or(0))
+                    (s.away_corners, s.home_corners)
                 };
-                let (yf, ya) = if f.is_home {
-                    (s.home_yellow.unwrap_or(0), s.away_yellow.unwrap_or(0))
+                let (yellow_for, yellow_against) = if f.is_home {
+                    (s.home_yellow, s.away_yellow)
                 } else {
-                    (s.away_yellow.unwrap_or(0), s.home_yellow.unwrap_or(0))
+                    (s.away_yellow, s.home_yellow)
                 };
-                let (rf, ra) = if f.is_home {
-                    (s.home_red.unwrap_or(0), s.away_red.unwrap_or(0))
+                let (red_for, red_against) = if f.is_home {
+                    (s.home_red, s.away_red)
                 } else {
-                    (s.away_red.unwrap_or(0), s.home_red.unwrap_or(0))
+                    (s.away_red, s.home_red)
                 };
-                let (ff, fa) = if f.is_home {
-                    (s.home_fouls.unwrap_or(0), s.away_fouls.unwrap_or(0))
+                let (fouls_for, fouls_against) = if f.is_home {
+                    (s.home_fouls, s.away_fouls)
                 } else {
-                    (s.away_fouls.unwrap_or(0), s.home_fouls.unwrap_or(0))
+                    (s.away_fouls, s.home_fouls)
                 };
-                let (xf, xa) = if f.is_home {
-                    (s.home_xg.unwrap_or(0.0), s.away_xg.unwrap_or(0.0))
+                let (xg_for, xg_against) = if f.is_home {
+                    (s.home_xg, s.away_xg)
                 } else {
-                    (s.away_xg.unwrap_or(0.0), s.home_xg.unwrap_or(0.0))
+                    (s.away_xg, s.home_xg)
                 };
                 football_domain::prematch::TeamStatsSnapshot {
-                    shots_for: sf,
-                    shots_against: sa,
-                    shots_on_target_for: stf,
-                    shots_on_target_against: sta,
-                    corners_for: cf,
-                    corners_against: ca,
-                    yellow_for: yf,
-                    yellow_against: ya,
-                    red_for: rf,
-                    red_against: ra,
-                    fouls_for: ff,
-                    fouls_against: fa,
-                    xg_for: xf,
-                    xg_against: xa,
+                    shots_for,
+                    shots_against,
+                    shots_on_target_for,
+                    shots_on_target_against,
+                    corners_for,
+                    corners_against,
+                    yellow_for,
+                    yellow_against,
+                    red_for,
+                    red_against,
+                    fouls_for,
+                    fouls_against,
+                    xg_for,
+                    xg_against,
                 }
             }),
         })
@@ -1099,7 +1118,33 @@ pub fn summarise_head_to_head(entries: &[HeadToHeadEntry]) -> Option<H2HSummary>
         .collect();
     let with_stats = entries
         .iter()
-        .filter(|e| e.home_corners.is_some() || e.home_yellow.is_some() || e.home_xg.is_some())
+        .filter(|e| {
+            e.home_corners.is_some()
+                || e.away_corners.is_some()
+                || e.home_yellow.is_some()
+                || e.away_yellow.is_some()
+                || e.home_red.is_some()
+                || e.away_red.is_some()
+                || e.home_xg.is_some()
+                || e.away_xg.is_some()
+        })
+        .count();
+    // A coverage a mezőpár meglétét méri, nem a "van valamilyen stat" esetet:
+    // a vendég-oldali adat így nem inflálja a nevezőt. A mutató nevezője
+    // mindig a saját coverage-e: a lapátlag négy értéket (sárga és piros,
+    // mindkét oldal) használ, ezért a coverage is ezt kéri számon.
+    let corners_matches = entries
+        .iter()
+        .filter(|e| e.home_corners.is_some() && e.away_corners.is_some())
+        .count();
+    let cards_matches = entries
+        .iter()
+        .filter(|e| {
+            e.home_yellow.is_some()
+                && e.away_yellow.is_some()
+                && e.home_red.is_some()
+                && e.away_red.is_some()
+        })
         .count();
     let total_goals: Option<i32> = if completed.is_empty() {
         None
@@ -1152,6 +1197,8 @@ pub fn summarise_head_to_head(entries: &[HeadToHeadEntry]) -> Option<H2HSummary>
     Some(H2HSummary {
         matches: entries.len(),
         with_stats,
+        corners_matches,
+        cards_matches,
         total_goals,
         btts_pct: pct(btts),
         over25_pct: pct(over25),
@@ -1348,6 +1395,36 @@ mod h2h_summary_tests {
     }
 
     #[test]
+    fn away_only_stats_do_not_inflate_coverage() {
+        let mut one_sided = entry(Some(1), Some(0), false);
+        one_sided.away_corners = Some(5);
+        one_sided.away_yellow = Some(3);
+        one_sided.away_red = Some(1);
+        let s = summarise_head_to_head(&[one_sided]).unwrap();
+        assert_eq!(s.with_stats, 1, "a vendég-oldali statisztika is számít");
+        assert_eq!(s.corners_matches, 0, "pár nélkül nincs szöglet-coverage");
+        assert_eq!(s.cards_matches, 0, "pár nélkül nincs lap-coverage");
+        assert!(s.corners_avg.is_none(), "a fél oldal nem ad átlagot");
+        assert!(s.cards_avg.is_none(), "a fél oldal nem ad átlagot");
+    }
+
+    /// A lap-coverage nevezője pontosan az, amiből a `cards_avg` számol:
+    /// ha bármelyik piros hiányzik, a meccs nem növeli a coverage-et.
+    #[test]
+    fn cards_coverage_matches_the_average_denominator() {
+        let mut missing_away_red = entry(Some(2), Some(1), true);
+        missing_away_red.away_red = None;
+        let s = summarise_head_to_head(&[missing_away_red]).unwrap();
+        assert_eq!(s.with_stats, 1);
+        assert_eq!(
+            s.cards_matches, 0,
+            "a hiányzó piros miatt nincs lap-coverage"
+        );
+        assert!(s.cards_avg.is_none());
+        assert_eq!(s.corners_matches, 1, "a szögletpár teljes, ez számít");
+    }
+
+    #[test]
     fn summary_computes_goals_btts_and_over_with_coverage() {
         let entries = vec![
             entry(Some(1), Some(1), true),
@@ -1357,6 +1434,8 @@ mod h2h_summary_tests {
         let s = summarise_head_to_head(&entries).unwrap();
         assert_eq!(s.matches, 3);
         assert_eq!(s.with_stats, 2);
+        assert_eq!(s.corners_matches, 2);
+        assert_eq!(s.cards_matches, 2);
         assert_eq!(s.total_goals, Some(7));
         assert_eq!(s.btts_pct, Some(33.3));
         assert_eq!(s.over25_pct, Some(33.3));

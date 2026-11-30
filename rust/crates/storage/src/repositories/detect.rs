@@ -37,6 +37,7 @@ struct GapRow {
     kickoff_precision: String,
     status: String,
     result_missing: bool,
+    has_result: bool,
     has_home_logo: bool,
     has_away_logo: bool,
     has_comp_logo: bool,
@@ -49,6 +50,14 @@ pub async fn detect_day(pool: &PgPool, date: NaiveDate) -> Result<Vec<DetectedIs
     let rows = sqlx::query_as::<_, GapRow>(
         "SELECT m.id, m.kickoff_at, m.kickoff_precision, m.status,
                 (r.home_ft IS NULL) AS result_missing,
+                -- A sor létezése nem eredmény: pontosan a szabály
+                -- `result_is_claimed` predikátuma számít (gólérték + nem
+                -- semmisített érvényesség). Üres sor nem tüzel.
+                ((r.home_ft IS NOT NULL OR r.away_ft IS NOT NULL
+                  OR r.home_ht IS NOT NULL OR r.away_ht IS NOT NULL
+                  OR r.home_et IS NOT NULL OR r.away_et IS NOT NULL
+                  OR r.home_pens IS NOT NULL OR r.away_pens IS NOT NULL)
+                 AND COALESCE(r.validity, 'valid') IN ('valid', 'awarded')) AS has_result,
                 hl.logo IS NOT NULL AS has_home_logo,
                 al.logo IS NOT NULL AS has_away_logo,
                 cl.logo IS NOT NULL AS has_comp_logo,
@@ -132,6 +141,23 @@ pub async fn detect_day(pool: &PgPool, date: NaiveDate) -> Result<Vec<DetectedIs
                 IssueCode::OpenPast,
                 IssueSeverity::Warning,
                 json!({ "status": row.status, "kickoff_at": row.kickoff_at }),
+            ));
+        }
+        // Állapot–eredmény invariáns: lezárt meccs nem kezdődhet a jövőben,
+        // nem lezárt (törölt/elhalasztott) meccshez nem tartozhat eredmény.
+        let final_status = matches!(row.status.as_str(), "finished" | "awarded");
+        let in_play = matches!(row.status.as_str(), "live" | "halftime");
+        if (final_status && row.kickoff_at > Utc::now())
+            || (row.has_result && !final_status && !in_play)
+        {
+            push(match_issue(
+                IssueCode::ResultStatusConflict,
+                IssueSeverity::Hard,
+                json!({
+                    "status": row.status,
+                    "kickoff_at": row.kickoff_at,
+                    "has_result": row.has_result
+                }),
             ));
         }
         if row.status == "finished" && row.result_missing {

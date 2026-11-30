@@ -101,8 +101,10 @@ pub async fn candidates(
                 members
                     .iter()
                     .max_by_key(|r| (r.8, r.9, std::cmp::Reverse(r.0)))
-            })
-            .expect("nem üres csoport");
+            });
+        let Some(winner) = winner else {
+            continue;
+        };
 
         for row in members
             .iter()

@@ -80,16 +80,14 @@ final class DayModel {
         }
     }
 
+    // A naphatár a backend szerződése szerint Europe/Budapest: a léptetés
+    // ugyanazzal a naptárral történik, mint a kérés dátumkulcsa.
     func goToPreviousDay() {
-        if let previous = Calendar.current.date(byAdding: .day, value: -1, to: selectedDate) {
-            selectedDate = previous
-        }
+        selectedDate = DayBoundary.addingDays(-1, to: selectedDate)
     }
 
     func goToNextDay() {
-        if let next = Calendar.current.date(byAdding: .day, value: 1, to: selectedDate) {
-            selectedDate = next
-        }
+        selectedDate = DayBoundary.addingDays(1, to: selectedDate)
     }
 
     func goToToday() {

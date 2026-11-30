@@ -10,7 +10,7 @@ public struct HTTPDayService: DayService {
         baseURL: URL,
         readToken: String,
         session: URLSession = .shared,
-        calendar: Calendar = Calendar(identifier: .gregorian)
+        calendar: Calendar = DayBoundary.calendar
     ) {
         self.baseURL = baseURL
         self.readToken = readToken
@@ -63,11 +63,6 @@ public struct HTTPDayService: DayService {
     }
 
     static func formatDate(_ date: Date, calendar: Calendar) -> String {
-        let formatter = DateFormatter()
-        formatter.calendar = calendar
-        formatter.timeZone = calendar.timeZone
-        formatter.locale = Locale(identifier: "en_US_POSIX")
-        formatter.dateFormat = "yyyy-MM-dd"
-        return formatter.string(from: date)
+        DayBoundary.dateKey(for: date, using: calendar)
     }
 }

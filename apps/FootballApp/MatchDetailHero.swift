@@ -58,21 +58,30 @@ struct MatchHeroHeader: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
-    private static let kickoff: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "hu_HU")
-        f.dateFormat = "yyyy. MMMM d., EEEE HH:mm"
-        return f
-    }()
-    private static let clock: DateFormatter = {
-        let f = DateFormatter()
-        f.locale = Locale(identifier: "hu_HU")
-        f.dateFormat = "HH:mm"
-        return f
-    }()
+    private var kickoffDisplay: DetailPresentation.KickoffDisplay {
+        DetailPresentation.kickoffDisplay(
+            precision: detail.kickoffPrecision,
+            kickoffAt: detail.kickoffAt
+        )
+    }
 
-    private var statusText: String { MatchRowView.statusLabel(for: detail.status) }
+    /// A lista és a részletező ugyanazt az elavultsági szabályt használja:
+    /// a régi `live` sor nem „Élő”, hanem eredményre váró.
+    private var effectiveStatus: String {
+        MatchCardModel.effectiveStatus(
+            status: detail.status,
+            kickoffAt: detail.kickoffAt,
+            now: Date()
+        )
+    }
+
+    private var statusText: String { MatchRowView.statusLabel(for: effectiveStatus) }
     private var isUpcoming: Bool { ["scheduled", "confirmed"].contains(detail.status) }
+
+    /// Törölt/elhalasztott/félbeszakadt meccsnél a forrásból megmaradt gólszám
+    /// nem eredmény: a hero ilyenkor a kezdést és a magyarázatot mutatja, nem
+    /// egy hamis pontszámot.
+    private var voidNote: String? { DetailPresentation.voidResultNote(status: detail.status) }
 
     private var statusColor: Color {
         if isLive { return AppTheme.liveGreen }
@@ -85,17 +94,31 @@ struct MatchHeroHeader: View {
     @ViewBuilder
     private var centerDisplay: some View {
         VStack(spacing: 2) {
-            if isUpcoming {
-                Text(detail.kickoffPrecision == "date_only" ? "–:–" : Self.clock.string(from: detail.kickoffAt))
+            if isUpcoming || voidNote != nil {
+                Text(kickoffDisplay.primary)
                     .font(.scoreboard(34))
                     .foregroundStyle(AppTheme.primaryText)
                     .accessibilityIdentifier("\(accessibilityPrefix).hero.kickoff")
-                Text(detail.kickoffPrecision == "date_only"
-                     ? "időpont egyeztetés alatt"
-                     : Self.kickoff.string(from: detail.kickoffAt))
+                Text(kickoffDisplay.secondary)
                     .font(.appLabel(9))
                     .foregroundStyle(AppTheme.secondaryText)
                     .lineLimit(1)
+                if let zoneLabel = kickoffDisplay.zoneLabel {
+                    Text(zoneLabel)
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.tertiaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.8)
+                        .accessibilityIdentifier("\(accessibilityPrefix).hero.kickoff.zone")
+                }
+                if let note = voidNote {
+                    Text(note)
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.warning)
+                        .multilineTextAlignment(.center)
+                        .lineLimit(3)
+                        .accessibilityIdentifier("\(accessibilityPrefix).hero.void")
+                }
             } else {
                 Text(scoreText)
                     .font(.scoreboard(38))
@@ -193,7 +216,7 @@ struct MatchHeroHeader: View {
 
             // Minden ténysor EGYSZER, itt — külön metaGrid már nincs.
             VStack(spacing: 3) {
-                Text(Self.kickoff.string(from: detail.kickoffAt))
+                Text(kickoffDisplay.fullText)
                     .font(.appLabel(10))
                     .foregroundStyle(AppTheme.secondaryText)
                 HStack(spacing: 6) {
@@ -208,7 +231,7 @@ struct MatchHeroHeader: View {
                     }
                 }
                 .lineLimit(1)
-                if let source = detail.statsSource {
+                if let source = DetailPresentation.sourceLabel(detail.statsSource) {
                     Text("Statisztika: \(source)")
                         .font(.appLabel(9))
                         .foregroundStyle(AppTheme.tertiaryText)

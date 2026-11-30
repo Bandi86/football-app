@@ -123,6 +123,9 @@ final class MatchCardModelTests: XCTestCase {
         let card = MatchCardModel.from(matches[0])
         XCTAssertEqual(card.finalScore, MatchScore(home: 2, away: 1))
         XCTAssertEqual(card.scoreText, "2 – 1")
+        // A szám hosszabbítás utáni állás, ezt a kártya is jelöli.
+        XCTAssertEqual(card.scoreNote, "hosszabbítás után")
+        XCTAssertEqual(card.scoreDisplay?.accessibilityText, "2 – 1, hosszabbítás után")
     }
 
     func testFinalScoreFallsBackToFullTimeAndUsesDashWhenMissing() throws {
@@ -143,6 +146,7 @@ final class MatchCardModelTests: XCTestCase {
         let played = MatchCardModel.from(matches[0])
         XCTAssertEqual(played.finalScore, MatchScore(home: 3, away: 0))
         XCTAssertEqual(played.scoreText, "3 – 0")
+        XCTAssertNil(played.scoreNote, "rendes játékidőnél nincs jelzés")
 
         let upcoming = MatchCardModel.from(matches[1])
         XCTAssertNil(upcoming.finalScore)
@@ -381,6 +385,59 @@ final class MatchCardModelTests: XCTestCase {
         XCTAssertEqual(card.phaseLabel, "FT")
         XCTAssertEqual(card.scoreText, "0 – 0")
     }
+    /// A kezdés-oszlop jelölése nem mindig „FT”: hosszabbításnál, büntetőknél
+    /// és megítélt meccsnél a végeredmény természetét kell mutatnia, ugyanabból
+    /// a szabályból, mint a pontszám alatti megjegyzésé.
+    func testFinishedLabelFollowsTheResultKind() throws {
+        let matches = try decode("""
+        {"date":"2026-11-20","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000401","kickoff_at":"2026-11-20T17:00:00Z",
+           "status":"finished","home":"A","away":"B","home_score":2,"away_score":1,
+           "publish_state":"verified_publish","blockers":[],
+           "competition_id":"00000000-0000-0000-0000-0000000000c1","competition_name":"NB I",
+           "country_code":"HUN","country_name":"Hungary","tier":1,"priority":6},
+          {"id":"00000000-0000-0000-0000-000000000402","kickoff_at":"2026-11-20T17:00:00Z",
+           "status":"finished","home":"C","away":"D","home_score":1,"away_score":1,
+           "home_et":2,"away_et":1,
+           "publish_state":"verified_publish","blockers":[],
+           "competition_id":"00000000-0000-0000-0000-0000000000c1","competition_name":"NB I",
+           "country_code":"HUN","country_name":"Hungary","tier":1,"priority":6},
+          {"id":"00000000-0000-0000-0000-000000000403","kickoff_at":"2026-11-20T17:00:00Z",
+           "status":"finished","home":"E","away":"F","home_score":1,"away_score":1,
+           "home_et":2,"away_et":2,"home_pens":4,"away_pens":3,
+           "publish_state":"verified_publish","blockers":[],
+           "competition_id":"00000000-0000-0000-0000-0000000000c1","competition_name":"NB I",
+           "country_code":"HUN","country_name":"Hungary","tier":1,"priority":6},
+          {"id":"00000000-0000-0000-0000-000000000404","kickoff_at":"2026-11-20T17:00:00Z",
+           "status":"awarded","home":"G","away":"H","home_score":3,"away_score":0,
+           "publish_state":"verified_publish","blockers":[],
+           "competition_id":"00000000-0000-0000-0000-0000000000c1","competition_name":"NB I",
+           "country_code":"HUN","country_name":"Hungary","tier":1,"priority":6}
+        ]}
+        """)
+        let regular = MatchCardModel.from(matches[0])
+        XCTAssertEqual(regular.finishLabel, "FT")
+        XCTAssertNil(regular.scoreNote)
+
+        let extraTime = MatchCardModel.from(matches[1])
+        XCTAssertEqual(extraTime.finishLabel, "ET")
+        XCTAssertEqual(extraTime.scoreText, "2 – 1")
+        XCTAssertEqual(extraTime.scoreNote, "hosszabbítás után")
+
+        let penalties = MatchCardModel.from(matches[2])
+        XCTAssertEqual(penalties.finishLabel, "11-ES")
+        XCTAssertEqual(penalties.scoreNote, "büntetők után")
+
+        let awarded = MatchCardModel.from(matches[3])
+        XCTAssertEqual(awarded.finishLabel, "MEGÍTÉLT")
+
+        // Nem lezárt meccsnél nincs jelölés.
+        let live = makeCard(status: "live",
+                            kickoffAt: Date().addingTimeInterval(-30 * 60),
+                            minute: 30, score: (1, 0))
+        XCTAssertNil(live.finishLabel)
+    }
+
     func testDateOnlyKickoffHidesTheTimeAndShowsANote() throws {
         let matches = try decode("""
         {"date":"2026-11-20","timezone":"Europe/Budapest","matches":[
@@ -394,6 +451,25 @@ final class MatchCardModelTests: XCTestCase {
         XCTAssertFalse(card.hasExactKickoff)
         XCTAssertEqual(card.timeDisplay, "")
         XCTAssertEqual(card.kickoffNote, "időpont egyeztetés alatt")
+    }
+
+    /// A kártya órája Budapest-napon jár, ezt ki kell mondani — ugyanaz a
+    /// felirat, mint a hero és az adatlap „Időpont” sora; `date_only`-nál
+    /// nincs óra, ezért nincs felirat sem.
+    func testKickoffZoneLabelNamesTheDisplayZone() throws {
+        let matches = try decode("""
+        {"date":"2026-11-20","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000501","kickoff_at":"2026-11-20T17:00:00Z",
+           "status":"scheduled","home":"A","away":"B",
+           "home_score":null,"away_score":null,"publish_state":"verified_publish","blockers":[]},
+          {"id":"00000000-0000-0000-0000-000000000502","kickoff_at":"2026-11-20T00:00:00Z",
+           "kickoff_precision":"date_only",
+           "status":"scheduled","home":"C","away":"D",
+           "home_score":null,"away_score":null,"publish_state":"verified_publish","blockers":[]}
+        ]}
+        """)
+        XCTAssertEqual(MatchCardModel.from(matches[0]).kickoffZoneLabel, "Budapest idő")
+        XCTAssertNil(MatchCardModel.from(matches[1]).kickoffZoneLabel)
     }
 
     func testPlaceholderPairIsFlaggedInTheCardModel() throws {

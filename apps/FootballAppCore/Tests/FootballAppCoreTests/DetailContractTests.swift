@@ -42,6 +42,9 @@ import Testing
         #expect(detail.homeFt != nil)
         #expect(detail.incidents?.count == 20)
         #expect(detail.gateState == .verifiedPublish)
+        // S235: a pre-match coverage a mutató saját meccsszámából jön.
+        #expect(detail.homePrematch?.xgMatches == 4)
+        #expect(detail.awayPrematch?.shotsMatches == 4)
     }
 
     @Test func venueAndWeatherDecodeFromMappedKeys() throws {
@@ -174,6 +177,8 @@ import Testing
         #expect(summary.bttsPct == 33.3)
         #expect(summary.cornersAvg == 10.0)
         #expect(summary.cardsAvg == 3.0)
+        // Régi payloadból hiányzó új coverage-kulcs: 0, nem dekódolási hiba.
+        #expect(summary.cornersMatches == 0)
         #expect(detail.headToHead?.first?.homeCorners == 4)
         #expect(detail.headToHead?.first?.awayCorners == 6)
         #expect(detail.headToHead?.first?.homeYellow == 2)

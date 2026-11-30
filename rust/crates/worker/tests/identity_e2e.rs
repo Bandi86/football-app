@@ -81,9 +81,21 @@ fn write_rewritten_fixture(
         .join(fixture_name);
     let text = std::fs::read_to_string(&source).expect("golden fixture olvasása");
     let today = now.date_naive().to_string();
+    // A lezárt meccs kezdése a "most"-hoz képest a múltban legyen: a
+    // `RESULT_STATUS_INVARIANT` szabály a jövőbeli kezdésű `finished` meccset
+    // blokkolja, és itt a fixture lenne hibás, nem a szabály.
+    let finished_kickoff = (now - chrono::Duration::hours(2))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
+    // A tükrözött pár másik tagja 1 órával később kezdődik (a dedupe sweep
+    // ezt a közelséget várja), ezért az is a múltban van.
+    let mirror_kickoff = (now - chrono::Duration::hours(1))
+        .format("%Y-%m-%dT%H:%M:%SZ")
+        .to_string();
     let rewritten = text
-        .replace("2026-11-12", &today)
-        .replace("T22:30:00Z", "T16:00:00Z");
+        .replace("2026-11-12T17:00:00Z", &mirror_kickoff)
+        .replace("2026-11-12T22:30:00Z", &finished_kickoff)
+        .replace("2026-11-12", &today);
     let path = dir.join(fixture_name);
     std::fs::write(&path, rewritten).expect("fixture másolat írása");
     path

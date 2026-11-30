@@ -362,6 +362,38 @@
   000-t adott). Az 5 védett sor státusza `canceled` + `duplicate_placeholder=t`,
   5 audit esemény, újabb duplikátum-esemény nincs.
 
+## S235 — kiterjedt hibafeltárás és az első javítások
+
+- [x] **Audit:** `docs/operations/2026-11-29-bug-audit.md` — súlyosság
+  szerinti táblázat, mért adatokkal. P0 nincs; 4 P1/P2 hiba javítva,
+  a többi sorrendezve.
+- [x] **P1-1 pre-match hiány = 0:** mért 124 963 `fact.match_stats` sorból
+  118 908 xG NULL (95,2%), 5 378 lövés NULL. A storage `unwrap_or(0)` és a
+  domain számítás helyett most `Option` mezők + mezőnkénti coverage
+  (`xg_matches`, `shots_matches`, `corners_matches`, `cards_matches`,
+  `fouls_matches`); a UI a sor saját coverage-ét írja. Fixture + Swift DTO
+  frissült.
+- [x] **P1-2 `date_only` hamis óra:** a hero alatt megjelent a placeholder
+  tárolt ideje. Új `DetailPresentation.kickoffDisplay` (Core, tesztelt):
+  `–:–` + „időpont egyeztetés alatt” + dátum óra nélkül.
+- [x] **P1-3 elavult élő:** a részletező `MatchCardModel.isLiveNow`-t
+  használ, 6 órán túli `live` sornál `result_pending` címke.
+- [x] **P1-4 `date_only` szerkesztés:** a 868 db 00:00Z placeholdert
+  hordozó sor eddig 400-at kapott; a validáció most a 00:00Z és 12:00Z
+  helyőrzőt is elfogadja, más időt nem. Új domain-teszt.
+- [x] **Kapu (mért):** `cargo fmt --all --check` 0 · `clippy --workspace
+  --all-targets -- -D warnings` 0 · `cargo test -p football-domain
+  -p football-storage -- --test-threads=1` 0 (prematch 5/5, contract
+  round-trip zöld) · Swift Core **172/172** · app **115/115**.
+- [x] **Integritás:** 11-27…11-29 `OK — de ADATHIÁNY`, duplikátum 0;
+  `ops.job` 255 done / 4 pending / 0 failed; 0 nyitott breaker.
+- [ ] **Nem ellenőrzött:** a javított számítás az éles daemonon nem fut
+  (a telepített bináris régi; újratelepítés külön döntés); valódi macOS
+  kép/AX a hero új szövegéről nem készült; a teljes UI-harness nem futott.
+- [ ] **Nyitott:** P2-1 kliens/API naphatár-időzóna, P2-3 H2H coverage,
+  P2-4 production `expect()`, P2-5 `.env` nélküli workspace-teszt,
+  P2-7/P2-8 adat, P3-k — részletek és sorrend az auditban.
+
 ## Következő döntési pont
 
 - A daemon-telepítés **megtörtént** (külön felhasználói engedéllyel);
@@ -373,3 +405,49 @@
   `agent/bin/footballd` névre, majd `launchctl kickstart -k gui/$UID/hu.bandi86.football.v2`.
   A kód és a séma ettől függetlenül `git revert`-tel visszaállítható; az
   `0041` oszlop elhagyása nem kötelező hozzá.
+
+## S236 — A P2/P3 javítási kör (2026-11-29)
+
+- [x] **P2-1 naphatár:** új `DayBoundary` (Europe/Budapest) a Core-ban; a
+  `HTTPDayService`, a `DayModel` léptetése, a `HomeHeader` és a
+  `MonthCalendar` ezt használja. Tesztek: Budapest 23:30Z → másnap,
+  nap-léptetés a határon.
+- [x] **P2-3 H2H coverage:** `corners_matches`, `cards_matches` a Rust
+  DTO-ban (xG-t a H2H nem jelenít meg); `with_stats` bármely oldal bármely
+  statisztikáját nézi, a
+  coverage a mezőpár mindkét oldali meglétét. Swift egyedi dekódoló a régi
+  payloadhoz; a sor a szűkebb `min(corners, cards)` coverage-et írja.
+- [x] **P2-4 `expect()`:** `edit.rs` (szerializáció → `AppError::internal`),
+  `canonicalize.rs` (team-hint, egyetlen elem), `scheduler.rs`
+  (`NaiveTime::MIN`), `openfoot.rs` (mérgezett mutex `into_inner`),
+  `normalized.rs` (`anyhow::bail!`), `duplicate_fix.rs`/`day.rs` (üres
+  csoport → `continue`).
+- [x] **P2-5 teszt-harness:** a `test_support` a repo `.env`-jéből olvas, ha
+  nincs `TEST_DATABASE_URL`; a párhuzamos teszt-binárisokat Postgres
+  advisory lock sorosítja (korábban egymás alól trunkáltak).
+- [x] **P2-7 adat + kód:** minden linkelt `research` obszerváció `date_only`
+  volt, a kanonikus sor mégis `exact` — a híd csak a státuszt írta. S236
+  szabály: hídnál `exact → date_only`, csak 00:00Z helyőrzőnél. A két sor
+  auditált `PUT /v1/match/{id}/edit`-tel `date_only` lett (12:00Z, mert a
+  futó daemon a 12:00Z-t várja); audit:
+  `01a22704-4732-704d-bdf0-a538f7d17827`, `01a22704-477b-77c1-83a7-75a1da6c76a9`.
+- [x] **P2-8:** felmérés és triázs-sorrend
+  (`docs/operations/2026-11-29-open-data-backlog.md`): 205 lejárt nyitott
+  meccs (177 scheduled, 28 live), 2 894 review (2 663 no_exact_match, 207
+  fuzzy, 24 multiple), 8 withheld (4 anyagi konfliktus, 3 külföldi csapat,
+  1 duplikátum). Adat nem változott.
+- [x] **P3-1/P3-2/P3-3:** README 2026-11-29 (307 383 lezárt, withheld 8,
+  `OK — de ADATHIÁNY`, 173/173 + 116/116); `sourceLabel` magyar forrásnevek
+  a hero/adatlap/tabella note-ban; a becsült forrás-slot címke.
+- [x] **Kapu (mért, 2026-11-29):** `cargo fmt --all --check` 0 ·
+  `clippy --workspace --all-targets -- -D warnings` 0 ·
+  `cargo test --workspace -- --test-threads=1` 0 (**132 tesztbináris**,
+  `.env` export nélkül is) · Swift Core **173/173** · app **116/116** ·
+  `git diff --check` 0.
+- [ ] **Nem ellenőrzött:** a futó daemon binárisa 11:19-kor épült, a mai
+  javítások nélkül; újratelepítés (launchd) külön döntés. Képi/AX ellenőrzés
+  nem készült; a teljes UI-harness nem futott. A 205/2 894/8 hátralék nincs
+  remediálva.
+- [ ] **Nyitott:** P2-2 (megjelenítési időzóna jelölése), P2-6 (`scoreText`
+  FT→ET jelölés nélkül), valamint a `competition_timezone='UTC'` adatszelet
+  (95 241 meccs / 133 verseny).

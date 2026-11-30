@@ -22,6 +22,7 @@ fn snapshot() -> MatchSnapshot {
             away_et: None,
             home_pens: None,
             away_pens: None,
+            validity: football_domain::StoredResultValidity::Valid,
         }),
     }
 }

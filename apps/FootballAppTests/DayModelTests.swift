@@ -186,26 +186,35 @@ final class DayModelTests: XCTestCase {
 
     func testGoToNextDayAdvancesOneDay() {
         let model = makeModel()
-        let start = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 9))!
+        let start = DayBoundary.calendar.date(from: DateComponents(year: 2026, month: 11, day: 9))!
         model.selectedDate = start
         model.goToNextDay()
-        let expected = Calendar.current.date(byAdding: .day, value: 1, to: start)!
-        XCTAssertTrue(Calendar.current.isDate(model.selectedDate, inSameDayAs: expected))
+        let expected = DayBoundary.calendar.date(byAdding: .day, value: 1, to: start)!
+        XCTAssertTrue(DayBoundary.calendar.isDate(model.selectedDate, inSameDayAs: expected))
     }
 
     func testGoToPreviousDayGoesBackOneDay() {
         let model = makeModel()
-        let start = Calendar.current.date(from: DateComponents(year: 2026, month: 11, day: 9))!
+        let start = DayBoundary.calendar.date(from: DateComponents(year: 2026, month: 11, day: 9))!
         model.selectedDate = start
         model.goToPreviousDay()
-        let expected = Calendar.current.date(byAdding: .day, value: -1, to: start)!
-        XCTAssertTrue(Calendar.current.isDate(model.selectedDate, inSameDayAs: expected))
+        let expected = DayBoundary.calendar.date(byAdding: .day, value: -1, to: start)!
+        XCTAssertTrue(DayBoundary.calendar.isDate(model.selectedDate, inSameDayAs: expected))
     }
 
     func testGoToTodaySelectsToday() {
         let model = makeModel()
-        model.selectedDate = Calendar.current.date(from: DateComponents(year: 2000, month: 1, day: 1))!
+        model.selectedDate = DayBoundary.calendar.date(from: DateComponents(year: 2000, month: 1, day: 1))!
         model.goToToday()
-        XCTAssertTrue(Calendar.current.isDateInToday(model.selectedDate))
+        XCTAssertTrue(DayBoundary.calendar.isDateInToday(model.selectedDate))
+    }
+
+    /// A nap-léptetés a budapesti naphatáron történik, nem a gépén:
+    /// 23:30 UTC = 00:30 következő nap Budapesten.
+    func testDayStepFollowsTheBudapestBoundary() {
+        let model = makeModel()
+        model.selectedDate = ISO8601DateFormatter().date(from: "2026-11-29T23:30:00Z")!
+        model.goToNextDay()
+        XCTAssertEqual(DayBoundary.dateKey(for: model.selectedDate), "2026-12-01")
     }
 }

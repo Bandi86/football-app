@@ -1,0 +1,287 @@
+# 2026-11-30 — checkpoint
+
+## Induló állapot
+
+- A 2026-11-29-i kör zölden zárult (Core 173/173, app 116/116, Rust kapuk).
+- Nyitott P2-1 maradék: a kliens egyes nap-kulcsot képző helyei még a gép
+  időzónáját használták, miközben az API Europe/Budapest napot értelmez.
+- Commit/push nem történt; a munkakönyvtár a 11-29-i WIP-et tartalmazza.
+
+## Mai szelet
+
+- [x] **P2-1 nap-kulcs egységesítése.**
+  - `DayBoundary.dateKey(for:using:)` az egyetlen formázó út;
+    `HTTPDayService.formatDate` ezt delegálja.
+  - `HTTPTeamService`, `HTTPCompetitionService` alapnaptára `DayBoundary.calendar`.
+  - `OpsFormatting.dateKey` és `summaryDateOptions` Budapest-napot használ
+    (az API `/v1/ops/summary?date=` is így értelmezi).
+  - `HomeView.liveMatchCount` → `DayBoundary.isToday`; `MonthCalendar`
+    hónapcím-formázó → `DayBoundary.timeZone`.
+  - Új tesztek: `DayBoundaryTests` (naphatár, tavaszi/őszi óraátállítás,
+    `isToday`, ops-napkulcs) és
+    `HTTPDayServiceTests.teamAndCompetitionServicesUseTheBudapestDayKey`.
+- [x] **P2-2 időzóna-jelölés a részletezőben.** A `KickoffDisplay` `zoneLabel`
+  mezőt kapott: a hero középső oszlopa (új, 9 pt sor) és az adatlap „Időpont”
+  sora kiírja, melyik időzóna szerinti az óra — Budapesten „Budapest idő”,
+  másutt „helyi idő (IANA)”. A napfejléc Budapest-napja és a gép helyi idejű
+  kezdés így nem keverhető össze. Teszt:
+  `DetailPresentationTests.testKickoffTimeNamesItsDisplayTimeZone`
+  (13:00 Budapest / 04:00 Los Angeles, a felirat nem öröklődik). Core 179/179,
+  app 116/116. Nem érinti a `competition_timezone='UTC'` adatot (külön szelet).
+- [x] **P2-6 hosszabbítás-jelölés.** Új Core `ScoreDisplay`: ET-nél a 120. perc
+  állása + „hosszabbítás után” (büntetőknél „büntetők után”), rendes
+  játékidőnél jelzés nélkül. A hero és a napi kártya közös szabályt használ;
+  a hero korábbi `homeFt ?? homeEt` visszaesése megszűnt. Tesztek:
+  `ScoreDisplayTests` (5) + `MatchCardModelTests` kiegészítés. Core 184/184,
+  app 116/116.
+- [x] **P2-3 H2H coverage befejezése.** A `with_stats` már mindkét oldalt nézi
+  (a 11-29-i WIP-ben), de a `cards_matches` csak a sárga párt kérte számon,
+  miközben a `cards_avg` négy mezőből számol. Most a coverage a
+  `cards_avg` nevezője: sárga és piros mindkét oldalon. Új teszt:
+  `cards_coverage_matches_the_average_denominator`; a
+  `away_only_stats_do_not_inflate_coverage` a lap-coverage-et is ellenőrzi.
+  Mellékesen a WIP `kittybot/src/math.rs` orphan doc-commentje javítva
+  (`clippy::empty_line_after_doc_comments`, a workspace-clippy blokkolta).
+
+## Futott ellenőrzések (mért)
+
+- `TZ=America/Los_Angeles swift test` (FootballAppCore): **179/179 zöld**.
+- `TZ=Pacific/Kiritimati swift test` (FootballAppCore): **179/179 zöld**.
+- `TZ=America/Los_Angeles xcodebuild test … -only-testing:FootballAppTests`:
+  **116/116 zöld**.
+- `TZ=Pacific/Kiritimati xcodebuild test … -only-testing:FootballAppTests`:
+  **116/116 zöld**.
+- Kontrollmérés: `TZ=… swift /tmp/tzcheck.swift` → `TimeZone.current` a futásban
+  `America/Los_Angeles`, illetve `Pacific/Kiritimati` volt, tehát a tesztek
+  valóban más gépidőzónában futottak.
+
+### P2-3 kapuk
+
+- `cargo fmt --all --check` → **0**.
+- `cargo clippy --workspace --all-targets -- -D warnings` → **0**.
+- `cargo test -p football-storage --lib` → **62/62 zöld** (benne 4 H2H-teszt).
+
+### Kittybot kapu (2026-11-30, zárás)
+
+- **Köztes mérés — piros kapu (a kittybot-javítás előtt):**
+  `cargo test --workspace --no-fail-fast -- --test-threads=1` →
+  **131 tesztbináris zöld, 781 teszt passed**, **1 target piros**:
+  `football-kittybot --lib` (7 passed / **3 failed**).
+  - Bukó tesztek: `math::tests::selection_respects_odds_window_and_unique_matches`
+    (`assertion failed: !slips.is_empty()`), `math::tests::high_odds_shortlist_still_finds_three_to_five_combination`
+    („két alacsony oddsú láb nélkül a sáv üres lenne”),
+    `math::tests::theme_slips_include_draw_and_same_match_combinations`
+    (`themes=[]`).
+  - **Kiváltó ok:** a kittybot WIP a `MIN_EDGE`-et 0.05 → **0.10**-re emelte, és a
+    kiválasztás `Candidate::edge()`-ét a piaconkénti **kalibrált**
+    valószínűségre állította (`sigmoid(a*logit(p)+b)`), miközben a három teszt a
+    régi, 0,05-ös, kalibrálatlan fixpontokkal dolgozott. Példa:
+    `1x2/home 1.90 @ p=0.60` kalibráltan ≈0,516 → edge **−0,010**, tehát a szűrő
+    kiejti; az OU-lábak a `cp ≥ 0,55` piac-kapun is elakadtak.
+  - **Visszaállítási út (a piros állapotra):**
+    `git checkout 9b7271f^ -- rust/crates/kittybot/src/math.rs
+    rust/crates/kittybot/src/model.rs rust/crates/kittybot/src/repository.rs`
+    — ezzel a teljes kittybot-szelet visszakerül a 2026-11-30.2 előtti
+    állapotba (0,05-ös küszöb, kalibráció nélkül, a régi tesztek zöldek).
+    A zöld állapot a **9b7271f** commit; a piros mérés csak történeti adat,
+    a jelenlegi fa nem abban az állapotban van.
+- **Mérés (read-only, 21 nap valós jelöltjein):** a 0,10-es kalibrált edge nem
+  terméketlen: 1X2-nél 7 851 lábból **969 (12,3%)** éri el (max edge 0,364),
+  OU-nál 4 151-ből 87 (2,1%); a napi minősülő meccsek száma 11-25…11-29 között
+  24–119. 11-28-ra konkrét 2-lábas példa: 4,59 kombinált odds, 0,261 edge.
+  **2026-11-30-ra viszont csak 1 minősülő meccs van** (részben eltelt nap),
+  abból nem lesz 2-lábas szelvény.
+- **Döntés (9b7271f commit, más szelet):** a küszöb visszaállt **0,05-re**, a
+  kalibráció és a biztonsági kapuk maradtak; az indoklás a kódban: 0,10-del a
+  mai napon nincs szelvény, 0,05-tel 3 meccsen van pozitív edge-ű láb.
+- A három korábban bukó tesztet az új szabályra írták át (kalibráltan pozitív
+  lábak; BTTS-téma helyett `draw` + `home_over`, „nincs BTTS láb” állítással);
+  az állítások nem lazultak, csak a fixture-ök igazodtak a szabályhoz.
+- Teljes kapu a commitolt állapoton: `cargo test --workspace --no-fail-fast --
+  --test-threads=1` → **EXIT=0, 132 tesztbináris zöld, 795 teszt, 0 bukás**;
+  `cargo clippy --workspace --all-targets -- -D warnings` → **0**;
+  `cargo fmt --all --check` → **0**.
+
+### 1. tétel — állapot–eredmény invariáns (`RESULT_STATUS_INVARIANT`)
+
+Új validációs szabály + új issue-kód, **adatírás nélkül** (csak read-only SQL
+mérés és kód).
+
+- **Mért állapot (2026-11-30):** 23 `canceled` meccs rögzített góllal
+  (a 11-29-i audit 19-et mért: azóta 4 új ingest jött), 1 `finished` meccs
+  jövőbeli kezdéssel (`2026-11-30 20:45` Budapest). Élő (`live`/`halftime`)
+  részeredmény nem hiba, ezért a szabály ott nem tüzel.
+- **Szabály:** `football_domain::result_status_findings` — lezárt
+  (`finished`/`awarded`) meccs jövőbeli kezdéssel → blocker a `kickoff_at`
+  mezőn; nem lezárt (`scheduled`/`confirmed`/`postponed`/`canceled`/`abandoned`)
+  meccshez rögzített eredmény → blocker a `status` mezőn. A
+  `VerificationEngine`-ben `ResultStatusInvariantRule` néven fut, a
+  `default_rules()` része.
+- **Issue-kód:** `IssueCode::ResultStatusConflict` → `result_status_conflict`
+  (label: „Állapot–eredmény ellentmondás”), a napi detektor (`detect_day`)
+  `Hard` súllyal adja ki, `{status, kickoff_at, has_result}` részletekkel.
+- **Rule set:** `verification-1.3` → **`verification-1.4`** (worker, footballctl,
+  identity fallback). Seed: `db/migrations/0042_result_status_invariant.sql` +
+  `test_support`.
+- **Kliens:** `IssueCode.resultStatusConflict` (dekódolás + kulcs), magyar
+  label, és a hiány-szűrő listájában is megjelenik.
+- **Döntés — mit mutat a részletező törölt meccsnél:** a végeredmény csak
+  `finished`/`awarded` státusznál érvényes (`DetailPresentation.resultIsFinal`).
+  Törölt/elhalasztott/félbeszakadt meccsnél a hero **nem a pontszámot**
+  mutatja, hanem a kezdést és a magyarázatot (`voidResultNote`: „Törölt meccs —
+  a rögzített gólszám nem érvényes eredmény.”, ugyanígy elhalasztott /
+  félbeszakadt szöveggel), a félidő/hosszabbítás/tizenegyes chipek pedig
+  elrejtve. A szerkesztő „Eredmény” blokkja eddig is csak lezárt meccsnél látszott.
+  Teszt: `testVoidResultStatusesAreNotFinal`, `testVoidResultNoteExplainsTheStatus`
+  (FootballAppCore, 11/11 zöld a suite-ban); `xcodebuild build` **BUILD
+  SUCCEEDED**. A lista kártyája továbbra is mutathatja a törölt meccs gólját —
+  ez tudatosan kimaradt ebből a szeletből.
+- **Tesztek:** domain 6 egységteszt (49/49 zöld), verification 3 integrációs
+  teszt (7/7), detektor 2 DB-teszt (törölt meccs góllal; jövőbeli kezdésű
+  `finished`, `missing_result` nélkül).
+- **Kapu:** `cargo test --workspace --no-fail-fast -- --test-threads=1` →
+  **EXIT=0, 132 tesztbináris zöld, 806 teszt, 0 bukás**; clippy `-D warnings` →
+  **0**; `cargo fmt --all --check` → **0**; Core `swift test` **184/184**;
+  FootballApp `xcodebuild build` → **BUILD SUCCEEDED**.
+- **Közben javított fixture-hiba:** a `trust_e2e` / `identity_e2e` fixture a
+  lezárt meccset fixen `16:00Z`-re írta, ezért 16:00Z előtti futáskor maga a
+  fixture volt „jövőbeli kezdésű finished” — az új szabály helyesen blokkolta.
+  A kickoff most a `now`-hoz relatív (`now-2h` lezárt, `now-1h` tükörpár), az
+  1 órás dedupe-távolság megtartva; az állítások változatlanok.
+- **Visszaállás:** a szabály törlése a `default_rules()`-ból és a domain-
+  függvény; a `rules/mod.rs` `ResultStatusInvariantRule` blokk; az
+  `IssueCode::ResultStatusConflict` ágak; a detektor blokk; a
+  `0042_result_status_invariant.sql` (DB-ben `DELETE FROM ops.validation_rule
+  WHERE rule_key='RESULT_STATUS_INVARIANT'`); a verzió vissza `1.3`-ra; Swift:
+  a `resultStatusConflict` ágak és a szűrőlista-elem.
+
+### Állapot–eredmény invariáns: egy definíció, két fogyasztó
+
+- **Hiba:** a `detect_day` a `core.match_result` sor puszta létezését nézte
+  (`r.match_id IS NOT NULL`), a verifikációs szabály viszont bármilyen kitöltött
+  gólmez őt. Egy üres eredmény-sor így hamis `result_status_conflict` jelet
+  adhatott a detektorban, miközben a szabály nem tüzelt.
+- **Egy definíció:** a domain `result_has_value` (van-e bármilyen gólérték) és
+  `result_is_claimed` (gólérték + nem `void`/`abandoned` érvényesség) predikátuma
+  az igazság; a `detect_day` SQL-je ezt tükrözi (8 gólmez ő + `validity IN
+  ('valid','awarded')`), a sor létezése nem számít.
+- **Érvényesség a pillanatképben:** `MatchResultSnapshot.validity:
+  StoredResultValidity` (`valid`/`void`/`awarded`/`abandoned`), a `reverify_match`
+  a `core.match_result.validity`-ból tölti (ismeretlen érték → `valid`), a
+  forrásból származó eredmény mindig `valid`. A `void` sor gólszámai
+  adminisztratív nyomok, nem eredmény; a félbeszakadt meccs megmaradt
+  részeredménye (`abandoned`) szintén nem.
+- **Nem blokkol tévesen:** `awarded` státusz + eredmény lezárt státusz, csak a
+  jövőbeli kezdés ág terjed ki rá; `validity = 'void'`/`'abandoned'` sor nem
+  tüzel; `awarded` érvényesség viszont igen (adminisztratív eredmény).
+- **Mérés (dev DB):** 308 028 eredmény-sor, ebből **0 üres**; a gate-elt napokon
+  a nem lezárt meccsek között **23 `canceled` + gólérték** (mind `valid`),
+  `abandoned`/`awarded` + eredmény **0**, `void`/`abandoned` érvényesség **0** —
+  a szigorítás ma nem változtat a jelzésen, csak a hamis pozitív lehetőségét
+  szünteti meg.
+- **Tesztek (futott):** domain `void_or_abandoned_validity_is_not_a_claimed_result`,
+  `awarded_validity_on_a_canceled_match_is_still_a_conflict`; storage
+  `detector_ignores_an_empty_result_row`, `detector_respects_a_void_result`,
+  `detector_respects_an_abandoned_result` + a meglévő canceled/jövőbeli kezdés
+  esetek.
+
+### Kezdés-oszlop jelölése (FT / ET / 11-ES / MEGÍTÉLT)
+
+- A napi lista kezdés-oszlopa eddig minden lezárt meccsnél fixen „FT”-t írt,
+  holott a pontszám hosszabbításnál a 120. perc állása, a megítélt meccs pedig
+  külön ág.
+- **Egy szabály:** `ScoreDisplay.finishLabel(status:display:decidedBy:)` —
+  a `decided_by` (`ft`/`et`/`pens`) az elsődleges forrás, ha van; különben a
+  kijelzett `ScoreDisplay.Kind` (`regular`/`extraTime`/`penalties`) dönt.
+  Eredmény: `FT` / `ET` / `11-ES`, `awarded` státusznál `MEGÍTÉLT`; nem lezárt
+  meccsnél `nil`. A kártya `finishLabel`-je a kliens-oldali `decidedBy`-t adja
+  át, a `phaseLabel` lezárt ága is ezt használja, a lista nézete ezt írja ki
+  (5+ karakteres jelölésnél 9,5 pt, hogy beférjen a 76 pt-os oszlopba).
+- **Teszt (futott):** `swift test` a FootballAppCore-on → **190/190 zöld**,
+  benne `kindFollowsTheDisplayedScore`, `finishLabelFollowsTheResultKind`
+  (FT / ET / 11-ES / MEGÍTÉLT / `nil` nem lezártnál / `FT` eredmény nélkül) és
+  `decidedByOverridesTheScoreKind` (a `decided_by` elsőbbsége).
+  App-oldali `MatchCardModelTests.testFinishedLabelFollowsTheResultKind` a
+  repóban van, de **nem futott le** (lásd lent).
+
+### Kártya dátum-felirata a DayBoundary napjához
+
+- A napi kártya `dayLabel`/`timeLabel` eddig a gép időzónáját használta
+  (`TimeZone.current`), miközben a lista Budapest-nap szerint csoportosít —
+  nem budapesti gépen a kártya más napot írt, mint a csoport fejléce.
+- **Javítás:** új Core-segédek a `DayBoundary`-n (`shortDayLabel` „dec. 1.”,
+  `clockLabel` „HH:mm”, opcionális `timeZone` paraméterrel), a
+  `MatchCardModel.dayLabel`/`timeLabel` alapértéke `DayBoundary.timeZone` lett,
+  és a kártya a Core formázót használja (a saját, `.current`-es formatterek
+  törölve). Így a nap és az óra ugyanahhoz a Budapest-naphoz tartozik, mint a
+  csoportfejléc.
+- **Teszt (futott, két időzónában):** `cardLabelsFollowTheBudapestDayInTwoZones`
+  (2026-11-30T23:30Z → Budapest „dec. 1.” / 00:30, Los Angeles „nov. 30.” /
+  15:30) és `cardLabelsAgreeWithTheGroupingDay`; `swift test` **188/188**
+  `TZ=Europe/Budapest` (alap), `TZ=America/Los_Angeles` és
+  `TZ=Pacific/Kiritimati` alatt is; `xcodebuild build` **BUILD SUCCEEDED**.
+
+### Kapu-ellenőrzés (kittybot, ismételt mérés)
+
+- A fa állapota: `MIN_EDGE = 0.05` (a 0,10-es emelést a 9b7271f commit mérése
+  túl szigorúnak találta a mai napra), a kalibráció és a szűrők a helyükön; a
+  három egykori bukó teszt már a kalibrált szabályra írt fixture-ökkel fut
+  (`calibrated_edge_shortlist_still_finds_combination`,
+  `theme_slips_include_draw_and_home_over_but_no_btts`,
+  `selection_respects_odds_window_and_unique_matches`).
+- **Mérés (read-only, `fact.odds_quote` + `analytics.prediction`, a legfrissebb
+  ár/láb):** kalibrált edge ≥ 0,10 mellett 1X2-n **319 láb / 308 meccs**
+  (max edge 0,362), OU-n 24 láb / 24 meccs (max 0,329). Napi bontásban az
+  utolsó napokon 11-29: 85, 11-28: 103, 11-27: 62, 11-26: 23, 11-25: 36
+  minősülő meccs — tehát a szigorúbb küszöb mellett is keletkezik szelvény;
+  a „nincs elég láb” csak a mai (részben eltelt) napra igaz.
+- **Teljes kapu:** `cargo test --workspace --no-fail-fast -- --test-threads=1`
+  → **EXIT=0, 132 tesztbináris zöld, 806 teszt, 0 bukás**; kittybot lib 14/14.
+- **Mellékes megfigyelés:** az `analytics.market_line` tábla **0 soros**
+  (a kittybot nem ezt használja, hanem a `fact.odds_quote`-ot, ami 3,09 M sor /
+  193 985 meccs), ezért az ebből számolt lefedettségi riportok elavultak.
+
+### Kártya kezdés-felirat időzóna-jelölése
+
+- A napi kártya órája (a DayBoundary-szelet után) Budapest-napon jár, de a
+  kártya nem mondta meg, melyik időzóna — a hero és az adatlap viszont igen.
+- **Javítás:** `DayBoundary.kickoffZoneLabel` (a meglévő
+  `DetailPresentation.kickoffZoneLabel(DayBoundary.timeZone)`-ra épül, tehát
+  ugyanaz a szöveg: „Budapest idő”), a `MatchCardModel.kickoffZoneLabel`
+  `date_only`-nál `nil`; a `MatchListView` kezdés-oszlopa a pontos idő alatt
+  (lezárt kártyánál az idő után) kiírja 8 pt-os, 0,7-re zsugorodó felirattal,
+  `match.zone.<id>` AX-azonosítóval.
+- **Teszt:** Core `cardKickoffZoneLabelNamesBudapest` (a hero/adatlap
+  megnevezésével egyezik, Los Angelesre „helyi idő (America/Los_Angeles)”)
+  → `swift test` **189/189**; app `testKickoffZoneLabelNamesTheDisplayZone`
+  → `FootballAppTests` **121/121**, `** TEST SUCCEEDED **`; build szintén zöld.
+
+## Nem ellenőrzött
+
+- **App-hosted XCTest (korábban blokkolt, azóta lefutott):** a délelőtti
+  próbálkozásoknál a runner nem csatlakozott (0 teszteset), de a későbbi,
+  párhuzamos szelet nélküli futásnál **121/121 zöld** lett
+  (`-only-testing:FootballAppTests`), benne a korábban nem futott
+  `testFinishedLabelFollowsTheResultKind` és az új
+  `testKickoffZoneLabelNamesTheDisplayZone`.
+- A lista-oszlop és az időzóna-felirat vizuális megjelenése (8 pt-os, 0,7-re
+  zsugorodó felirat a 76 pt-os oszlopban) nincs szemmel ellenőrizve.
+- A fejléc/naptár vizuális megjelenése nem lett megnézve (nincs UI-screenshot).
+- A futó daemon régi bináris; a nap-kulcs javítás kliensoldali, API-változás
+  nem történt.
+
+## Visszaállás
+
+- `git checkout -- apps/FootballAppCore/Sources/FootballAppCore/DayBoundary.swift
+  apps/FootballAppCore/Sources/FootballAppCore/HTTPDayService.swift
+  apps/FootballAppCore/Sources/FootballAppCore/TeamService.swift
+  apps/FootballAppCore/Sources/FootballAppCore/CompetitionService.swift
+  apps/FootballAppCore/Sources/FootballAppCore/OpsFormatting.swift
+  apps/FootballApp/HomeView.swift apps/FootballApp/HomeHeader.swift`
+- Az új tesztfájl (`DayBoundaryTests.swift`) és a `HTTPDayServiceTests`
+  kiegészítés törlése/visszaállítása külön.
+
+## Következő döntési pont
+
+- P2-2 időzóna-felirat, P2-6 `scoreText` FT→ET jelölés, illetve a
+  `competition_timezone='UTC'` adat (95 241 meccs / 133 verseny) kezelése.

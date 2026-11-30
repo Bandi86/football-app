@@ -58,7 +58,7 @@ const CLAIM_LIMIT: i64 = 10;
 // Browser-render (Obscura) 10–45 s között fut; a HTTP-források ennél jóval
 // gyorsabbak. A hosszabb plafon a renderelt forrásokat nem vágja le.
 const FETCH_TIMEOUT_SECS: u64 = 60;
-const RULE_SET_VERSION: &str = "verification-1.3";
+const RULE_SET_VERSION: &str = "verification-1.4";
 const PUBLISH_TIMEZONE: &str = "Europe/Budapest";
 /// A job-utáni dedupe csak a frissen feldolgozott napot takarítja. A review
 /// jóváhagyás, a kézi import és a különböző források viszont később is
@@ -1212,16 +1212,18 @@ pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
             Option<i16>,
             Option<i16>,
             Option<i16>,
+            String,
         ),
     >(
-        "SELECT home_ft, away_ft, home_ht, away_ht, home_et, away_et, home_pens, away_pens
+        "SELECT home_ft, away_ft, home_ht, away_ht, home_et, away_et, home_pens, away_pens,
+                validity
          FROM core.match_result WHERE match_id=$1",
     )
     .bind(match_id)
     .fetch_optional(pool)
     .await?
     .map(
-        |(home_ft, away_ft, home_ht, away_ht, home_et, away_et, home_pens, away_pens)| {
+        |(home_ft, away_ft, home_ht, away_ht, home_et, away_et, home_pens, away_pens, validity)| {
             MatchResultSnapshot {
                 home_ft,
                 away_ft,
@@ -1231,6 +1233,8 @@ pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
                 away_et,
                 home_pens,
                 away_pens,
+                validity: football_domain::StoredResultValidity::parse(&validity)
+                    .unwrap_or_default(),
             }
         },
     );

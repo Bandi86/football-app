@@ -283,8 +283,10 @@ pub fn duplicate_fixture_losers(
             .copied()
             .filter(|&i| rows[i].3 == "exact")
             .min_by_key(|&i| rows[i].4)
-            .or_else(|| indices.iter().copied().min_by_key(|&i| rows[i].4))
-            .expect("a csoport nem lehet üres");
+            .or_else(|| indices.iter().copied().min_by_key(|&i| rows[i].4));
+        let Some(winner) = winner else {
+            continue;
+        };
         for &i in indices {
             if i != winner {
                 losers.insert(rows[i].4);
@@ -317,11 +319,10 @@ pub fn duplicate_instant_losers(
         if indices.len() < 2 {
             continue;
         }
-        let winner = indices
-            .iter()
-            .copied()
-            .min_by_key(|&i| rows[i].4)
-            .expect("nem üres");
+        let winner = indices.iter().copied().min_by_key(|&i| rows[i].4);
+        let Some(winner) = winner else {
+            continue;
+        };
         for &i in indices {
             if i != winner {
                 losers.insert(rows[i].4);

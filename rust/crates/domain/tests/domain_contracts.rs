@@ -1,7 +1,8 @@
 use chrono::{TimeZone, Utc};
 use football_domain::{
     Finding, MatchResultSnapshot, MatchSnapshot, MatchStatus, PublishState, Severity,
-    VerificationReport, VerificationStatus, evaluate_publish_state, result_consistency_findings,
+    StoredResultValidity, VerificationReport, VerificationStatus, evaluate_publish_state,
+    result_consistency_findings,
 };
 
 fn snapshot(status: MatchStatus, result: Option<MatchResultSnapshot>) -> MatchSnapshot {
@@ -39,6 +40,7 @@ fn half_time_score_cannot_exceed_full_time_score() {
         away_et: None,
         home_pens: None,
         away_pens: None,
+        validity: StoredResultValidity::Valid,
     };
     let findings = result_consistency_findings(&snapshot(MatchStatus::Finished, Some(result)));
     assert!(findings.iter().any(|f| f.rule_key == "HT_GREATER_THAN_FT"));
@@ -98,6 +100,7 @@ fn extra_time_only_result_is_valid_for_a_finished_match() {
         away_et: Some(2),
         home_pens: None,
         away_pens: None,
+        validity: StoredResultValidity::Valid,
     };
     assert_eq!(football_domain::final_score(&result), Some((1, 2)));
     assert!(result_consistency_findings(&snapshot(MatchStatus::Finished, Some(result))).is_empty());
@@ -114,6 +117,7 @@ fn missing_ft_and_et_is_still_a_blocker() {
         away_et: None,
         home_pens: None,
         away_pens: None,
+        validity: StoredResultValidity::Valid,
     };
     let findings = result_consistency_findings(&snapshot(MatchStatus::Finished, Some(result)));
     assert!(

@@ -80,11 +80,14 @@ pub struct MatchEditResponse {
 /// A whitelist kanonikus lenyomata: a struct deklarált mezősorrendjében
 /// szerializált JSON SHA-256 lenyomata. Ugyanaz a tartalom mindig ugyanazt
 /// a kulcsot adja, függetlenül a kérésben szereplő kulcsok sorrendjétől.
-fn canonical_key(body: &MatchEditRequest) -> String {
-    let canonical = serde_json::to_vec(body).expect("a szerkesztési kérés szerializálható");
+fn canonical_key(body: &MatchEditRequest) -> Result<String, AppError> {
+    let canonical = serde_json::to_vec(body).map_err(|error| {
+        tracing::error!(%error, "a szerkesztési kérés kanonikus kulcsa nem képezhető");
+        AppError::internal("A szerkesztési kérés feldolgozása sikertelen.")
+    })?;
     let mut hasher = Sha256::new();
     hasher.update(&canonical);
-    format!("canonical-{}", hex_encode(hasher.finalize()))
+    Ok(format!("canonical-{}", hex_encode(hasher.finalize())))
 }
 
 #[utoipa::path(
@@ -116,10 +119,10 @@ pub async fn match_edit(
 
     // A stabil kulcsot még a mezők átvétele előtt számoljuk: a canonical hash
     // a teljes whitelist lenyomata, az explicit kulcs pedig változatlan marad.
-    let request_key = body
-        .idempotency_key
-        .clone()
-        .unwrap_or_else(|| canonical_key(&body));
+    let request_key = match body.idempotency_key.clone() {
+        Some(key) => key,
+        None => canonical_key(&body)?,
+    };
 
     let kickoff_precision = body
         .kickoff_precision
