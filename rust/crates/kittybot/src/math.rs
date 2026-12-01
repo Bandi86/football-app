@@ -1,6 +1,6 @@
 use crate::model::{Candidate, PickLeg, PickSlip, SettlementLeg};
 
-pub const RULE_VERSION: &str = "kittybot-2026-11-30.2";
+pub const RULE_VERSION: &str = "kittybot-2026-12-01.1";
 /// Kalibrált edge küszöb. A 0,10-es emelés mérése szerint túl szigorú:
 /// 2026-11-30-re mindössze 1 jelöltet hagyna (2-lábas kombinációhoz kettő
 /// kell), míg 0,05-tel 3 külön meccsen van pozitív edge-ű láb. A magasabb
@@ -12,8 +12,24 @@ pub const MIN_COMBINED_ODDS: f64 = 3.00;
 pub const MAX_COMBINED_ODDS: f64 = 5.00;
 pub const KELLY_FRACTION: f64 = 0.20;
 pub const MIN_STAKE: f64 = 200.0;
+/// A minimum a portfólió 5%-a (vagy 200 egység, ha az nagyobb).
+/// 2026-12-01: korábban a 0.5-ös mérési biztonsági szorzó a 200-as
+/// minimum UTÁN csökkentette a tétet 100-ra — ezért a minimumot most
+/// a szorzó után alkalmazzuk (`stake_floor`).
+pub const MIN_STAKE_PCT: f64 = 0.05;
 pub const MAX_STAKE_PCT: f64 = 0.10;
 pub const START_PORTFOLIO: f64 = 5_000.0;
+
+/// Végső tétküszöb: max(200, portfólió × 5%), de legfeljebb a portfólió 10%-a.
+/// A biztonsági szorzó UTÁN hívjuk, így a 0.5-ös szorzó nem viheti 100 alá.
+pub fn stake_floor(portfolio: f64) -> f64 {
+    if portfolio <= 0.0 {
+        return 0.0;
+    }
+    MIN_STAKE
+        .max(portfolio * MIN_STAKE_PCT)
+        .min(portfolio * MAX_STAKE_PCT)
+}
 
 /// Egy meccs eredménye a piac szempontjából. A sima piacok a 90 perces
 /// (`home_ft`/`away_ft`) eredményt használják; a speciális piacok a
@@ -132,7 +148,7 @@ fn kelly_stake_fraction(
     let raw = ((b * probability - q) / b).max(0.0);
     let adjusted = raw * fraction;
     let cap = portfolio * MAX_STAKE_PCT;
-    let stake = (portfolio * adjusted).clamp(MIN_STAKE.min(cap), cap);
+    let stake = (portfolio * adjusted).clamp(stake_floor(portfolio), cap);
     (raw, adjusted, stake)
 }
 
@@ -459,7 +475,7 @@ fn build_slips(
             KELLY_FRACTION
         };
         let (raw, adjusted, base_stake) = kelly_stake_fraction(odds, prob, portfolio, fraction);
-        let stake = (base_stake * config.stake_multiplier).max(100.0);
+        let stake = (base_stake * config.stake_multiplier).max(stake_floor(portfolio));
         if stake <= 0.0 || spent + stake > exposure_cap {
             continue;
         }
@@ -708,6 +724,14 @@ pub fn theme_slips(
         themed.push((market.into(), c));
     }
 
+    let theme_explanation = |theme: &str| -> String {
+        match theme {
+            "home_over" => "home_over = hazai győzelem ÉS 2,5 gól felett, ugyanazon a meccsen (kombinált piac; p = a két modellvalószínűség kisebbike)".into(),
+            "draw" => "draw = 1X2 döntetlen (egypiaci kísérlet)".into(),
+            other => format!("{other} téma kísérlete"),
+        }
+    };
+
     for (theme, c) in themed {
         if out.len() >= 2 || current_spent >= cap {
             break;
@@ -718,7 +742,7 @@ pub fn theme_slips(
             portfolio,
             KELLY_FRACTION * 0.5,
         );
-        let stake = (base * config.stake_multiplier).max(100.0);
+        let stake = (base * config.stake_multiplier).max(stake_floor(portfolio));
         if current_spent + stake > cap {
             continue;
         }
@@ -746,7 +770,7 @@ pub fn theme_slips(
             stake,
             rule_version: RULE_VERSION.into(),
             kind: "experiment".into(),
-            experiment_reason: format!("{theme} téma kísérlete"),
+            experiment_reason: theme_explanation(&theme),
             theme,
         });
     }
@@ -802,6 +826,27 @@ mod tests {
     }
 
     #[test]
+    fn stake_floor_is_five_pct_of_portfolio_or_200_and_never_above_ten_pct() {
+        // 5000 × 5% = 250 > 200; 3000 × 5% = 150 < 200 → a 200-as minimum él.
+        assert!((stake_floor(5_000.0) - 250.0).abs() < 1e-9);
+        assert!((stake_floor(3_000.0) - 200.0).abs() < 1e-9);
+        // A portfólió 5%-a (5000) a 10%-os cap (10000) alatt van → a floor 5000.
+        assert!((stake_floor(100_000.0) - 5_000.0).abs() < 1e-9);
+        assert_eq!(stake_floor(0.0), 0.0);
+    }
+
+    #[test]
+    fn safety_gate_halving_cannot_push_stake_below_five_pct() {
+        // A 2026-12-01-i hiba: a 0.5-ös szorzó a 200-as minimum után 100-at adott.
+        let portfolio = 6_499.41;
+        let floor = stake_floor(portfolio); // ≈ 324.97
+        let base_stake: f64 = 250.0; // alacsony Kelly, de a floor mérvadó
+        let gated = (base_stake * 0.5_f64).max(floor);
+        assert!((gated - floor).abs() < 1e-9, "stake={gated}, floor={floor}");
+        assert!((gated / portfolio - MIN_STAKE_PCT).abs() < 1e-9);
+    }
+
+    #[test]
     fn calibrated_edge_shortlist_still_finds_combination() {
         // A régi teszt 1.30/0.85 és 1.40/0.80 lábai kalibráltan NEGATÍV
         // edge-űek (0.685<0.769, ill. 0.644<0.714), ezért a 2026-11-30.2
@@ -850,6 +895,13 @@ mod tests {
         assert!(themes.contains(&"draw"), "themes={themes:?}");
         assert!(themes.contains(&"home_over"), "themes={themes:?}");
         assert!(!themes.contains(&"btts_over"), "themes={themes:?}");
+        let home_over = slips.iter().find(|s| s.theme == "home_over").unwrap();
+        assert!(
+            home_over.experiment_reason.contains("hazai győzelem")
+                && home_over.experiment_reason.contains("2,5 gól felett"),
+            "reason={}",
+            home_over.experiment_reason
+        );
         assert!(
             slips
                 .iter()
