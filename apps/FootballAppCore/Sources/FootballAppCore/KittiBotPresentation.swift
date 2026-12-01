@@ -160,8 +160,7 @@ public enum KittiBotPresentation {
     /// Nem számol új Kelly-t: a szerver által rögzített értékeket mutatja sorrendben.
     public static func stakeSteps(
         slip: KittiBotSlipDTO,
-        decision: KittiBotDecision,
-        minStake: Double = 200
+        decision: KittiBotDecision
     ) -> [StakeStep] {
         var steps: [StakeStep] = [
             StakeStep(label: "Nyers Kelly", value: percent(slip.kellyRaw),
@@ -176,17 +175,22 @@ public enum KittiBotPresentation {
                 value: money(beforeFloor),
                 detail: "\(money(portfolio)) × \(percent(slip.kellyFraction))"
             ))
-            let floored = max(beforeFloor, min(minStake, portfolio * (decision.exposure ?? 0.10)))
-            if floored > beforeFloor {
-                steps.append(StakeStep(label: "Szabályi minimum", value: money(floored),
-                                       detail: "a számított tét alatt a minimum lép érvénybe"))
-            }
-            if let mult = decision.stakeMultiplier, mult < 0.99 {
+            // 2026-12-01.1: a biztonsági szorzó a minimum ELŐTT lép érvénybe.
+            let multiplier = decision.stakeMultiplier ?? 1.0
+            let afterGate = beforeFloor * multiplier
+            if multiplier < 0.99 {
                 steps.append(StakeStep(
                     label: "Biztonsági kapu",
-                    value: "×\(num(mult, digits: 2))",
+                    value: "×\(num(multiplier, digits: 2))",
                     detail: decision.activeBranch
                 ))
+            }
+            // A minimum max(200, portfólió × 5%), de legfeljebb 10%.
+            let floor = min(max(200.0, portfolio * 0.05), portfolio * 0.10)
+            let floored = max(afterGate, floor)
+            if floored > afterGate {
+                steps.append(StakeStep(label: "Szabályi minimum", value: money(floored),
+                                       detail: "minimum = max(200, portfólió × 5%), legfeljebb 10%"))
             }
         }
         steps.append(StakeStep(label: "Végeredmény", value: money(slip.stake),

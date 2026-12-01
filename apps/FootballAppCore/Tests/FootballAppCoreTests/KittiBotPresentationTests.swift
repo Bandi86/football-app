@@ -30,17 +30,20 @@ final class KittiBotPresentationTests: XCTestCase {
         XCTAssertEqual(KittiBotDecision(notes: notes).activeBranch, "Nyerés utáni emelés")
     }
 
-    func testStakeStepsShowWhyStakeIsOneHundred() {
-        let slip = slip(stake: 100, kellyRaw: 0.1427, kellyFraction: 0.0285)
+    func testStakeStepsShowSafetyGateBeforeFivePercentFloor() {
+        // 2026-12-01.1: a biztonsági szorzó a minimum ELŐTT, a minimum
+        // a portfólió 5%-a (6257.20 × 0.05 ≈ 312.86) — nem 200/100.
+        let slip = slip(stake: 313, kellyRaw: 0.1427, kellyFraction: 0.0285)
         let steps = KittiBotPresentation.stakeSteps(slip: slip, decision: KittiBotDecision(notes: todayNotes))
         XCTAssertEqual(steps.count, 6)
         XCTAssertEqual(steps[0].value, "14,3%")
         XCTAssertEqual(steps[1].value, "2,8%")
         XCTAssertEqual(steps[2].value, "178")
-        XCTAssertEqual(steps[3].label, "Szabályi minimum")
-        XCTAssertEqual(steps[3].value, "200")
-        XCTAssertEqual(steps[4].value, "×0,50")
-        XCTAssertEqual(steps.last?.value, "100")
+        XCTAssertEqual(steps[3].label, "Biztonsági kapu")
+        XCTAssertEqual(steps[3].value, "×0,50")
+        XCTAssertEqual(steps[4].label, "Szabályi minimum")
+        XCTAssertEqual(steps[4].value, "313")
+        XCTAssertEqual(steps.last?.value, "313")
     }
 
     func testMarketLabelsAreHumanReadable() {
