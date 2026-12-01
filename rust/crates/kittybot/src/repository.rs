@@ -183,8 +183,11 @@ pub async fn generate_day(
     } else {
         String::new()
     };
+    let core_count = slips.iter().filter(|s| s.kind == "core").count();
+    let experiment_count = slips.iter().filter(|s| s.kind == "experiment").count();
+    let total_stake: f64 = slips.iter().map(|s| s.stake).sum();
     let notes = format!(
-        "candidates={} portfolio={:.2} last_profit={:.2} drawdown={:.3} stake_mult={:.2} max_slips={} exposure={:.2} experiment={} rule={}{}",
+        "candidates={} portfolio={:.2} last_profit={:.2} drawdown={:.3} stake_mult={:.2} max_slips={} exposure={:.2} experiment={} slips={} core={} exp={} staked={:.2} stake_pct={:.2} rule={}{}",
         candidates.len(),
         portfolio,
         last_profit,
@@ -193,6 +196,15 @@ pub async fn generate_day(
         config.max_slips,
         config.max_daily_exposure_pct,
         config.experiment,
+        slips.len(),
+        core_count,
+        experiment_count,
+        total_stake,
+        if portfolio > 0.0 {
+            total_stake / portfolio
+        } else {
+            0.0
+        },
         RULE_VERSION,
         brier_note
     );
