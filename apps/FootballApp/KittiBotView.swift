@@ -429,15 +429,16 @@ struct KittiBotView: View {
             }
 
             ForEach(Array(slip.legs.enumerated()), id: \.element.matchId) { legIndex, leg in
-                legCard(leg, slipIndex: index, legIndex: legIndex, settlement: item.legs.first {
-                    $0.matchId == leg.matchId && $0.market == leg.market && $0.outcome == leg.outcome
-                })
+                legCard(leg, slipIndex: index, legIndex: legIndex,
+                        settlement: settlement(for: leg, in: item))
             }
 
             DisclosureGroup {
                 VStack(alignment: .leading, spacing: 6) {
+                    // A 2026-12-01.1 szabálynál a core már maga számolja az
+                    // 5%-os minimumt, a régi minStake paraméter megszűnt.
                     ForEach(Array(KittiBotPresentation.stakeSteps(
-                        slip: slip, decision: decision, minStake: 200
+                        slip: slip, decision: decision
                     ).enumerated()), id: \.offset) { stepIndex, step in
                         HStack(spacing: 8) {
                             Text("\(stepIndex + 1)")
@@ -506,6 +507,15 @@ struct KittiBotView: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(label): \(value)")
         .accessibilityIdentifier("kittibot.slip.\(id)")
+    }
+
+    /// A láb rendezési eredménye; a keresést külön metódusba tettük, hogy a
+    /// Swift típus-ellenőrzője ne a ViewBuilder closure-ban küzdjön vele.
+    private func settlement(for leg: KittiBotLegDTO,
+                            in item: KittiBotSlipWithSettlementDTO) -> KittiBotSettlementLegDTO? {
+        item.legs.first {
+            $0.matchId == leg.matchId && $0.market == leg.market && $0.outcome == leg.outcome
+        }
     }
 
     @ViewBuilder
