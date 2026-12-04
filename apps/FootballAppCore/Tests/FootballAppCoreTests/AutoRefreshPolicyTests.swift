@@ -1,3 +1,4 @@
+import Foundation
 import Testing
 @testable import FootballAppCore
 
@@ -29,5 +30,34 @@ import Testing
             from: .active, to: .background))
         #expect(!AutoRefreshPolicy.shouldRefreshOnActivation(
             from: .background, to: .inactive))
+    }
+
+    /// Budapest 23:30 (22:30 UTC) még a mai nap, 00:30 (23:30 UTC) már a holnapi:
+    /// a futó appnak ekkor kell átváltania, injektált idővel mérve.
+    @Test func dayRolloverFollowsTheBudapestBoundary() {
+        let before = ISO8601DateFormatter().date(from: "2026-12-03T22:30:00Z")!
+        let after = ISO8601DateFormatter().date(from: "2026-12-03T23:30:00Z")!
+        let selected = DayBoundary.calendar.date(
+            from: DateComponents(year: 2026, month: 12, day: 3))!
+        #expect(!AutoRefreshPolicy.shouldRollOverToToday(
+            selectedDate: selected, now: before))
+        #expect(AutoRefreshPolicy.shouldRollOverToToday(
+            selectedDate: selected, now: after))
+    }
+
+    @Test func selectedPastDayIsRolledOverToTodaysDate() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-04T08:00:00Z")!
+        let past = DayBoundary.calendar.date(
+            from: DateComponents(year: 2026, month: 12, day: 3))!
+        #expect(AutoRefreshPolicy.shouldRollOverToToday(
+            selectedDate: past, now: now))
+    }
+
+    @Test func manuallySelectedFutureDayIsNotOverwritten() {
+        let now = ISO8601DateFormatter().date(from: "2026-12-03T08:00:00Z")!
+        let future = DayBoundary.calendar.date(
+            from: DateComponents(year: 2026, month: 12, day: 4))!
+        #expect(!AutoRefreshPolicy.shouldRollOverToToday(
+            selectedDate: future, now: now))
     }
 }

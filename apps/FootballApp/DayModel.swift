@@ -14,6 +14,8 @@ final class DayModel {
     }
 
     var selectedDate: Date = Date()
+    /// Injektálható rendszeridő: a napváltás-viselkedés ettől függetlenül tesztelhető.
+    private let now: () -> Date
     var state: State = .idle
     /// Háttér-frissítés hibája: a már megjelenített tartalmat nem törli.
     private(set) var lastRefreshFailed = false
@@ -28,10 +30,13 @@ final class DayModel {
 
     init(
         loader: any RuntimeInfoLoading = RuntimeInfoLoader(),
-        serviceFactory: ((RuntimeInfo) throws -> DayService)? = nil
+        serviceFactory: ((RuntimeInfo) throws -> DayService)? = nil,
+        now: @escaping () -> Date = { Date() }
     ) {
         self.loader = loader
         self.serviceFactory = serviceFactory ?? DayModel.makeService
+        self.now = now
+        self.selectedDate = now()
     }
 
     func load() async {
@@ -45,6 +50,7 @@ final class DayModel {
     }
 
     func load(showingLoading: Bool) async {
+        rollOverToTodayIfNeeded()
         generation &+= 1
         let currentGeneration = generation
         if showingLoading {
@@ -91,7 +97,16 @@ final class DayModel {
     }
 
     func goToToday() {
-        selectedDate = Date()
+        selectedDate = now()
+    }
+
+    /// Éjfél után a futó app magától a mai napra vált. Csak a kiválasztott napot
+    /// érinti: a kézi nap-léptetéssel kiválasztott múlt/jövő nap változatlan marad,
+    /// amíg az aktuális ma (tehát a kiválasztott nap már nem „ma”) el nem múlik.
+    private func rollOverToTodayIfNeeded() {
+        if AutoRefreshPolicy.shouldRollOverToToday(selectedDate: selectedDate, now: now()) {
+            selectedDate = now()
+        }
     }
 
     private static func makeService(_ info: RuntimeInfo) throws -> DayService {

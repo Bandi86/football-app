@@ -217,4 +217,37 @@ final class DayModelTests: XCTestCase {
         model.goToNextDay()
         XCTAssertEqual(DayBoundary.dateKey(for: model.selectedDate), "2026-12-01")
     }
+
+    /// A futó app éjfél után, kézi beavatkozás nélkül vált a mai napra: a
+    /// időzítő által hívott `refresh()` is az új dátumot kéri el az API-tól.
+    func testRefreshAfterMidnightRollsOverToTodayAndRequestsThatDay() async throws {
+        let dateBefore = ISO8601DateFormatter().date(from: "2026-12-03T22:30:00Z")!
+        let dateAfter = ISO8601DateFormatter().date(from: "2026-12-03T23:30:00Z")! // 00:30 Budapest
+        var now = dateBefore
+        var requested: [Date] = []
+        let recorder = RecordingService { date in
+            requested.append(date)
+        }
+        let model = DayModel(
+            loader: StubLoader(result: .success(info)),
+            serviceFactory: { _ in recorder },
+            now: { now }
+        )
+        XCTAssertEqual(DayBoundary.dateKey(for: model.selectedDate), "2026-12-03")
+
+        now = dateAfter
+        await model.refresh()
+
+        XCTAssertEqual(DayBoundary.dateKey(for: model.selectedDate), "2026-12-04")
+        XCTAssertEqual(requested.count, 1)
+        XCTAssertEqual(DayBoundary.dateKey(for: requested[0]), "2026-12-04")
+    }
+
+    private struct RecordingService: DayService {
+        let record: (Date) -> Void
+        func day(for date: Date) async throws -> DayFeed {
+            record(date)
+            return DayFeed(refreshedAt: nil, matches: [])
+        }
+    }
 }

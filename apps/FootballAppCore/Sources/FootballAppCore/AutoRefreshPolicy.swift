@@ -22,6 +22,16 @@ public enum AppLifecyclePhase: Equatable {
 }
 
 extension AutoRefreshPolicy {
+    /// A napváltás-figyelő döntése: a kiválasztott nap akkor avult el, amikor
+    /// az már a múlt (éjfél után a futó app így áll át magától, kézi „Ma” gomb
+    /// vagy újraindítás nélkül). Egy kézzel kiválasztott jövőbeli napot nem
+    /// írunk felül. A `now` injektálása miatt időfüggetlenül tesztelhető.
+    public static func shouldRollOverToToday(selectedDate: Date, now: Date = Date()) -> Bool {
+        DayBoundary.dateKey(for: selectedDate) < DayBoundary.dateKey(for: now)
+    }
+}
+
+extension AutoRefreshPolicy {
     /// A háttérben töltött idő alatt a daemon új eredményeket/oddsokat írhat,
     /// miközben az időzített kör szuszpendálva van. Ezért a felhasználó elé
     /// kerüléskor (inactive/background → active) azonnal újra kérjük az adatot —
