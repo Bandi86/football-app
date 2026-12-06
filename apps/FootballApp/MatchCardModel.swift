@@ -9,6 +9,12 @@ struct MatchOdds {
     let bttsNo: Double?
     let over25: Double?
     let under25: Double?
+
+    /// Bármely piac értéke odds adatnak számít — az 1X2 hiányozhat, miközben
+    /// BTTS/OU rendelkezésre áll (pl. tipplap-forrású NB I meccsek).
+    var hasAnyValue: Bool {
+        [home, draw, away, bttsYes, bttsNo, over25, under25].contains { $0 != nil }
+    }
 }
 
 enum Outcome {
@@ -377,11 +383,10 @@ struct MatchCardModel: Identifiable {
     /// A kártya forduló-felirata a nyers címkéből.
     var roundText: String? { Self.roundText(for: roundLabel) }
 
-    /// Csak az 1X2 piac látszik a kártyán; ha nincs egyik odds sem, a blokk rejtve.
-    var hasOdds: Bool {
-        guard let odds else { return false }
-        return odds.home != nil || odds.draw != nil || odds.away != nil
-    }
+    /// Bármely elérhető piac odds adatnak számít. Az NB I tipplap-os
+    /// meccseinél nincs 1X2 (home/draw/away null), de van BTTS és over/under
+    /// — ezeket korábban tévesen „odds nélkül”-ként kezelte a kliens.
+    var hasOdds: Bool { odds?.hasAnyValue ?? false }
 
     var oddsPills: [OddsPill] {
         guard let odds else { return [] }

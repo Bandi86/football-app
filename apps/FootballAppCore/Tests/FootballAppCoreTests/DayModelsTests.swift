@@ -24,6 +24,25 @@ import Testing
         #expect(match.blockers.isEmpty)
     }
 
+    /// Tipplap-forrásnál nincs 1X2, de van BTTS/OU — a meccs még odds-os.
+    @Test func dayMatchHasOddsWhenOnlySecondaryMarketsExist() throws {
+        let json = """
+        {"date":"2026-12-06","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000901","kickoff_at":"2026-12-06T18:00:00Z",
+           "status":"scheduled","home":"Honvéd","away":"Ferencváros","home_score":null,"away_score":null,
+           "publish_state":"verified_publish","blockers":[],
+           "odds":{"home":null,"draw":null,"away":null,"btts_yes":1.68,"btts_no":1.94,
+                   "over25":1.53,"under25":2.2}},
+          {"id":"00000000-0000-0000-0000-000000000902","kickoff_at":"2026-12-06T19:00:00Z",
+           "status":"scheduled","home":"A","away":"B","home_score":null,"away_score":null,
+           "publish_state":"verified_publish","blockers":[],"odds":{}}
+        ]}
+        """.data(using: .utf8)!
+        let matches = try APIDecoding.makeDecoder().decode(DayResponse.self, from: json).matches
+        #expect(matches[0].hasOdds)
+        #expect(!matches[1].hasOdds)
+    }
+
     @Test func unknownPublishStateMapsToUnknown() throws {
         let json = """
         {"date":"2026-11-09","timezone":"Europe/Budapest","matches":[

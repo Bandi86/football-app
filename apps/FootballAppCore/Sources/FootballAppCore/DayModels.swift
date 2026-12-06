@@ -52,6 +52,9 @@ public struct OddsSnapshot: Decodable, Equatable, Sendable {
 }
 
 public struct DayMatch: Decodable, Equatable, Identifiable, Sendable {
+    /// A meccsnek akkor van odds-a, ha bármely piacra van érték — az 1X2
+    /// hiányozhat (pl. tipplap-forrás), miközben BTTS/OU rendelkezésre áll.
+    public var hasOdds: Bool { odds?.hasAnyValue ?? false }
     public let id: UUID
     public let kickoffAt: Date
     /// „exact" vagy „date_only": utóbbinál a kezdés ideje still placeholder,

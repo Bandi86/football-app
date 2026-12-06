@@ -101,7 +101,7 @@ enum MatchFilter: String, CaseIterable, Identifiable {
                 homeEt: match.homeEt, awayEt: match.awayEt)
             return MatchCardModel.isMissingResult(status: match.status, finalScore: finalScore)
         case .missingOdds:
-            return match.odds == nil
+            return !match.hasOdds
         case .missingLogo:
             return (match.homeLogo ?? "").isEmpty || (match.awayLogo ?? "").isEmpty
         case .missingCompetitionLogo:
@@ -132,7 +132,7 @@ enum MatchFilter: String, CaseIterable, Identifiable {
             return MatchCardModel.isMissingResult(status: card.status,
                                                   finalScore: card.finalScore)
         case .missingOdds:
-            return card.odds == nil
+            return !card.hasOdds
         case .missingLogo:
             return (card.homeLogo ?? "").isEmpty || (card.awayLogo ?? "").isEmpty
         case .missingCompetitionLogo:

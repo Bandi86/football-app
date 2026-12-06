@@ -399,7 +399,7 @@ struct HomeView: View {
 
     private var loadedOddsCount: Int {
         guard case .loaded(let feed) = model.state else { return 0 }
-        return feed.matches.filter { $0.odds != nil }.count
+        return feed.matches.filter { $0.hasOdds }.count
     }
 
     private var featuredEmptyHint: some View {

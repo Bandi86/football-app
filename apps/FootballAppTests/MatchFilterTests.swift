@@ -186,7 +186,13 @@ final class MatchFilterTests: XCTestCase {
           {"id":"00000000-0000-0000-0000-000000000012","kickoff_at":"2026-11-21T20:00:00Z",
            "kickoff_precision":"exact","status":"scheduled","home":"C","away":"D",
            "publish_state":"verified_publish","blockers":[],
-           "competition_name":"Teszt Liga","country_code":"HUN","country_name":"Hungary","tier":1}
+           "competition_name":"Teszt Liga","country_code":"HUN","country_name":"Hungary","tier":1},
+          {"id":"00000000-0000-0000-0000-000000000013","kickoff_at":"2026-11-21T22:00:00Z",
+           "kickoff_precision":"exact","status":"scheduled","home":"Honvéd","away":"Ferencváros",
+           "publish_state":"verified_publish","blockers":[],
+           "competition_name":"NB I","country_code":"HUN","country_name":"Hungary","tier":1,
+           "odds":{"home":null,"draw":null,"away":null,"btts_yes":1.68,"btts_no":1.94,
+                   "over25":1.53,"under25":2.2}}
         ]}
         """
         let matches = try decode(json)
