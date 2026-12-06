@@ -453,6 +453,31 @@ final class MatchCardModelTests: XCTestCase {
         XCTAssertEqual(card.kickoffNote, "időpont egyeztetés alatt")
     }
 
+    /// 12-06: hat `date_only` sor van valós eredménnyel lezárva; a kártya
+    /// nem mutathat „időpont egyeztetés alatt”-ot helyette. Ugyanígy a
+    /// `postponed` sornál sem — ott az elhalasztás a lényeg.
+    func testDateOnlyNoteIsHiddenForFinishedAndPostponed() throws {
+        let matches = try decode("""
+        {"date":"2026-12-06","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000801","kickoff_at":"2026-12-06T00:00:00Z",
+           "kickoff_precision":"date_only","status":"finished","home":"Nacional","away":"Juventud",
+           "home_score":3,"away_score":0,"publish_state":"verified_publish","blockers":[]},
+          {"id":"00000000-0000-0000-0000-000000000802","kickoff_at":"2026-12-06T12:00:00Z",
+           "kickoff_precision":"date_only","status":"postponed","home":"A","away":"B",
+           "home_score":null,"away_score":null,"publish_state":"verified_publish","blockers":[]},
+          {"id":"00000000-0000-0000-0000-000000000803","kickoff_at":"2026-12-06T00:00:00Z",
+           "kickoff_precision":"date_only","status":"scheduled","home":"C","away":"D",
+           "home_score":null,"away_score":null,"publish_state":"verified_publish","blockers":[]}
+        ]}
+        """)
+        let finished = MatchCardModel.from(matches[0])
+        XCTAssertEqual(finished.scoreText, "3 – 0")
+        XCTAssertNil(finished.kickoffNote)
+        XCTAssertNil(MatchCardModel.from(matches[1]).kickoffNote)
+        XCTAssertEqual(MatchCardModel.from(matches[2]).kickoffNote,
+                       "időpont egyeztetés alatt")
+    }
+
     /// A kártya órája Budapest-napon jár, ezt ki kell mondani — ugyanaz a
     /// felirat, mint a hero és az adatlap „Időpont” sora; `date_only`-nál
     /// nincs óra, ezért nincs felirat sem.

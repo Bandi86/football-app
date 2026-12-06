@@ -310,7 +310,14 @@ struct MatchCardModel: Identifiable {
     var timeDisplay: String { hasExactKickoff ? time : "" }
 
     /// A kezdés-oszlop második sora, ha nincs pontos idő.
-    var kickoffNote: String? { hasExactKickoff ? nil : "időpont egyeztetés alatt" }
+    ///
+    /// Lezárult meccsnél (van végeredmény) és elhalasztottnál nem szabad
+    /// „időpont egyeztetés alatt”-ot mutatni: az eredmény, illetve az
+    /// elhalasztás ténye a lényeges, a placeholder idő félrevezető.
+    var kickoffNote: String? {
+        guard !hasExactKickoff, !isFinished, status != "postponed" else { return nil }
+        return "időpont egyeztetés alatt"
+    }
 
     /// A kártya órájának időzóna-felirata („Budapest idő”) — ugyanaz a
     /// megnevezés, mint a hero és az adatlap „Időpont” sora. `date_only`
