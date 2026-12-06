@@ -40,17 +40,17 @@ import Testing
         let selected = DayBoundary.calendar.date(
             from: DateComponents(year: 2026, month: 12, day: 3))!
         #expect(!AutoRefreshPolicy.shouldRollOverToToday(
-            selectedDate: selected, now: before))
+            selectedDate: selected, knownToday: selected, now: before))
         #expect(AutoRefreshPolicy.shouldRollOverToToday(
-            selectedDate: selected, now: after))
+            selectedDate: selected, knownToday: selected, now: after))
     }
 
-    @Test func selectedPastDayIsRolledOverToTodaysDate() {
+    @Test func manuallySelectedPastDayIsNotOverwritten() {
         let now = ISO8601DateFormatter().date(from: "2026-12-04T08:00:00Z")!
         let past = DayBoundary.calendar.date(
             from: DateComponents(year: 2026, month: 12, day: 3))!
-        #expect(AutoRefreshPolicy.shouldRollOverToToday(
-            selectedDate: past, now: now))
+        #expect(!AutoRefreshPolicy.shouldRollOverToToday(
+            selectedDate: past, knownToday: now, now: now))
     }
 
     @Test func manuallySelectedFutureDayIsNotOverwritten() {
@@ -58,6 +58,6 @@ import Testing
         let future = DayBoundary.calendar.date(
             from: DateComponents(year: 2026, month: 12, day: 4))!
         #expect(!AutoRefreshPolicy.shouldRollOverToToday(
-            selectedDate: future, now: now))
+            selectedDate: future, knownToday: now, now: now))
     }
 }

@@ -243,6 +243,31 @@ final class DayModelTests: XCTestCase {
         XCTAssertEqual(DayBoundary.dateKey(for: requested[0]), "2026-12-04")
     }
 
+    /// A naptárhibit reprezentáló regresszió: a kézzel kiválasztott korábbi
+    /// napot a load()/refresh() nem írhatja felül a mai nappal.
+    func testLoadKeepsManuallySelectedPastDay() async throws {
+        let now = ISO8601DateFormatter().date(from: "2026-12-06T08:00:00Z")!
+        var requested: [Date] = []
+        let recorder = RecordingService { date in
+            requested.append(date)
+        }
+        let model = DayModel(
+            loader: StubLoader(result: .success(info)),
+            serviceFactory: { _ in recorder },
+            now: { now }
+        )
+        model.goToPreviousDay()
+        let past = model.selectedDate
+
+        await model.refresh()
+
+        XCTAssertEqual(DayBoundary.dateKey(for: model.selectedDate),
+                       DayBoundary.dateKey(for: past))
+        XCTAssertEqual(requested.count, 1)
+        XCTAssertEqual(DayBoundary.dateKey(for: requested[0]),
+                       DayBoundary.dateKey(for: past))
+    }
+
     private struct RecordingService: DayService {
         let record: (Date) -> Void
         func day(for date: Date) async throws -> DayFeed {
