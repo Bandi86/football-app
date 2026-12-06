@@ -170,10 +170,32 @@ final class MatchCardModelTests: XCTestCase {
         """)
         let card = MatchCardModel.from(matches[0])
         XCTAssertTrue(card.hasOdds)
-        XCTAssertEqual(card.oddsPills.map(\.label), ["1", "X", "2"])
-        XCTAssertEqual(card.oddsPills.map(\.value), ["1,85", "3,40", "4,20"])
-        XCTAssertEqual(card.oddsPills.map(\.isWinner), [true, false, false])
-        XCTAssertEqual(card.oddsAccessibilityText, "1: 1,85, X: 3,40, 2: 4,20")
+        XCTAssertEqual(card.oddsPills.map(\.label),
+                       ["1", "X", "2", "BTTS I", "BTTS N", "2,5+", "2,5-"])
+        XCTAssertEqual(Array(card.oddsPills.prefix(3).map(\.value)), ["1,85", "3,40", "4,20"])
+        XCTAssertEqual(Array(card.oddsPills.prefix(3).map(\.isWinner)), [true, false, false])
+        XCTAssertEqual(card.oddsAccessibilityText,
+                       "1: 1,85, X: 3,40, 2: 4,20, BTTS I: 1,90, BTTS N: 1,90, 2,5+: 2,10, 2,5-: 1,70")
+    }
+
+    /// Tipplap-forrásnál nincs 1X2; a kártyán a BTTS/OU pillék jelennek meg,
+    /// nem „1: –, X: –, 2: –”, ami odds hiányát sugallná.
+    func testTipplapOddsShowSecondaryMarketPills() throws {
+        let matches = try decode("""
+        {"date":"2026-12-06","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000903","kickoff_at":"2026-12-06T18:00:00Z",
+           "status":"scheduled","home":"Honvéd","away":"Ferencváros","home_score":null,"away_score":null,
+           "publish_state":"verified_publish","blockers":[],
+           "odds":{"home":null,"draw":null,"away":null,"btts_yes":1.68,"btts_no":1.94,
+                   "over25":1.53,"under25":2.2}}
+        ]}
+        """)
+        let card = MatchCardModel.from(matches[0])
+        XCTAssertTrue(card.hasOdds)
+        XCTAssertEqual(card.oddsPills.map(\.label), ["BTTS I", "BTTS N", "2,5+", "2,5-"])
+        XCTAssertEqual(card.oddsPills.map(\.value), ["1,68", "1,94", "1,53", "2,20"])
+        XCTAssertEqual(card.oddsAccessibilityText,
+                       "BTTS I: 1,68, BTTS N: 1,94, 2,5+: 1,53, 2,5-: 2,20")
     }
 
     func testMissingOddsHideTheWholeBlock() throws {

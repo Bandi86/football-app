@@ -388,13 +388,28 @@ struct MatchCardModel: Identifiable {
     /// — ezeket korábban tévesen „odds nélkül”-ként kezelte a kliens.
     var hasOdds: Bool { odds?.hasAnyValue ?? false }
 
+    /// Csak a ténylegesen elérhető piacok pilljei. Tipplap-forrásnál nincs
+    /// 1X2, de van BTTS/OU — korábban ez „1: –, X: –, 2: –”ként jelent meg,
+    /// ami odds hiányának tűnt. A piacok sorrendje stabil: 1X2, BTTS, 2,5.
     var oddsPills: [OddsPill] {
         guard let odds else { return [] }
-        return [
-            OddsPill(label: "1", value: Self.oddsText(odds.home), isWinner: winner1x2 == .home),
-            OddsPill(label: "X", value: Self.oddsText(odds.draw), isWinner: winner1x2 == .draw),
-            OddsPill(label: "2", value: Self.oddsText(odds.away), isWinner: winner1x2 == .away),
-        ]
+        var pills: [OddsPill] = []
+        if odds.home != nil || odds.draw != nil || odds.away != nil {
+            pills.append(contentsOf: [
+                OddsPill(label: "1", value: Self.oddsText(odds.home), isWinner: winner1x2 == .home),
+                OddsPill(label: "X", value: Self.oddsText(odds.draw), isWinner: winner1x2 == .draw),
+                OddsPill(label: "2", value: Self.oddsText(odds.away), isWinner: winner1x2 == .away),
+            ])
+        }
+        if odds.bttsYes != nil || odds.bttsNo != nil {
+            pills.append(OddsPill(label: "BTTS I", value: Self.oddsText(odds.bttsYes), isWinner: false))
+            pills.append(OddsPill(label: "BTTS N", value: Self.oddsText(odds.bttsNo), isWinner: false))
+        }
+        if odds.over25 != nil || odds.under25 != nil {
+            pills.append(OddsPill(label: "2,5+", value: Self.oddsText(odds.over25), isWinner: false))
+            pills.append(OddsPill(label: "2,5-", value: Self.oddsText(odds.under25), isWinner: false))
+        }
+        return pills
     }
 
     var oddsAccessibilityText: String? {
