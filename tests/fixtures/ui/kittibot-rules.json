@@ -1,0 +1,10 @@
+{
+  "rule_version": "kittybot-2026-12-03.2",
+  "min_stake": 200,
+  "max_stake_pct": 0.1,
+  "kelly_fraction": 0.5,
+  "min_combined_ods": 3,
+  "min_combined_odds": 3,
+  "max_combined_odds": 5,
+  "start_portfolio": 5000
+}

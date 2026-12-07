@@ -56,6 +56,10 @@ def main() -> int:
     parser.add_argument("--markets-fixture", help="opcionális részletes odds-piacok JSON")
     parser.add_argument("--prediction-fixture", help="opcionális shadow predikció JSON")
     parser.add_argument("--ops-audit-fixture", help="opcionális globális audit JSON")
+    parser.add_argument("--kittibot-day-fixture", help="opcionális Kitti Bot napi JSON")
+    parser.add_argument("--kittibot-rules-fixture", help="opcionális Kitti Bot szabályok JSON")
+    parser.add_argument("--kittibot-stats-fixture", help="opcionális Kitti Bot téma-statisztika JSON")
+    parser.add_argument("--kittibot-overlap-fixture", help="opcionális Kitti Bot átfedés JSON")
     parser.add_argument("--relative-kickoffs", action="store_true",
                         help="a fixture kickoff_offset_seconds értékeit a kérés időpontjához igazítja")
     args = parser.parse_args()
@@ -108,6 +112,10 @@ def main() -> int:
     competition_payload = read_fixture(args.competition_fixture)
     markets_payload = read_fixture(args.markets_fixture)
     prediction_payload = read_fixture(args.prediction_fixture)
+    kittibot_day_payload = read_fixture(args.kittibot_day_fixture)
+    kittibot_rules_payload = read_fixture(args.kittibot_rules_fixture)
+    kittibot_stats_payload = read_fixture(args.kittibot_stats_fixture)
+    kittibot_overlap_payload = read_fixture(args.kittibot_overlap_fixture)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -158,6 +166,14 @@ def main() -> int:
                 body, status = team_payload, 200
             elif path.startswith("/v1/competition/") and competition_payload is not None:
                 body, status = competition_payload, 200
+            elif path.startswith("/v1/kittibot/day/") and kittibot_day_payload is not None:
+                body, status = kittibot_day_payload, 200
+            elif path == "/v1/kittibot/rules" and kittibot_rules_payload is not None:
+                body, status = kittibot_rules_payload, 200
+            elif path == "/v1/kittibot/stats" and kittibot_stats_payload is not None:
+                body, status = kittibot_stats_payload, 200
+            elif path == "/v1/kittibot/theme-overlap" and kittibot_overlap_payload is not None:
+                body, status = kittibot_overlap_payload, 200
             elif self.path == "/v1/health":
                 body, status = b'{"status":"ok","service":"footballd"}', 200
             else:

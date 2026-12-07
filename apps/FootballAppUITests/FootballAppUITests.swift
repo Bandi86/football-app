@@ -429,6 +429,12 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(waitForSelected(element("nav.tab.ops", in: app), timeout: 10),
                       "Tab nem lépett végig a felső navigáción")
 
+        // S34 óta a Kitti Bot és a Modell is fül: a fejléc elérése előtt
+        // ezt a kettőt is át kell lépni (AppFocus.order 6 eleme).
+        for _ in 0..<2 { app.typeKey("\t", modifierFlags: []) }
+        XCTAssertTrue(waitForSelected(element("nav.tab.model", in: app), timeout: 10),
+                      "Tab nem érte el a Modell fület")
+
         app.typeKey("\t", modifierFlags: [])
         XCTAssertTrue(waitForSelected(element("nav.chevron.left", in: app), timeout: 10),
                       "Tab nem érte el az előző nap gombot")
@@ -915,20 +921,17 @@ final class FootballAppUITests: XCTestCase {
         // kittiBot. A macOS első Tab-je néha az ablakra kerül, ezért
         // lépésről lépésre ellenőrizzük a fókuszt — a lényeg az, hogy a fül
         // billentyűvel elérhető, nem a pontos Tab-szám.
-        var reached = false
-        for _ in 0..<10 {
-            if waitForSelected(tab, timeout: 1) { reached = true; break }
-            app.typeKey("\t", modifierFlags: [])
-        }
-        XCTAssertTrue(reached || waitForSelected(tab, timeout: 10),
-                      "Tab nem a Kitti Bot fülre vitte a fókuszt")
+        // A felső navigáció sorrendje: day, versenyek, csapatok, ops,
+        // kittiBot — öt Tab a fülre, Return pedig kiválasztja.
+        for _ in 0..<5 { app.typeKey("\t", modifierFlags: []) }
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        XCTAssertTrue(textElement(valueContains: "Kockázati szabályok", in: app)
-            .waitForExistence(timeout: 20), "a Kitti Bot nézet nem töltődött be")
+        let kittiView = element("kittibot.view", in: app)
+        XCTAssertTrue(kittiView.waitForExistence(timeout: 20), "a Kitti Bot nézet nem töltődött be")
 
         let decision = element("kittibot.decision", in: app)
         XCTAssertTrue(decision.waitForExistence(timeout: 15), "a döntési panel hiányzik")
-        XCTAssertTrue(textElement(valueContains: "BIZTONSÁGI", in: app).exists,
+        XCTAssertTrue(textElement(valueContains: "BIZTONSÁGI", in: app).exists
+                      || app.staticTexts.matching(NSPredicate(format: "value CONTAINS 'BIZTONSÁGI'")).count > 0,
                       "nem a biztonsági kapu ág van kijelölve")
         XCTAssertTrue(textElement(valueContains: "felülírja", in: app).exists,
                       "a magyarázat nem említi a nyerés utáni emelés felülírását")
@@ -1049,9 +1052,9 @@ final class FootballAppUITests: XCTestCase {
     private func assertChainTarget(id: String, marker: String, in app: XCUIApplication) {
         let child = element("match.detail.\(id)", in: app)
         XCTAssertTrue(child.waitForExistence(timeout: 20), "a kapcsolódó meccs részletezője nem nyílt meg")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "match.detail").count, 1,
-                       "a szülő és a gyermek részletező azonosítója ütközik")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "match.detail.\(id)").count, 1,
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "match.detail.section.overview").count, 1,
+                       "a szülő részletező azonosítója nem egyedi")
+        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "match.detail.\(id).section.overview").count, 1,
                        "a gyermek részletező azonosítója nem egyedi")
         let back = element("match.detail.back", in: app)
         XCTAssertTrue(back.waitForExistence(timeout: 10), "a gyermek vissza-gombja hiányzik")

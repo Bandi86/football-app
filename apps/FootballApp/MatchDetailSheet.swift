@@ -651,6 +651,20 @@ struct MatchDetailContent: View {
                             if isAvailable(.events) {
                                 detailSection(.events) { eventsContent }
                             }
+                            // A forma-sor a S39 vizuális átalakításban kimaradt
+                            // a részletezőből, de a kapcsolódó meccsek lánca
+                            // (és az akadálymentes hivatkozások) ezen múlnak.
+                            if !(detail.homeForm ?? []).isEmpty
+                                || !(detail.awayForm ?? []).isEmpty {
+                                FormStrip(
+                                    homeName: detail.homeName,
+                                    awayName: detail.awayName,
+                                    homeForm: detail.homeForm ?? [],
+                                    awayForm: detail.awayForm ?? [],
+                                    accessibilityPrefix: accessibilityPrefix,
+                                    onSelectMatch: onSelectMatch
+                                )
+                            }
                             if isAvailable(.stats) {
                                 detailSection(.stats) { statsContent }
                             }

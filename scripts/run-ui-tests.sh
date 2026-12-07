@@ -32,7 +32,11 @@ python3 scripts/ui-fixture-server.py --port "$PORT_LOADED" \
     --issues-fixture tests/fixtures/ui/ops-issues.json \
     --history-fixture tests/fixtures/ui/ops-history.json \
     --ops-summary-fixture tests/fixtures/ui/ops-summary.json \
-    --ops-audit-fixture tests/fixtures/ui/ops-audit.json &
+    --ops-audit-fixture tests/fixtures/ui/ops-audit.json \
+    --kittibot-day-fixture tests/fixtures/ui/kittibot-day.json \
+    --kittibot-rules-fixture tests/fixtures/ui/kittibot-rules.json \
+    --kittibot-stats-fixture tests/fixtures/ui/kittibot-stats.json \
+    --kittibot-overlap-fixture tests/fixtures/ui/kittibot-overlap.json &
 pids+=("$!")
 python3 scripts/ui-fixture-server.py --port "$PORT_EMPTY" --fixture tests/fixtures/ui/empty-day.json \
     --ops-status-fixture tests/fixtures/ui/ops-status.json \
@@ -45,7 +49,11 @@ python3 scripts/ui-fixture-server.py --port "$PORT_PARTIAL" --fixture tests/fixt
     --issues-fixture tests/fixtures/ui/ops-issues.json \
     --history-fixture tests/fixtures/ui/ops-history.json \
     --ops-summary-fixture tests/fixtures/ui/ops-summary.json \
-    --ops-audit-fixture tests/fixtures/ui/ops-audit.json &
+    --ops-audit-fixture tests/fixtures/ui/ops-audit.json \
+    --kittibot-day-fixture tests/fixtures/ui/kittibot-day.json \
+    --kittibot-rules-fixture tests/fixtures/ui/kittibot-rules.json \
+    --kittibot-stats-fixture tests/fixtures/ui/kittibot-stats.json \
+    --kittibot-overlap-fixture tests/fixtures/ui/kittibot-overlap.json &
 pids+=("$!")
 python3 scripts/ui-fixture-server.py --port "$PORT_CLOCK" \
     --fixture tests/fixtures/ui/clock-day.json --relative-kickoffs &

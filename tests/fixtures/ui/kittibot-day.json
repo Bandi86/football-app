@@ -1,0 +1,49 @@
+{
+  "date": "2026-12-07",
+  "status": "ready",
+  "decision_notes": "candidates=3 portfolio=4800 last_profit=-100 drawdown=0.08 stake_mult=0.5 max_slips=1 exposure=0.1 experiment=false model_brier=0.211 market_brier=0.198 rule=kittybot-2026-12-03.2",
+  "portfolio": 4800,
+  "day_profit": -100,
+  "drawdown": 0.08,
+  "rule_version": "kittybot-2026-12-03.2",
+  "slips": [
+    {
+      "slip_id": "BBBBBBBB-0000-0000-0000-000000000001",
+      "slip": {
+        "date": "2026-12-07",
+        "legs": [
+          {
+            "match_id": "11111111-1111-1111-1111-111111111111",
+            "home": "Debrecen",
+            "away": "Paks",
+            "market": "ou",
+            "outcome": "under",
+            "line": 2.5,
+            "odds": 1.85,
+            "model_probability": 0.58,
+            "edge": 0.07,
+            "source_url": "https://www.tipplap.hu/",
+            "observed_at": "2026-12-07T08:00:00Z",
+            "reason": "modell szerint alacsony gólszám"
+          }
+        ],
+        "combined_odds": 1.85,
+        "combined_probability": 0.58,
+        "kelly_raw": 0.08,
+        "kelly_fraction": 0.5,
+        "stake": 100,
+        "rule_version": "kittybot-2026-12-03.2",
+        "kind": "single",
+        "experiment_reason": "",
+        "theme": "under"
+      },
+      "status": "ready",
+      "payout": 0,
+      "effective_odds": null,
+      "settled_at": null,
+      "legs": []
+    }
+  ],
+  "ledger": [],
+  "lessons": []
+}

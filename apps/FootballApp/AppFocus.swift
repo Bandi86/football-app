@@ -24,7 +24,13 @@ extension AppFocus {
     /// A látható állomások sorrendje. A fejléc és a szűrők csak a nap-nézetben
     /// léteznek; a többi fülön a felső navigáció a teljes sorrend.
     static func order(tab: AppTab, matchIDs: [String]) -> [AppFocus] {
-        var order: [AppFocus] = [.tab(.day), .tab(.competitions), .tab(.teams), .tab(.ops)]
+        // A teljes felső navigáció: S34 óta a Kitti Bot és a Modell is
+        // fül, de kimaradtak a billentyű-sorrendből — Tab-bal nem lehetett
+        // elérni őket, és a teszt is ezért bukott.
+        var order: [AppFocus] = [
+            .tab(.day), .tab(.competitions), .tab(.teams), .tab(.ops),
+            .tab(.kittiBot), .tab(.model)
+        ]
         guard tab == .day else { return order }
         order += [.previousDay, .today, .nextDay, .calendar, .refresh]
         order += MatchFilter.homeFilters.map { .filter($0) }

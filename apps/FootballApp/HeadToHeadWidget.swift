@@ -142,8 +142,11 @@ struct HeadToHeadWidget: View {
                         .buttonStyle(.plain)
                         .focused($focusedMatch, equals: entry.matchId)
                         .onHover { hoveredMatch = $0 ? entry.matchId : nil }
-                        .accessibilityLabel("\(Self.day.string(from: entry.kickoffAt)), \(entry.homeName) – \(entry.awayName), \(score(entry)), \(entry.competitionName)")
-                        .accessibilityIdentifier("\(accessibilityPrefix).h2h.match")
+                        // Közös, tesztelt címke/azonosító: a hiányzó eredményt
+                        // nem írja át 0–0-ra, és minden lánc-meccs egyedi.
+                        .accessibilityLabel(AccessibilityLabels.headToHeadMatchLabel(entry))
+                        .accessibilityIdentifier(AccessibilityLabels.headToHeadMatchIdentifier(
+                            for: entry.matchId, detailPrefix: accessibilityPrefix))
                     }
                 }
             }

@@ -187,7 +187,14 @@
   `match.detail.section.overview` azonosítóra váltak.
 - [x] `db-reset.sh` a tesztadatbázisra (11 maradék sor), utána
   `check-foundation.sh` **ZÖLD** mindkét DB-re + workspace tesztek.
-- [ ] Teljes UI-szuit újra (`INSTALL7` + `ui-full3`) — fut.
+- [x] **AppFocus.order**: a Kitti Bot és Modell fülek kimaradtak a billentyű-
+  sorrendből (S34 óta fülök) → hozzáadva; a hozzájuk tartozó teszteket frissítettem.
+- [x] **Kitti Bot UI-fixture**: a teszt eddig a valódi daemonra várt, de a
+  fixture-szerver nem szolgált `/v1/kittibot/*` végpontokat. 4 JSON fixture
+  (day/rules/stats/overlap, a DTO-k szerint) + szerver-útvonalak + `run-ui-tests.sh`
+  bekötése. A biztonsági-kapu döntés és a 100-as tét így determinisztikusan látszik.
+- [x] A Kitti Bot és a Tab-sorrend tesztje izoláltan **zöld**.
+- [ ] Teljes UI-szuit újra — fut.
 
 ## Következő döntési pont
 
