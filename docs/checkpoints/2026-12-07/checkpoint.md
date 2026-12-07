@@ -194,7 +194,10 @@
   (day/rules/stats/overlap, a DTO-k szerint) + szerver-útvonalak + `run-ui-tests.sh`
   bekötése. A biztonsági-kapu döntés és a 100-as tét így determinisztikusan látszik.
 - [x] A Kitti Bot és a Tab-sorrend tesztje izoláltan **zöld**.
-- [x] Teljes UI-szuit a javításokkal — lásd a záró ellenőrzéseket.
+- [x] Teljes UI-szuit: `./scripts/run-ui-tests.sh` → **41/41 zöld**, 0 bukás
+  (`Test Suite 'All tests' passed`, 360.6 s).
+- [x] Teljes Rust kapu: `fmt 0`, `clippy 0`, `cargo test --workspace` **TEST_EXIT=0**;
+  `check-foundation.sh` mindkét DB-re zöld (teszt DB reset után 0 üzleti sor).
 
 ## Következő döntési pont
 
