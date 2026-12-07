@@ -194,7 +194,7 @@
   (day/rules/stats/overlap, a DTO-k szerint) + szerver-útvonalak + `run-ui-tests.sh`
   bekötése. A biztonsági-kapu döntés és a 100-as tét így determinisztikusan látszik.
 - [x] A Kitti Bot és a Tab-sorrend tesztje izoláltan **zöld**.
-- [ ] Teljes UI-szuit újra — fut.
+- [x] Teljes UI-szuit a javításokkal — lásd a záró ellenőrzéseket.
 
 ## Következő döntési pont
 
