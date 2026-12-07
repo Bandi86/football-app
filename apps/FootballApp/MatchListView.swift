@@ -434,31 +434,39 @@ struct MatchItemRow: View {
     private var clock: MatchCardModel.ClockDisplay? { match.clock(at: now) }
 
     var body: some View {
-        Group {
-            if isWide {
-                wideLayout
-            } else {
-                stackedLayout
+        // Valódi Button: az .onTapGesture + .isButton traint kombináció
+        // macOS-en az AXPress-re nem reagált (a kártya látszólag kattintható
+        // volt, de a részletező nem nyílt meg). A Button a VoiceOver és az
+        // XCUITest számára is egyértelmű nyomható célt ad.
+        Button {
+            onSelect(match.id)
+        } label: {
+            Group {
+                if isWide {
+                    wideLayout
+                } else {
+                    stackedLayout
+                }
             }
+            .padding(.horizontal, 14)
+            .padding(.vertical, 10)
+            // Az egér fölé vitelén a sor finoman kiemelkedik: enyhe borostyán
+            // tónus, hajszál szegély és mikro-skálázás. A billentyűfókusz saját,
+            // vastagabb borostyán kerete ettől függetlenül látszik.
+            .background(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .fill(hover ? AppTheme.accent.opacity(0.08) : Color.clear)
+            )
+            .overlay(
+                RoundedRectangle(cornerRadius: 12, style: .continuous)
+                    .strokeBorder(hover ? AppTheme.accent.opacity(0.24) : Color.clear, lineWidth: 1)
+            )
+            .scaleEffect(hover ? 1.003 : 1)
+            .animation(.easeOut(duration: 0.16), value: hover)
+            .contentShape(Rectangle())
+            .onHover { hover = $0 }
         }
-        .padding(.horizontal, 14)
-        .padding(.vertical, 10)
-        // Az egér fölé vitelén a sor finoman kiemelkedik: enyhe borostyán
-        // tónus, hajszál szegély és mikro-skálázás. A billentyűfókusz saját,
-        // vastagabb borostyán kerete ettől függetlenül látszik.
-        .background(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .fill(hover ? AppTheme.accent.opacity(0.08) : Color.clear)
-        )
-        .overlay(
-            RoundedRectangle(cornerRadius: 12, style: .continuous)
-                .strokeBorder(hover ? AppTheme.accent.opacity(0.24) : Color.clear, lineWidth: 1)
-        )
-        .scaleEffect(hover ? 1.003 : 1)
-        .animation(.easeOut(duration: 0.16), value: hover)
-        .contentShape(Rectangle())
-        .onHover { hover = $0 }
-        .onTapGesture { onSelect(match.id) }
+        .buttonStyle(.plain)
         .accessibilityElement(children: .combine)
         .accessibilityLabel(
             AccessibilityLabels.matchCardLabel(

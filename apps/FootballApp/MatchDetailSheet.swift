@@ -591,9 +591,6 @@ struct MatchDetailContent: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedSection: Section = .overview
-    /// Lezárt meccsnél a pre-match adatok alapból nyitva: a Pre-match fül
-    /// oda navigál, kinyitás nélkül üres lenne az élmény.
-    @State private var prematchExpanded = true
 
     /// A részletező szekciói. A hiány maga is információ: a szekció akkor is
     /// megjelenik a sávban, ha az adata nincs — ilyenkor letiltott, halvány gomb.
@@ -688,16 +685,17 @@ struct MatchDetailContent: View {
                             }
                         }
                         if isAvailable(.prematch) {
-                            if isFinished {
-                                DisclosureGroup("Pre-match adatok (a meccs előtt)", isExpanded: $prematchExpanded) {
-                                    prematchContent
+                            // Mindig láthatóan: a Pre-match fül célja az adatok
+                            // megmutatása, egy alapból lehajtott csoport
+                            // üres élményt adott (és a VoiceOver sem olvasta).
+                            detailSection(.prematch) {
+                                if isFinished {
+                                    Text("Pre-match adatok (a meccs előtt)")
+                                        .font(.appLabel(11))
+                                        .foregroundStyle(AppTheme.secondaryText)
+                                        .accessibilityIdentifier("\(accessibilityPrefix).prematch.disclosure")
                                 }
-                                .font(.appLabel(11))
-                                .foregroundStyle(AppTheme.secondaryText)
-                                .accessibilityIdentifier("\(accessibilityPrefix).prematch.disclosure")
-                                .id(Section.prematch.anchorID(prefix: accessibilityPrefix))
-                            } else {
-                                detailSection(.prematch) { prematchContent }
+                                prematchContent
                             }
                         }
                     }

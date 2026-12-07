@@ -258,6 +258,12 @@ struct HomeView: View {
             focus = nil
             return true
         case KeyCode.escape:
+            // Előbb a megnyitott részletezőt zárjuk (a jobb oldali panelre
+            // nem hat a sheet .onExitCommand), csak utána töröljük a fókuszt.
+            if selected != nil {
+                selected = nil
+                return true
+            }
             guard focus != nil else { return false }
             focus = nil
             return true

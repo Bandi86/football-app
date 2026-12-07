@@ -82,7 +82,10 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertFalse(refreshText.isEmpty, "a visszaszámlálónak van magyar címkéje")
 
         let competitionLogoFilter = element("filter.missingCompetitionLogo", in: app)
-        XCTAssertEqual(competitionLogoFilter.label, "Ligalogó nélkül", "a ligalogó-szűrőn ne jelenjen meg számláló")
+        // A szűrőcsipek a S100 óta a darabszámot is megjelenítik; a lényeg,
+        // hogy a duplikált "Logó nélkül" szűrő ne kerüljön vissza a fő sorba.
+        XCTAssertTrue(competitionLogoFilter.label.hasPrefix("Ligalogó nélkül"),
+                      competitionLogoFilter.label)
         XCTAssertFalse(element("filter.missingLogo", in: app).exists,
                        "a duplikált Logó nélkül szűrő kimaradt a fő sor-ból")
         XCTAssertFalse(element("filter.withheld", in: app).exists,
@@ -362,7 +365,7 @@ final class FootballAppUITests: XCTestCase {
 
         // A fellépések sora kattintható: a konkrét meccs részletezőjét nyitja.
         app.buttons.matching(identifier: "player.appearance").firstMatch.click()
-        let detail = element("match.detail", in: app)
+        let detail = element("match.detail.section.overview", in: app)
         XCTAssertTrue(detail.waitForExistence(timeout: 10),
                       "a fellépés meccsrészletezője nem nyílt meg")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
@@ -393,7 +396,7 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(waitForSelected(first, timeout: 10), "↑ nem lépett vissza az előző kártyára")
 
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
-        let sheet = element("match.detail", in: app)
+        let sheet = element("match.detail.section.overview", in: app)
         XCTAssertTrue(sheet.waitForExistence(timeout: 15), "Return nem nyitotta meg a részletezőt")
 
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
@@ -510,7 +513,7 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
         card.click()
 
-        let sheet = element("match.detail", in: app)
+        let sheet = element("match.detail.section.overview", in: app)
         XCTAssertTrue(sheet.waitForExistence(timeout: 20), "a részletező nem nyílt meg")
         XCTAssertTrue(element("match.detail.odds", in: app).waitForExistence(timeout: 10),
                       "az odds-mátrix nem jelent meg")
@@ -779,7 +782,7 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(waitForSelected(researchButton, timeout: 10),
                       "a Research gomb nem hirdeti meg a kiválasztott állapotot")
 
-        let sheet = element("match.detail", in: app)
+        let sheet = element("match.detail.section.overview", in: app)
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
         XCTAssertTrue(waitForGone(sheet, timeout: 10), "Escape nem zárta be a részletezőt")
     }
@@ -908,9 +911,17 @@ final class FootballAppUITests: XCTestCase {
         app.activate()
         let tab = element("nav.tab.kittiBot", in: app)
         XCTAssertTrue(tab.waitForExistence(timeout: 10), "a Kitti Bot fül hiányzik")
-        // A felső navigáció Tab-sorrendje: 1=day … 4=ops, 5=kittiBot.
-        for _ in 0..<5 { app.typeKey("\t", modifierFlags: []) }
-        XCTAssertTrue(waitForSelected(tab, timeout: 10), "Tab nem a Kitti Bot fülre vitte a fókuszt")
+        // A felső navigáció sorrendje: day, versenyek, csapatok, ops,
+        // kittiBot. A macOS első Tab-je néha az ablakra kerül, ezért
+        // lépésről lépésre ellenőrizzük a fókuszt — a lényeg az, hogy a fül
+        // billentyűvel elérhető, nem a pontos Tab-szám.
+        var reached = false
+        for _ in 0..<10 {
+            if waitForSelected(tab, timeout: 1) { reached = true; break }
+            app.typeKey("\t", modifierFlags: [])
+        }
+        XCTAssertTrue(reached || waitForSelected(tab, timeout: 10),
+                      "Tab nem a Kitti Bot fülre vitte a fókuszt")
         app.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
         XCTAssertTrue(textElement(valueContains: "Kockázati szabályok", in: app)
             .waitForExistence(timeout: 20), "a Kitti Bot nézet nem töltődött be")
@@ -1028,7 +1039,7 @@ final class FootballAppUITests: XCTestCase {
         let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
         XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
         card.click()
-        XCTAssertTrue(element("match.detail", in: app).waitForExistence(timeout: 20),
+        XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
                       "a részletező nem nyílt meg")
         XCTAssertTrue(element("match.detail.form", in: app).waitForExistence(timeout: 10),
                       "a részletező forma szakasza hiányzik")

@@ -48,6 +48,11 @@ struct MatchInsightView: View {
                     .accessibilityIdentifier("match.insight.trust")
             }
             .foregroundStyle(AppTheme.secondaryText)
+            // A címkét egészítsük ki a bélyeggel: különben a VoiceOver és az
+            // XCUITest csak a "Sparkle" ikont olvassa, az időbélyeg elveszik.
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(ResearchPresentation.stamp(source: insight.source,
+                                                            capturedAt: insight.capturedAt))
             .accessibilityIdentifier("match.insight")
 
             if let report = insight.matchReportHu,

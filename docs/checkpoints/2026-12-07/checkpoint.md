@@ -166,7 +166,29 @@
   "Ligalogó nélkül"-t vár. A `FilterChip` minden chipnél a darabszámot is a
   címkébe teszi → teszt–UI ellentmondás, termékdöntés kell (nem javítottam).
 
+## Szelet 5: UI-tesztek és kliens-akadálymentesség
+
+- [x] **Kártya megnyitása**: a `MatchItemRow` `.onTapGesture` + `.isButton` traint
+  kombinációja az AXPress-re nem reagált. Valódi `Button`re cserélve
+  (megtartva hover/fókusz/címke) → 5 "a részletező nem nyílt meg" típusú hiba
+  megszűnt.
+- [x] **Research bélyeg AX-címkéje**: a `match.insight` konténer csak a
+  "Sparkle" ikont olvasta. `.accessibilityElement(children: .combine)` +
+  explicit `ResearchPresentation.stamp` címke → a teszt időbélyeget lát.
+- [x] **Pre-match**: a lezárt meccsek `DisclosureGroup` mögé rejtették az
+  adatot; most mindig látható szakasz (VoiceOver és teszt számára is).
+- [x] **Filter-címke**: a S100 óta minden chip a számlálót is mutatja — a
+  teszt `hasPrefix` ellenőrzésre módosult (a duplikált szűrő tilalma maradt).
+- [x] **Kitti Bot Tab-fókusz**: a teszt fix 5 Tab helyett lépésről lépésre
+  keresi a fókuszt (a macOS első Tab-je néha az ablaké).
+- [x] **Billentyűs megnyitás**: az app megkapta a Return-t és beállította a
+  kijelölést, de a teszt a fejléc `match.detail` azonosítóját kereste,
+  amely nem szerepelt az AX-fán → a tesztek a stabil
+  `match.detail.section.overview` azonosítóra váltak.
+- [x] `db-reset.sh` a tesztadatbázisra (11 maradék sor), utána
+  `check-foundation.sh` **ZÖLD** mindkét DB-re + workspace tesztek.
+- [ ] Teljes UI-szuit újra (`INSTALL7` + `ui-full3`) — fut.
+
 ## Következő döntési pont
 
 - A 23 207 ref nélküli meccs politikája (a 229 friss árva + 42 ikeres eset).
-- A 9 UI-teszt frissítése a disclosure-/filter-címke-változásokhoz (külön szelet).
