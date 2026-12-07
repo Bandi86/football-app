@@ -43,6 +43,7 @@ mod player_import;
 mod prediction_fit;
 mod prediction_measure;
 mod referee_alias_seed;
+mod result_fill;
 mod rounds;
 mod season_stats_import;
 mod tipplap_replay;
@@ -366,6 +367,20 @@ enum Command {
         to: NaiveDate,
         #[arg(long)]
         limit: Option<i64>,
+    },
+    /// Auditált kézi eredmény-pótlás hálózatos forrásból (S263). Alapból dry-run.
+    ResultFill {
+        #[arg(long)]
+        match_id: Uuid,
+        #[arg(long)]
+        home_ft: i16,
+        #[arg(long)]
+        away_ft: i16,
+        /// Forrás URL és indoklás (kötelező, min. 10 karakter).
+        #[arg(long)]
+        note: String,
+        #[arg(long)]
+        apply: bool,
     },
     /// Research meccs-insight szekciók importja a már tárolt JSON-ekből,
     /// hálózat nélkül. Alapból dry-run; auditált upsert.
@@ -1693,6 +1708,28 @@ async fn main() -> Result<()> {
                     .collect();
                 println!("pending review: {}", summary.join(", "));
             }
+        }
+        Command::ResultFill {
+            match_id,
+            home_ft,
+            away_ft,
+            note,
+            apply,
+        } => {
+            let report = result_fill::run(
+                &pool,
+                &PathBuf::from(&data_dir),
+                match_id,
+                home_ft,
+                away_ft,
+                &note,
+                apply,
+            )
+            .await?;
+            println!(
+                "eredmény-pótlás: meccs={} {}–{} apply={} audit={:?}",
+                report.match_id, report.home_ft, report.away_ft, report.applied, report.audit_id
+            );
         }
         Command::MatchInsightImport { from, to, apply } => {
             let api_dir = PathBuf::from(std::env::var("FOOTBALL_RESEARCH_API_DIR").unwrap_or_else(
