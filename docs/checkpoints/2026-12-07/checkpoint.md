@@ -117,7 +117,56 @@
   `cargo clippy --workspace --all-targets -- -D warnings` **0**,
   `cargo test --workspace --no-fail-fast -- --test-threads=1` (.env-vel) **TEST_EXIT=0**.
 
+## Szelet 4: 806 lezárt eredmény nélkül + lejárt sorok + failed jobok
+
+- [x] **806 lezárt, eredmény nélkül**: 632 `awarded` / 174 `finished`; forrás szerint
+  **800 v1-import**, 1 research, 1 research+v1. Egyiknél sincs tárolt terminus
+  megfigyelés eredménnyel → valódi forráshiány; a v1-es rész a párhuzamos v1 munka
+  területe (a futó FA Cup import is ezt tölti).
+- [x] **234 lejárt `scheduled`**: a 6 terminus-eredményes már javítva (S262).
+  A research-forrású **63** esetben a jelenlegi envelope-ot olvastam be:
+  **0**-nál van eredmény; **43**-nál a forrás ma is `scheduled`/NS,
+  **20** uid már nincs benne az envelope-ban; fájl nem hiányzott. A többi
+  forrás: v1-import 123, tipplap 20 (csak meccs előtti adat), openfoot 8,
+  11 árva.
+- [x] **11 árva meccs** (0 aktív forrás-ref): publikált gate + provenance van rajtuk,
+  audit/archívum nélkül. DB-szinten **23 207** ref nélküli meccs van; ebből **229** a
+  2026-11-01 utáni (42-nek van ±2 napon belüli iker-sora, 21 demo-id). Kiválasztott
+  provenance szerint: soccerway 131, research 75, demo 20, egyéb 3. Külön döntés kell
+  (törlés/merge előtt előbb annak eldöntése, hogy a ref nélküli sor legális-e).
+- [x] **tipplap failed job** (`01a2304f-…`, 12-01): a tárolt nyers válasz
+  `{"desktop":"","mobile":""}` (26 bájt) volt, azaz üres markets oldal. A parser
+  szándékosan fail-closed ilyenkor (séma-drift vs. blokkolt oldal), nem hiba;
+  aznap 37/38 markets job sikeres. Requeue-nak nincs értelme (az esemény régi).
+- [x] **research failed job** (`41abffe2-…`, 12-06 09:12): `No space left on device`.
+  Ugyanarra a napra a 10:12…18:12 órás futások mind `done` → feleslegessé vált.
+  A lemezen most 10 GiB szabad; a disk-full esemény operatív jelzés.
+- [x] **App**: leállítva, újraépítve és telepítve (`INSTALL_EXIT=0`,
+  `~/Applications/FootballApp.app`).
+- [x] `FootballAppCore` `swift test`: **194/194 zöld**; `FootballAppTests` (unit)
+  `xcodebuild test -only-testing`: **XCODE_EXIT=0**.
+- [!] `FootballAppUITests` (`./scripts/run-ui-tests.sh`): **32 passed / 9 failed**.
+  A `testPrematchMetricsAndHeroFormOddsStrip` izoláltan is determinisztikusan bukik:
+  a log szerint a Pre-match fül kattintása után az app újraindult (crash vagy
+  layout-hang), „Invalid view geometry: width is infinity” figyelmeztetésekkel.
+  A kliens kódja ma nem változott → korábbi hiba. Az app-log szerint:
+  `ForEach ... the ID 1X2 favorit occurs multiple times` (a research és a shadow
+  modell is ad "1X2 favorit" sort, a nézet a címkét használta ID-ként),
+  `No symbol named 'sportsball'`, végtelen szélességű frame-ek.
+- [x] Kliens-javítás: `PredictionValidationBlock` ForEach most pozíció-alapú ID;
+  `sportsball` → `soccerball`; a lezárt meccs pre-match disclosure alapból nyitott.
+  Az újratelt logban a ForEach- és symbol-figyelmeztetések **eltűntek**, az app
+  már nem indul újra; a prematch teszt ennél fogva továbbra is bukik (a blokk
+  rejtve marad a teszt számára) → teszt-oldali frissítés kell.
+- [x] Gyökér: a `DisclosureGroup` a **25b4806** (S238-240) commitban került a
+  pre-match tartalom köré, a teszt viszont **cb8c766**-ban (S234) íródott és
+  azóta nem frissült → a 9 UI-bukás korábbi teszt–UI drift, nem mai regresszió.
+- [!] `testLoadedDaySpeaksTeamsStatusScoreAndPublishState` izoláltan is bukik:
+  `filter.missingCompetitionLogo` AX-címkéje "Ligalogó nélkül: 2", a teszt
+  "Ligalogó nélkül"-t vár. A `FilterChip` minden chipnél a darabszámot is a
+  címkébe teszi → teszt–UI ellentmondás, termékdöntés kell (nem javítottam).
+
 ## Következő döntési pont
 
-- A reverify után fennmaradó withheld kapuk és a 2 failed job
-  (disk-full research job, tipplap séma-drift).
+- A 23 207 ref nélküli meccs politikája (a 229 friss árva + 42 ikeres eset).
+- A 9 UI-teszt frissítése a disclosure-/filter-címke-változásokhoz (külön szelet).

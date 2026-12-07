@@ -591,6 +591,9 @@ struct MatchDetailContent: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var selectedSection: Section = .overview
+    /// Lezárt meccsnél a pre-match adatok alapból nyitva: a Pre-match fül
+    /// oda navigál, kinyitás nélkül üres lenne az élmény.
+    @State private var prematchExpanded = true
 
     /// A részletező szekciói. A hiány maga is információ: a szekció akkor is
     /// megjelenik a sávban, ha az adata nincs — ilyenkor letiltott, halvány gomb.
@@ -626,7 +629,7 @@ struct MatchDetailContent: View {
             case .events: return "clock.arrow.circlepath"
             case .h2h: return "arrow.left.arrow.right"
             case .stats: return "chart.bar.xaxis"
-            case .lineups: return "sportsball"
+            case .lineups: return "soccerball"
             case .shots: return "scope"
             case .odds: return "percent"
             case .research: return "sparkles"
@@ -686,7 +689,7 @@ struct MatchDetailContent: View {
                         }
                         if isAvailable(.prematch) {
                             if isFinished {
-                                DisclosureGroup("Pre-match adatok (a meccs előtt)") {
+                                DisclosureGroup("Pre-match adatok (a meccs előtt)", isExpanded: $prematchExpanded) {
                                     prematchContent
                                 }
                                 .font(.appLabel(11))
@@ -995,7 +998,7 @@ struct MatchDetailContent: View {
         if let micro, !micro.lineups.isEmpty {
             DetailSectionCard(
                 title: "Felállás",
-                symbol: "sportsball",
+                symbol: "soccerball",
                 accessibilityID: "\(accessibilityPrefix).block.lineups"
             ) {
                 LineupPitch(

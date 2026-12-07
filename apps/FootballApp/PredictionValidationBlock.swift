@@ -43,7 +43,9 @@ struct PredictionValidationBlock: View {
                     Text("EREDMÉNY").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
                         .frame(maxWidth: .infinity, alignment: .trailing)
                 }
-                ForEach(checks, id: \.label) { check in
+                // A címke nem egyedi (a research és a shadow modell is adhat
+                // "1X2 favorit" sort), ezért a pozíció az azonosító.
+                ForEach(Array(checks.enumerated()), id: \.offset) { _, check in
                     HStack(spacing: 8) {
                         Text(check.source)
                             .font(.appLabel(10))
