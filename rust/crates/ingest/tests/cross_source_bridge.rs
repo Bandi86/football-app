@@ -794,3 +794,162 @@ async fn null_country_two_candidates_does_not_bridge() {
         "új sor keletkezett, a két jelölt érintetlen"
     );
 }
+
+/// S-S260: a date_only/12:00 UTC placeholdert a pontos forrás upgrade-eli
+/// a MEGLEVŐ entitáson (nem insert). Natural-key (Exact) út.
+#[tokio::test]
+async fn date_only_placeholder_is_upgraded_in_place_by_exact_source() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "s260").await;
+    let country = seed_country(&pool, "SV", "El Salvador").await;
+    let home = seed_team(&pool, country, "Chelsea").await;
+    let away = seed_team(&pool, country, "Crystal Palace").await;
+    seed_team_source_ref(&pool, source_id, "h260", home).await;
+    seed_team_source_ref(&pool, source_id, "a260", away).await;
+
+    let placeholder = Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap();
+    let exact = Utc.with_ymd_and_hms(2026, 12, 2, 19, 30, 0).unwrap();
+    let (competition_id, season_id) = seed_competition(&pool, None, "Premier League").await;
+    let seeded = seed_match(
+        &pool,
+        competition_id,
+        season_id,
+        home,
+        away,
+        placeholder,
+        "scheduled",
+    )
+    .await;
+    sqlx::query("UPDATE core.match SET kickoff_precision='date_only' WHERE id=$1")
+        .bind(seeded)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let day = sv_day(
+        "s260",
+        "Premier League",
+        None,
+        &[("h260", "Chelsea"), ("a260", "Crystal Palace")],
+        "h260",
+        "a260",
+        exact,
+    );
+    let materialized = Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    assert_eq!(
+        materialized.matches[0].match_id, seeded,
+        "ugyanaz az entitás, nem insert"
+    );
+    let (precision, kickoff): (String, DateTime<Utc>) =
+        sqlx::query_as("SELECT kickoff_precision, kickoff_at FROM core.match WHERE id=$1")
+            .bind(seeded)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(precision, "exact");
+    assert_eq!(kickoff, exact);
+    assert_eq!(count(&pool, "SELECT count(*) FROM core.match").await, 1);
+}
+
+/// Kontroll: külön kickoffú (2 nappal eltérő) forrás NEM olvad össze.
+#[tokio::test]
+async fn different_kickoff_does_not_upgrade_or_merge() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "s260c").await;
+    let country = seed_country(&pool, "SV", "El Salvador").await;
+    let home = seed_team(&pool, country, "Liverpool").await;
+    let away = seed_team(&pool, country, "Sunderland").await;
+    seed_team_source_ref(&pool, source_id, "h260c", home).await;
+    seed_team_source_ref(&pool, source_id, "a260c", away).await;
+
+    let placeholder = Utc.with_ymd_and_hms(2026, 12, 2, 12, 0, 0).unwrap();
+    let other_day = Utc.with_ymd_and_hms(2026, 12, 4, 19, 30, 0).unwrap();
+    let (competition_id, season_id) = seed_competition(&pool, None, "Premier League").await;
+    let seeded = seed_match(
+        &pool,
+        competition_id,
+        season_id,
+        home,
+        away,
+        placeholder,
+        "scheduled",
+    )
+    .await;
+    sqlx::query("UPDATE core.match SET kickoff_precision='date_only' WHERE id=$1")
+        .bind(seeded)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let day = sv_day(
+        "s260c",
+        "Premier League",
+        None,
+        &[("h260c", "Liverpool"), ("a260c", "Sunderland")],
+        "h260c",
+        "a260c",
+        other_day,
+    );
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    let precision: String =
+        sqlx::query_scalar("SELECT kickoff_precision FROM core.match WHERE id=$1")
+            .bind(seeded)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(precision, "date_only", "külön nap nem upgrade-eli");
+    assert_eq!(
+        count(&pool, "SELECT count(*) FROM core.match").await,
+        2,
+        "külön sor, nem olvadt"
+    );
+}
+
+/// S-S260 kontroll: azonos csapatpár+kickoff, DE külön ESPN ID → nem olvad.
+#[tokio::test]
+async fn different_espn_id_does_not_bridge() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "s260e").await;
+    let country = seed_country(&pool, "SV", "El Salvador").await;
+    let home = seed_team(&pool, country, "Aston Villa").await;
+    let away = seed_team(&pool, country, "Everton").await;
+    seed_team_source_ref(&pool, source_id, "h260e", home).await;
+    seed_team_source_ref(&pool, source_id, "a260e", away).await;
+
+    let kickoff = Utc.with_ymd_and_hms(2026, 12, 2, 20, 15, 0).unwrap();
+    let (competition_id, season_id) = seed_competition(&pool, None, "Premier League").await;
+    let seeded = seed_match(
+        &pool,
+        competition_id,
+        season_id,
+        home,
+        away,
+        kickoff,
+        "scheduled",
+    )
+    .await;
+    // A jelölt meglévő ESPN ID-je: 401111111
+    sqlx::query("INSERT INTO identity.source_entity_ref (id, source_id, entity_kind, source_entity_id, entity_id, method) VALUES ($1,$2,'match','espn:401111111',$3,'manual_review')")
+        .bind(Uuid::now_v7()).bind(source_id).bind(seeded).execute(&pool).await.unwrap();
+
+    let mut day = sv_day(
+        "s260e",
+        "Premier League",
+        None,
+        &[("h260e", "Aston Villa"), ("a260e", "Everton")],
+        "h260e",
+        "a260e",
+        kickoff,
+    );
+    // A beadott forrás MÁS ESPN ID-t hordoz.
+    day.matches[0].source_match_id = "espn:402222222".into();
+    let materialized = Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    assert_ne!(
+        materialized.matches[0].match_id, seeded,
+        "külön ESPN ID nem olvad"
+    );
+    assert_eq!(count(&pool, "SELECT count(*) FROM core.match").await, 2);
+}

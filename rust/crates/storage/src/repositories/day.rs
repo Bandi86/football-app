@@ -60,8 +60,33 @@ pub struct DayMatchRow {
     pub minute: Option<i32>,
 }
 
+/// 2026-12-02: egy már lejátszott meccs `date_only` helyőrzője akkor sem valós
+/// fixture, ha a forrás napja éjfélen átcsúszott (Coventry–Ipswich: v1 12-02
+/// 12:00Z, research 12-01 20:00Z, finished 2:0). A `fetch_day` és a
+/// `fetch_day_gaps` ugyanezt a szűrést használja, hogy a lista és a
+/// hiány-mutatók ne csússzanak el egymástól.
+///
+/// Csak eredmény nélküli placeholdert rejt el: egy lezárt helyőrző-sor
+/// eredménye nem tűnhet el.
+const PLAYED_DATE_ONLY_GUARD: &str = "NOT (
+    m.kickoff_precision = 'date_only'
+    AND NOT EXISTS (SELECT 1 FROM core.match_result pr WHERE pr.match_id = m.id)
+    AND EXISTS (
+        SELECT 1 FROM core.match pm
+         WHERE pm.competition_id = m.competition_id
+           AND pm.kickoff_precision = 'exact'
+           AND pm.status = 'finished'
+           AND least(pm.home_team_id, pm.away_team_id)
+               = least(m.home_team_id, m.away_team_id)
+           AND greatest(pm.home_team_id, pm.away_team_id)
+               = greatest(m.home_team_id, m.away_team_id)
+           AND pm.kickoff_at BETWEEN m.kickoff_at - interval '36 hours'
+                                 AND m.kickoff_at + interval '36 hours'
+    )
+)";
+
 pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatchRow>> {
-    let rows = sqlx::query_as::<_, DayMatchRow>(
+    let sql = format!(
         "SELECT
             m.id AS match_id,
             m.home_team_id, m.away_team_id,
@@ -187,6 +212,7 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
            AND g.publish_date = (m.kickoff_at AT TIME ZONE $2)::date
          -- S216: leállított (canceled) meccsek nem jelennek meg a napi listában.
          WHERE m.status <> 'canceled'
+           AND {PLAYED_DATE_ONLY_GUARD}
            AND (m.kickoff_at AT TIME ZONE $2)::date
                  BETWEEN $1 - ($5::int) AND $1 + ($5::int)
            AND ($4::uuid IS NULL OR m.competition_id = $4)
@@ -204,16 +230,21 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
                   AND lower(btrim(home.name)) NOT LIKE 'loser of %' AND lower(btrim(away.name)) NOT LIKE 'loser of %'
                   AND lower(btrim(home.name)) NOT LIKE 'winner/loser of %' AND lower(btrim(away.name)) NOT LIKE 'winner/loser of %'
                   AND lower(btrim(home.name)) NOT LIKE 'winner / loser of %' AND lower(btrim(away.name)) NOT LIKE 'winner / loser of %'
-         ORDER BY m.kickoff_at, home.name, away.name",
-    )
-    .bind(filter.date)
-    .bind(&filter.timezone)
-    .bind(filter.include_all)
-    .bind(filter.competition_id)
-    .bind(filter.window_days)
-    .bind(filter.team_id)
-    .fetch_all(pool)
-    .await?;
+         ORDER BY m.kickoff_at, home.name, away.name"
+    );
+    // Nem perzisztens (nevesítetlen) statement: a Postgres 5 futás után
+    // generikus tervre váltana, és a LATERAL-os napi lista ott 0,2 s helyett
+    // 6,7 s-ra fut. Így mindig custom terv készül (2026-12-02-i mérés).
+    let rows = sqlx::query_as::<_, DayMatchRow>(&sql)
+        .persistent(false)
+        .bind(filter.date)
+        .bind(&filter.timezone)
+        .bind(filter.include_all)
+        .bind(filter.competition_id)
+        .bind(filter.window_days)
+        .bind(filter.team_id)
+        .fetch_all(pool)
+        .await?;
 
     // S215: a napi lekérés determinisztikusan kiszűri a feloldatlan
     // cross-source duplikátumokat. Az adatot nem írjuk át — a mögöttes sorok
@@ -227,6 +258,7 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
                 r.kickoff_at.date_naive(),
                 r.kickoff_precision.as_str(),
                 r.match_id,
+                r.home_score.is_some() && r.away_score.is_some(),
             )
         })
         .collect();
@@ -256,15 +288,18 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
 
 /// S215: determinisztikus duplikátum-kulcs. A csapatok kanonikus ID-i és az
 /// UTC nap alapján dönt — ez nem fuzzy név-összevonás. Csak akkor avatkozik
-/// közbe, ha a csoportban van `date_only` placeholder sor; ilyenkor a pontos
-/// kezdésű sort tartja meg (több ilyen esetén a legalacsonyabb UUID-t).
+/// közbe, ha a csoportban van `date_only` placeholder sor. A győztes a
+/// lezárt eredményt hordozó sor, utána a pontos kezdésű (több ilyen esetén a
+/// legalacsonyabb UUID). 2026-12-02: a tipplap pontos sora `scheduled` volt,
+/// míg a v1 placeholder már lezárt eredményt hordozott — a régi szabály a
+/// státusz nélküli `exact` sort tartotta meg, és elrejtette az eredményt.
 pub fn duplicate_fixture_losers(
-    rows: &[(Uuid, Uuid, NaiveDate, &str, Uuid)],
+    rows: &[(Uuid, Uuid, NaiveDate, &str, Uuid, bool)],
 ) -> std::collections::HashSet<Uuid> {
     use std::collections::{HashMap, HashSet};
 
     let mut groups: HashMap<(Uuid, Uuid, NaiveDate), Vec<usize>> = HashMap::new();
-    for (i, (home, away, day, _, _)) in rows.iter().enumerate() {
+    for (i, (home, away, day, _, _, _)) in rows.iter().enumerate() {
         let key = if home <= away {
             (*home, *away, *day)
         } else {
@@ -278,12 +313,13 @@ pub fn duplicate_fixture_losers(
         if indices.len() < 2 || !indices.iter().any(|&i| rows[i].3 == "date_only") {
             continue;
         }
-        let winner = indices
-            .iter()
-            .copied()
-            .filter(|&i| rows[i].3 == "exact")
-            .min_by_key(|&i| rows[i].4)
-            .or_else(|| indices.iter().copied().min_by_key(|&i| rows[i].4));
+        let winner = indices.iter().copied().max_by_key(|&i| {
+            (
+                rows[i].5,
+                rows[i].3 == "exact",
+                std::cmp::Reverse(rows[i].4),
+            )
+        });
         let Some(winner) = winner else {
             continue;
         };
@@ -366,15 +402,60 @@ pub struct DayGaps {
 }
 
 /// A nap hiány-mutatói a publishable (verified/provisional) meccsekre.
+///
+/// Az SQL halmazalapú: a napi ablakot egyszer materializálja (`scoped`), a
+/// duplikátum-veszteseket egyszer (`losers`), és a nagy táblák (`core.match`,
+/// `match_result`, `team`) csak hash joinban szerepelnek. A korábbi korrelált
+/// NOT EXISTS nested loopban 274M `match_result` sort járt be (32 s), ezért itt
+/// tilos visszaállítani a korrelált alakot.
 pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps> {
-    let gaps = sqlx::query_as::<_, DayGaps>(
-        "WITH base AS (
+    let sql = format!(
+        "WITH scoped AS MATERIALIZED (
+            SELECT m.id, m.competition_id, m.home_team_id, m.away_team_id,
+                   m.kickoff_at, m.kickoff_precision, m.status
+              FROM core.match m
+             WHERE m.kickoff_at
+                       >= ((($1::date - ($4::int))::timestamp) AT TIME ZONE $2)
+               AND m.kickoff_at
+                       < (((($1::date + ($4::int)) + 1)::timestamp) AT TIME ZONE $2)
+               AND m.status <> 'canceled'
+        ),
+        -- S216 + S215: ugyanaz a determinisztikus duplikátum-szűrés, mint a
+        -- fetch_day-ben, de egyszer kiszámolva az egész ablakra.
+        losers AS MATERIALIZED (
+            SELECT id FROM (
+                SELECT s.id,
+                       row_number() OVER (
+                           PARTITION BY least(s.home_team_id, s.away_team_id),
+                                        greatest(s.home_team_id, s.away_team_id),
+                                        s.kickoff_at
+                           ORDER BY s.id
+                       ) AS rn
+                  FROM scoped s
+                 WHERE s.kickoff_precision = 'exact'
+            ) s216
+             WHERE s216.rn > 1
+            UNION
+            SELECT id FROM (
+                SELECT s.id, s.kickoff_precision,
+                       row_number() OVER (
+                           PARTITION BY least(s.home_team_id, s.away_team_id),
+                                        greatest(s.home_team_id, s.away_team_id),
+                                        s.kickoff_at::date
+                           ORDER BY (s.kickoff_precision = 'exact') DESC, s.id
+                       ) AS rn
+                  FROM scoped s
+                 WHERE s.kickoff_precision IN ('exact', 'date_only')
+            ) s215
+             WHERE s215.rn > 1 AND s215.kickoff_precision = 'date_only'
+        ),
+        base AS MATERIALIZED (
             SELECT m.id, m.kickoff_at, m.kickoff_precision, m.status, r.home_ft,
                    hl.logo IS NOT NULL AS has_home_logo,
                    al.logo IS NOT NULL AS has_away_logo,
                    cl.logo IS NOT NULL AS has_comp_logo,
                    EXISTS (SELECT 1 FROM fact.odds_snapshot o WHERE o.match_id = m.id) AS has_odds
-            FROM core.match m
+            FROM scoped m
             JOIN core.competition c ON c.id = m.competition_id
             JOIN core.team home ON home.id = m.home_team_id
             JOIN core.team away ON away.id = m.away_team_id
@@ -396,41 +477,9 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
                 WHERE a.entity_kind = 'competition' AND a.kind = 'logo' AND a.entity_id = c.entity_id
                 ORDER BY (a.storage_key IS NULL), a.captured_at DESC LIMIT 1
             ) cl ON true
-            -- S216: két pontos sor ugyanabban a pillanatban: a nagyobb UUID
-            -- kimarad a hiány-számokból is (ugyanaz, mint a fetch_day).
-            AND NOT EXISTS (
-                SELECT 1 FROM core.match m3
-                 WHERE least(m3.home_team_id, m3.away_team_id)
-                       = least(m.home_team_id, m.away_team_id)
-                   AND greatest(m3.home_team_id, m3.away_team_id)
-                       = greatest(m.home_team_id, m.away_team_id)
-                   AND m3.kickoff_at = m.kickoff_at
-                   AND m3.kickoff_precision = 'exact'
-                   AND m.kickoff_precision = 'exact'
-                   AND m3.id < m.id
-            )
             -- S216: a leállított sorok nem számítanak hiánynak sem.
-            WHERE m.status <> 'canceled'
-              -- S215: ugyanaz a determinisztikus duplikátum-szűrés, mint a
-              -- fetch_day-ben — a hiány-számok ne számolják a placeholder sorokat.
-              AND NOT EXISTS (
-                SELECT 1 FROM core.match m2
-                 WHERE least(m2.home_team_id, m2.away_team_id)
-                       = least(m.home_team_id, m.away_team_id)
-                   AND greatest(m2.home_team_id, m2.away_team_id)
-                       = greatest(m.home_team_id, m.away_team_id)
-                   AND m2.kickoff_at::date = m.kickoff_at::date
-                   AND m2.id <> m.id
-                   AND (
-                         (m.kickoff_precision = 'date_only'
-                          AND m2.kickoff_precision = 'exact')
-                         OR (m.kickoff_precision = 'date_only'
-                             AND m2.kickoff_precision = 'date_only'
-                             AND m2.id < m.id)
-                       )
-            )
-              AND (m.kickoff_at AT TIME ZONE $2)::date
-                    BETWEEN $1 - ($4::int) AND $1 + ($4::int)
+            WHERE NOT EXISTS (SELECT 1 FROM losers l WHERE l.id = m.id)
+              AND {PLAYED_DATE_ONLY_GUARD}
               AND ($3::uuid IS NULL OR m.competition_id = $3)
               AND g.state IN ('verified_publish', 'provisional_publish')
               AND NOT EXISTS (
@@ -461,14 +510,15 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
             count(*) FILTER (WHERE NOT has_odds) AS missing_odds,
             (SELECT count(*) FROM ops.publish_gate gw
               WHERE gw.publish_date = $1 AND gw.state = 'withheld') AS withheld
-        FROM base",
-    )
-    .bind(filter.date)
-    .bind(&filter.timezone)
-    .bind(filter.competition_id)
-    .bind(filter.window_days)
-    .fetch_one(pool)
-    .await?;
+        FROM base"
+    );
+    let gaps = sqlx::query_as::<_, DayGaps>(&sql)
+        .bind(filter.date)
+        .bind(&filter.timezone)
+        .bind(filter.competition_id)
+        .bind(filter.window_days)
+        .fetch_one(pool)
+        .await?;
     Ok(gaps)
 }
 
@@ -483,13 +533,24 @@ mod duplicate_fixture_tests {
         home: u8,
         away: u8,
         precision: &'static str,
-    ) -> (Uuid, Uuid, NaiveDate, &'static str, Uuid) {
+    ) -> (Uuid, Uuid, NaiveDate, &'static str, Uuid, bool) {
+        row_with_result(id, home, away, precision, false)
+    }
+
+    fn row_with_result(
+        id: u8,
+        home: u8,
+        away: u8,
+        precision: &'static str,
+        has_result: bool,
+    ) -> (Uuid, Uuid, NaiveDate, &'static str, Uuid, bool) {
         (
             Uuid::from_u128(home as u128),
             Uuid::from_u128(away as u128),
             NaiveDate::from_ymd_opt(2026, 11, 25).unwrap(),
             precision,
             Uuid::from_u128(id as u128),
+            has_result,
         )
     }
 
@@ -514,6 +575,21 @@ mod duplicate_fixture_tests {
         let losers = duplicate_fixture_losers(&rows);
         assert_eq!(losers.len(), 1);
         assert!(losers.contains(&rows[1].4));
+    }
+
+    #[test]
+    fn the_row_with_the_result_wins_over_a_bare_exact_fixture() {
+        // 2026-12-01, League Two: a tipplap pontos sora `scheduled` volt, a v1
+        // placeholder viszont már lezárt eredményt hordozott. Az eredményt
+        // mutató sor nyer, különben a lista elrejtené a végeredményt.
+        let rows = vec![
+            row_with_result(1, 10, 20, "date_only", true),
+            row(2, 10, 20, "exact"),
+        ];
+        let losers = duplicate_fixture_losers(&rows);
+        assert_eq!(losers.len(), 1);
+        assert!(losers.contains(&rows[1].4));
+        assert!(!losers.contains(&rows[0].4));
     }
 
     #[test]

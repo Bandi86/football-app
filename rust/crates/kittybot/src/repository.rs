@@ -140,6 +140,28 @@ pub async fn last_30d_1x2_brier(pool: &PgPool) -> Result<(f64, f64)> {
     Ok(row.unwrap_or((f64::NAN, f64::NAN)))
 }
 
+/// Brier-trend (5. tétel): a legutóbbi és az azt megelőző 1X2 mérés különbsége.
+/// Pozitív = a modell Brier-e nőtt (romlott), negatív = javult. Piachoz képest
+/// számolt trend: `(brier - brier_market)` most minusz az előző ilyen különbség.
+/// Csak olvasó SQL; hiány → NaN, a döntési kapu nem változik.
+pub async fn brier_trend_1x2(pool: &PgPool) -> Result<f64> {
+    let rows: Vec<(f64, f64)> = sqlx::query_as(
+        r#"SELECT brier::double precision, brier_market::double precision
+           FROM analytics.measurement
+           WHERE market = '1x2'
+             AND brier IS NOT NULL AND brier_market IS NOT NULL
+           ORDER BY created_at DESC LIMIT 2"#,
+    )
+    .fetch_all(pool)
+    .await?;
+    if rows.len() < 2 {
+        return Ok(f64::NAN);
+    }
+    let gap_now = rows[0].0 - rows[0].1;
+    let gap_prev = rows[1].0 - rows[1].1;
+    Ok(gap_now - gap_prev)
+}
+
 /// Az utolsó lezárt nap nyeresége (negatív, ha veszteség).
 pub async fn last_settled_profit(pool: &PgPool) -> Result<f64> {
     let value: Option<f64> = sqlx::query_scalar(
@@ -172,13 +194,19 @@ pub async fn generate_day(
     // mérési biztonsági kapu (Kitti 2026-11-30.2): utolsó 30 nap 1X2,
     // modell Brier > piac Brier → max_slips=1 + Kelly fele; NEM teljes tiltás.
     let (model_brier, market_brier) = last_30d_1x2_brier(pool).await?;
+    let brier_trend = brier_trend_1x2(pool).await?;
     let config = crate::math::apply_measurement_safety_gate(config, model_brier, market_brier);
     let slips = select_slips(&candidates, date, portfolio, config);
     let status = if slips.is_empty() { "no_bet" } else { "ready" };
     let brier_note = if model_brier.is_finite() && market_brier.is_finite() {
+        let trend_note = if brier_trend.is_finite() {
+            format!(" brier_gap_trend={:+.4}", brier_trend)
+        } else {
+            String::new()
+        };
         format!(
-            " model_brier={:.4} market_brier={:.4}",
-            model_brier, market_brier
+            " model_brier={:.4} market_brier={:.4}{}",
+            model_brier, market_brier, trend_note
         )
     } else {
         String::new()
@@ -339,7 +367,72 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
     .bind(date)
     .fetch_all(pool)
     .await?;
+    // Nincs újonnan lezárható szelvény. Egy korábban részlegesen zárt nap
+    // ledgerét ekkor is újra kell könyvelni (2026-12-01: 3 zárt szelvény,
+    // de a ledger csak 1 tétet tartalmazott). Ez az út NEM ír pick_slip-et
+    // és NEM töröl lesson-t — csak a ledger összegét korrigálja.
     if rows.is_empty() {
+        let (n, stake, payout): (i64, f64, f64) = sqlx::query_as(
+            r#"SELECT count(*)::bigint,
+                      COALESCE(sum(stake),0)::double precision,
+                      COALESCE(sum(payout),0)::double precision
+               FROM kitti_bot.pick_slip
+               WHERE day_date=$1 AND status='settled'"#,
+        )
+        .bind(date)
+        .fetch_one(pool)
+        .await?;
+        if n == 0 {
+            return Ok(0);
+        }
+        let day_status: Option<String> =
+            sqlx::query_scalar("SELECT status FROM kitti_bot.pick_day WHERE date=$1")
+                .bind(date)
+                .fetch_optional(pool)
+                .await?;
+        if day_status.as_deref() != Some("settled") {
+            return Ok(0);
+        }
+        let opening: f64 = sqlx::query_scalar(
+            r#"SELECT COALESCE(
+                 (SELECT closing FROM kitti_bot.ledger WHERE date < $1 ORDER BY date DESC LIMIT 1),
+                 (SELECT portfolio_before FROM kitti_bot.pick_day WHERE date=$1), 5000)::double precision"#,
+        )
+        .bind(date)
+        .fetch_one(pool)
+        .await?;
+        let closing = opening - stake + payout;
+        let peak: f64 = sqlx::query_scalar(
+            "SELECT COALESCE(max(closing),0)::double precision FROM kitti_bot.ledger",
+        )
+        .fetch_one(pool)
+        .await?;
+        let peak = peak.max(opening);
+        let drawdown = ((peak - closing) / peak).max(0.0);
+        let rule: String = sqlx::query_scalar(
+            "SELECT rule_version FROM kitti_bot.pick_slip WHERE day_date=$1 AND status='settled' ORDER BY settled_at DESC LIMIT 1",
+        )
+        .bind(date)
+        .fetch_one(pool)
+        .await?;
+        sqlx::query(
+            r#"INSERT INTO kitti_bot.ledger
+               (id,date,opening,stake_total,payout_total,closing,drawdown,rule_version)
+               VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+               ON CONFLICT (date) DO UPDATE SET opening=EXCLUDED.opening,
+                 stake_total=EXCLUDED.stake_total, payout_total=EXCLUDED.payout_total,
+                 closing=EXCLUDED.closing, drawdown=EXCLUDED.drawdown"#,
+        )
+        .bind(Uuid::new_v4())
+        .bind(date)
+        .bind(opening)
+        .bind(stake)
+        .bind(payout)
+        .bind(closing)
+        .bind(drawdown)
+        .bind(rule)
+        .execute(pool)
+        .await?;
         return Ok(0);
     }
 
@@ -353,6 +446,24 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
     let mut payout_total = 0.0;
     let mut settled_count = 0usize;
     let mut lessons: Vec<(String, String, String)> = Vec::new();
+
+    // Részleges lezárás (2026-12-01): egy nap több szelvénye külön időpontban
+    // zárulhat. A ledgernek a NAP ÖSSZES zárt szelvényét kell könyvelnie, nem
+    // csak azokat, amik ezen a futáson lettek lezárva — különben a később
+    // zárt láb tétje eltűnik a napi P/L-ből (4. tétel, mérés 2026-12-03).
+    let (prev_stake, prev_payout): (f64, f64) = sqlx::query_as(
+        r#"SELECT COALESCE(sum(stake),0)::double precision,
+                  COALESCE(sum(payout),0)::double precision
+           FROM kitti_bot.pick_slip
+           WHERE day_date=$1 AND status='settled'
+             AND NOT (id = ANY($2))"#,
+    )
+    .bind(date)
+    .bind(by_slip.keys().copied().collect::<Vec<_>>())
+    .fetch_one(pool)
+    .await?;
+    stake_total += prev_stake;
+    payout_total += prev_payout;
 
     let mut tx = pool.begin().await?;
     for (slip_id, legs) in by_slip {
@@ -447,7 +558,10 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
         .await?;
     }
 
-    if settled_count == 0 {
+    // A ledger könyvelése akkor is megy, ha ezen a futáson nem zártunk új
+    // szelvényt (2026-12-01: a később zárt láb miatt a ledger 324.97-tel
+    // könyvelt 974.91 helyett). Csak a ténylegesen zárt napot írjuk felül.
+    if settled_count == 0 && stake_total + payout_total == 0.0 {
         tx.commit().await?;
         return Ok(0);
     }
@@ -481,10 +595,14 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
     .bind(RULE_VERSION)
     .execute(&mut *tx)
     .await?;
-    sqlx::query("DELETE FROM kitti_bot.lesson WHERE date=$1")
-        .bind(date)
-        .execute(&mut *tx)
-        .await?;
+    // Csak újonnan zárt lábak esetén írjuk felül a tanulságokat; a ledger
+    // újraszámolása nem törölheti a korábban már rögzített lesson sorokat.
+    if settled_count > 0 {
+        sqlx::query("DELETE FROM kitti_bot.lesson WHERE date=$1")
+            .bind(date)
+            .execute(&mut *tx)
+            .await?;
+    }
     for (scope, finding, url) in lessons {
         sqlx::query(
             r#"INSERT INTO kitti_bot.lesson (id, date, scope, finding, evidence_url, next_action)

@@ -2,7 +2,7 @@ use chrono::{Datelike, Utc};
 use football_domain::trust::TrustClass;
 use football_domain::{Finding, result_consistency_findings};
 
-use crate::engine::{VerificationContext, VerificationRule};
+use crate::engine::{SourceMaterialValues, VerificationContext, VerificationRule};
 
 pub struct ExactIdentityRule;
 impl VerificationRule for ExactIdentityRule {
@@ -54,7 +54,15 @@ impl VerificationRule for KickoffValidRule {
     }
     fn evaluate(&self, c: &VerificationContext<'_>) -> Vec<Finding> {
         let year = c.snapshot.kickoff_at.year();
-        if !(1900..=2100).contains(&year) {
+        // A v1 historikus sorok (pl. First Division 1888–1992) date_only
+        // precision-nel, 12:00 UTC placeholder idővel érkeznek. A kliens
+        // ilyenkor csak dátumot mutat, tehát az 1888-as alsó határ biztonságos.
+        // A források kickoff_precision-je sajnos nem mindig érhető el a
+        // reverify kontextusban (a DISTINCT ON source alapján nem mind
+        // date_only), ezért a tartományt egyszerűen 1888-ig tágítjuk —
+        // ennél régebbi meccs nincs a v1-ben sem (1888-09-08 az első).
+        let min_year = 1888;
+        if !(min_year..=2100).contains(&year) {
             vec![Finding::blocker(
                 "KICKOFF_VALID",
                 "kickoff_at",
@@ -121,7 +129,7 @@ impl VerificationRule for MaterialConflictRule {
                 && other.away_ft.is_some();
             let result_differs = both_have_result
                 && (other.home_ft != first.home_ft || other.away_ft != first.away_ft);
-            let kickoff_off_by = (other.kickoff_at - first.kickoff_at).num_minutes().abs() > 120;
+            let kickoff_off_by = kickoff_conflict(first, other);
             (other.home_team_id != first.home_team_id && !resolved("home_team_id"))
                 || (other.away_team_id != first.away_team_id && !resolved("away_team_id"))
                 || (kickoff_off_by && !resolved("kickoff_at"))
@@ -136,6 +144,23 @@ impl VerificationRule for MaterialConflictRule {
         } else {
             vec![]
         }
+    }
+}
+
+/// Kickoff-eltérés anyagi volta. Csak akkor használjuk a 120 perces küszöböt,
+/// ha mindkét forrás kickoffja **ismert és pontos** (`exact`). Ha bármelyik
+/// oldal `date_only` (12:00Z nap-helyőrző) vagy a precízió ismeretlen, akkor
+/// napos (±24 óra) tűrés a helyes összevetés — különben egy nap-helyőrző és
+/// egy esti kezdés minden esetben konfliktus lenne.
+fn kickoff_conflict(first: &SourceMaterialValues, other: &SourceMaterialValues) -> bool {
+    use football_domain::KickoffPrecision;
+    let both_exact = first.kickoff_precision == Some(KickoffPrecision::Exact)
+        && other.kickoff_precision == Some(KickoffPrecision::Exact);
+    let diff_minutes = (other.kickoff_at - first.kickoff_at).num_minutes().abs();
+    if both_exact {
+        diff_minutes > 120
+    } else {
+        diff_minutes > 24 * 60
     }
 }
 
@@ -236,6 +261,28 @@ impl VerificationRule for ForeignTeamsDomesticCompetitionRule {
         // országa ismert. Mért eset: "A-League Women [AU] XX/XX" (Newcastle
         // Jets – Adelaide United) withheld lett, mert a XX-t külföldinek vette.
         if is_unknown_country(&home) || is_unknown_country(&away) {
+            return vec![];
+        }
+        // Placeholder csapatnév (`TBD Home`, `5th ranked`, stb.) = hiányzó adat,
+        // nem valós résztvevő: a hozzá rendelt ország-kód (gyakran a verseny
+        // országának fallbackje) nem bizonyít külföldi csapatot.
+        if c.home_team_name
+            .as_deref()
+            .is_some_and(football_domain::identity::is_placeholder_team_name)
+            || c.away_team_name
+                .as_deref()
+                .is_some_and(football_domain::identity::is_placeholder_team_name)
+        {
+            return vec![];
+        }
+        // Cross-border liga (MLS: US + CA): a liga minden tagországa hazai,
+        // ezért a kanadai–kanadai derbi nem külföldi pár. Csak akkor engedjük
+        // el, ha MINDKÉT csapat tagország — a ligába tévedt harmadik ország
+        // (pl. mexikói klub az MLS-ben) továbbra is blokkol.
+        if let Some(members) = c.competition_member_countries
+            && members.iter().any(|m| domestic_country_key(m) == home)
+            && members.iter().any(|m| domestic_country_key(m) == away)
+        {
             return vec![];
         }
         if home == competition || away == competition {
@@ -343,6 +390,7 @@ mod tests {
             home_team_country: None,
             away_team_country: None,
             competition_country: None,
+            competition_member_countries: None,
             duplicate_match_count: 0,
             source_values: values,
             source_trust: trust,
@@ -422,6 +470,101 @@ mod tests {
         context.away_team_country = away_country.map(str::to_string);
         context.competition_country = competition_country.map(str::to_string);
         VerificationEngine::run(&[Box::new(ForeignTeamsDomesticCompetitionRule)], &context)
+    }
+
+    #[test]
+    fn placeholder_teams_are_missing_data_not_foreign() {
+        // Mért eset: "Serie B [BR] TBD Home/TBD Away", a placeholder csapatokra
+        // a betöltés US ország-kódot rendelt.
+        let snapshot = snapshot();
+        let mut placeholder = context(
+            &snapshot,
+            &[],
+            &[],
+            &[],
+            &[],
+            Some("TBD Home"),
+            Some("TBD Away"),
+        );
+        placeholder.home_team_country = Some("US".into());
+        placeholder.away_team_country = Some("US".into());
+        placeholder.competition_country = Some("BR".into());
+        let report = VerificationEngine::run(
+            &[Box::new(ForeignTeamsDomesticCompetitionRule)],
+            &placeholder,
+        );
+        assert!(
+            !foreign_blocked(&report),
+            "a placeholder nem külföldi csapat"
+        );
+
+        // Kontroll: valós külföldi párokra továbbra is blokkol.
+        let mut real = context(
+            &snapshot,
+            &[],
+            &[],
+            &[],
+            &[],
+            Some("Grêmio"),
+            Some("Internacional"),
+        );
+        real.home_team_country = Some("US".into());
+        real.away_team_country = Some("US".into());
+        real.competition_country = Some("BR".into());
+        assert!(foreign_blocked(&VerificationEngine::run(
+            &[Box::new(ForeignTeamsDomesticCompetitionRule)],
+            &real
+        )));
+    }
+
+    fn evaluate_foreign_rule_with_members(
+        home_country: &str,
+        away_country: &str,
+        competition_country: &str,
+        members: &'static [&'static str],
+    ) -> VerificationReport {
+        let snapshot = snapshot();
+        let mut context = context(&snapshot, &[], &[], &[], &[], None, None);
+        context.home_team_country = Some(home_country.to_string());
+        context.away_team_country = Some(away_country.to_string());
+        context.competition_country = Some(competition_country.to_string());
+        context.competition_member_countries = Some(members);
+        VerificationEngine::run(&[Box::new(ForeignTeamsDomesticCompetitionRule)], &context)
+    }
+
+    #[test]
+    fn canadian_derby_in_a_cross_border_league_is_not_foreign() {
+        // Mért eset: Toronto FC – CF Montréal, CF Montréal – Vancouver
+        // Whitecaps és a kanadai tartalékcsapatok az MLS-ben (US+CA).
+        for (home, away) in [("CA", "CA"), ("CA", "CA")] {
+            assert!(
+                !foreign_blocked(&evaluate_foreign_rule_with_members(
+                    home,
+                    away,
+                    "US",
+                    &["US", "CA"]
+                )),
+                "{home}/{away} az MLS-ben nem külföldi pár"
+            );
+        }
+    }
+
+    #[test]
+    fn cross_border_member_list_does_not_hide_a_third_country() {
+        // A taglista csak a saját országait fedi: az MLS-be tévedt mexikói
+        // klub továbbra is blokkol.
+        assert!(foreign_blocked(&evaluate_foreign_rule_with_members(
+            "MX",
+            "CA",
+            "US",
+            &["US", "CA"]
+        )));
+        assert!(foreign_blocked(&evaluate_foreign_rule_with_members(
+            "MX",
+            "MX",
+            "US",
+            &["US", "CA"]
+        )));
     }
 
     fn foreign_blocked(report: &VerificationReport) -> bool {
@@ -541,11 +684,30 @@ mod tests {
         home_ft: Option<i16>,
         away_ft: Option<i16>,
     ) -> SourceMaterialValues {
+        source_values_at(
+            code,
+            Utc.with_ymd_and_hms(2026, 11, 20, 17, 0, 0).unwrap(),
+            Some(football_domain::KickoffPrecision::Exact),
+            status,
+            home_ft,
+            away_ft,
+        )
+    }
+
+    fn source_values_at(
+        code: &str,
+        kickoff_at: chrono::DateTime<Utc>,
+        kickoff_precision: Option<football_domain::KickoffPrecision>,
+        status: MatchStatus,
+        home_ft: Option<i16>,
+        away_ft: Option<i16>,
+    ) -> SourceMaterialValues {
         SourceMaterialValues {
             source_code: code.to_string(),
             home_team_id: uuid::Uuid::nil(),
             away_team_id: uuid::Uuid::nil(),
-            kickoff_at: Utc.with_ymd_and_hms(2026, 11, 20, 17, 0, 0).unwrap(),
+            kickoff_at,
+            kickoff_precision,
             status,
             home_ft,
             away_ft,
@@ -567,6 +729,182 @@ mod tests {
         );
         assert!(
             !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule_key == "MATERIAL_SOURCE_CONFLICT")
+        );
+    }
+
+    /// `date_only` helyőrző (12:00Z) vs pontos esti kezdés: nem anyagi
+    /// konfliktus, mert a helyőrző csak a napot hordozza. Mért esetek:
+    /// Győri ETO–Nyíregyháza (15:30Z vs 12:00Z), Liga MX (03:10Z/01:00Z vs 12:00Z).
+    #[test]
+    fn date_only_placeholder_does_not_conflict_with_exact_kickoff() {
+        let snapshot = snapshot();
+        let values = vec![
+            source_values_at(
+                "research",
+                Utc.with_ymd_and_hms(2026, 11, 20, 15, 30, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::Exact),
+                MatchStatus::Finished,
+                Some(4),
+                Some(0),
+            ),
+            source_values_at(
+                "v1-import",
+                Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::DateOnly),
+                MatchStatus::Finished,
+                Some(4),
+                Some(0),
+            ),
+        ];
+        let report = VerificationEngine::run(
+            &[Box::new(MaterialConflictRule)],
+            &context(&snapshot, &values, &[], &[], &[], None, None),
+        );
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule_key == "MATERIAL_SOURCE_CONFLICT"),
+            "a date_only helyőrző nem lehet anyagi konfliktus ugyanazon a napon"
+        );
+    }
+
+    /// Ismeretlen precízió (a payload nem jelölte) sem anyagi eltérés: az
+    /// ilyen időérték nem tekinthető pontosnak, ezért napos tűréssel hasonlít.
+    #[test]
+    fn unknown_precision_does_not_conflict_with_exact_kickoff() {
+        let snapshot = snapshot();
+        let values = vec![
+            source_values_at(
+                "research",
+                Utc.with_ymd_and_hms(2026, 11, 20, 15, 30, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::Exact),
+                MatchStatus::Finished,
+                Some(1),
+                Some(0),
+            ),
+            source_values_at(
+                "legacy",
+                Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap(),
+                None,
+                MatchStatus::Finished,
+                Some(1),
+                Some(0),
+            ),
+        ];
+        let report = VerificationEngine::run(
+            &[Box::new(MaterialConflictRule)],
+            &context(&snapshot, &values, &[], &[], &[], None, None),
+        );
+        assert!(
+            !report
+                .findings
+                .iter()
+                .any(|finding| finding.rule_key == "MATERIAL_SOURCE_CONFLICT"),
+            "az ismeretlen precíziós kickoff nem anyagi eltérés"
+        );
+    }
+
+    /// Két pontos forrásnál marad a 120 perces küszöb.
+    #[test]
+    fn two_exact_kickoffs_still_conflict_beyond_two_hours() {
+        let snapshot = snapshot();
+        let values = vec![
+            source_values_at(
+                "a",
+                Utc.with_ymd_and_hms(2026, 11, 20, 15, 30, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::Exact),
+                MatchStatus::Finished,
+                Some(1),
+                Some(0),
+            ),
+            source_values_at(
+                "b",
+                Utc.with_ymd_and_hms(2026, 11, 20, 20, 0, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::Exact),
+                MatchStatus::Finished,
+                Some(1),
+                Some(0),
+            ),
+        ];
+        let report = VerificationEngine::run(
+            &[Box::new(MaterialConflictRule)],
+            &context(&snapshot, &values, &[], &[], &[], None, None),
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule_key == "MATERIAL_SOURCE_CONFLICT")
+        );
+    }
+
+    /// A `date_only` tűrés nem napokat enged át: >24 óra eltérés továbbra is
+    /// anyagi (a meccset áthelyezték).
+    #[test]
+    fn date_only_kickoff_more_than_a_day_apart_still_conflicts() {
+        let snapshot = snapshot();
+        let values = vec![
+            source_values_at(
+                "research",
+                Utc.with_ymd_and_hms(2026, 11, 22, 15, 0, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::Exact),
+                MatchStatus::Finished,
+                Some(2),
+                Some(2),
+            ),
+            source_values_at(
+                "v1-import",
+                Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::DateOnly),
+                MatchStatus::Finished,
+                Some(2),
+                Some(2),
+            ),
+        ];
+        let report = VerificationEngine::run(
+            &[Box::new(MaterialConflictRule)],
+            &context(&snapshot, &values, &[], &[], &[], None, None),
+        );
+        assert!(
+            report
+                .findings
+                .iter()
+                .any(|finding| finding.rule_key == "MATERIAL_SOURCE_CONFLICT")
+        );
+    }
+
+    /// A `date_only` kickoff-feloldás nem maszkolja az eredményeltérést.
+    #[test]
+    fn date_only_kickoff_does_not_mask_result_difference() {
+        let snapshot = snapshot();
+        let values = vec![
+            source_values_at(
+                "research",
+                Utc.with_ymd_and_hms(2026, 11, 20, 15, 30, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::Exact),
+                MatchStatus::Finished,
+                Some(2),
+                Some(0),
+            ),
+            source_values_at(
+                "v1-import",
+                Utc.with_ymd_and_hms(2026, 11, 20, 12, 0, 0).unwrap(),
+                Some(football_domain::KickoffPrecision::DateOnly),
+                MatchStatus::Finished,
+                Some(2),
+                Some(1),
+            ),
+        ];
+        let report = VerificationEngine::run(
+            &[Box::new(MaterialConflictRule)],
+            &context(&snapshot, &values, &[], &[], &[], None, None),
+        );
+        assert!(
+            report
                 .findings
                 .iter()
                 .any(|finding| finding.rule_key == "MATERIAL_SOURCE_CONFLICT")

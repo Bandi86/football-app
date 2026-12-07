@@ -1,11 +1,12 @@
 use crate::model::{Candidate, PickLeg, PickSlip, SettlementLeg};
 
-pub const RULE_VERSION: &str = "kittybot-2026-12-01.1";
-/// Kalibrált edge küszöb. A 0,10-es emelés mérése szerint túl szigorú:
-/// 2026-11-30-re mindössze 1 jelöltet hagyna (2-lábas kombinációhoz kettő
-/// kell), míg 0,05-tel 3 külön meccsen van pozitív edge-ű láb. A magasabb
-/// sávok ROI-ja zajos (n=34..79), ezért nem optimalizálunk rájuk.
-pub const MIN_EDGE: f64 = 0.05;
+pub const RULE_VERSION: &str = "kittybot-2026-12-03.2";
+/// Kalibrált edge küszöb. 2026-12-03: 0.05 mellett a 34 lábból egyetlen
+/// 2-lábas kombináció sem fért az 3.00–5.00 odds-sávba (0 szelvény), míg
+/// 0.03 mellett 4 kombináció jön létre (legjobb edge 0.126, odds 4.35).
+/// A mérési biztonsági kapu (Brier) és a kombinált 0.5×MIN_EDGE küszöb
+/// változatlan — ez csak a lábszintű engedélyt állítja vissza a mért szintre.
+pub const MIN_EDGE: f64 = 0.03;
 pub const MIN_ODDS: f64 = 1.30;
 pub const MAX_ODDS: f64 = 5.00;
 pub const MIN_COMBINED_ODDS: f64 = 3.00;
@@ -172,16 +173,20 @@ impl Calibration {
     pub fn for_market(market: &str) -> Calibration {
         let m = market.to_ascii_lowercase();
         if is_1x2(&m) {
-            // 1X2, 2 mért pontból 2-paraméteres sigmoid illesztés:
-            // p=0.543→0.485, p=0.644→0.542 (mért; modell túlbecsül ~-0.058/-0.102).
+            // 1X2: 47 mért pontból (n=2301) súlyozott Brier-minimum sigmoid.
+            // Mérés: 2026-12-03, dixon-coles-eb-v1, lezárt meccsek 11-24..12-03.
+            // A régi 2-pontos illesztés (a=0.5372, b=-0.1534) loss=0.00429;
+            // az új loss=0.00203 azon a 47 ponton.
             Calibration {
                 a: ONE_X2_CAL_A,
                 b: ONE_X2_CAL_B,
             }
         } else if is_ou(&m) {
-            // OU, 1 mért pont (a=1): p=0.740→0.628; b=logit(0.628)-logit(0.740).
+            // OU: 47 mért pontból (n=2487) súlyozott Brier-minimum sigmoid.
+            // Mérés: 2026-12-03; a régi 1-pontos OU-kalibráció (a=1, b=-0.518)
+            // loss=0.00455, az új (a=0.49, b=0.00) loss=0.00390.
             Calibration {
-                a: 1.0,
+                a: OU_CAL_A,
                 b: OU_CAL_B,
             }
         } else if is_btts(&m) {
@@ -197,11 +202,12 @@ impl Calibration {
     }
 }
 
-/// 1X2 kalibráció (mért 2-pont sigmoid illesztés).
-pub const ONE_X2_CAL_A: f64 = 0.5372;
-pub const ONE_X2_CAL_B: f64 = -0.1534;
-/// OU kalibráció (mért 1-pont, a=1).
-pub const OU_CAL_B: f64 = -0.518;
+/// 1X2 kalibráció (47 mért pont, 2026-12-03).
+pub const ONE_X2_CAL_A: f64 = 0.80;
+pub const ONE_X2_CAL_B: f64 = -0.13;
+/// OU kalibráció (47 mért pont, 2026-12-03).
+pub const OU_CAL_A: f64 = 0.49;
+pub const OU_CAL_B: f64 = 0.0;
 /// BTTS kalibráció (mért 1-pont; a piac kizárva).
 pub const BTTS_CAL_B: f64 = -0.7735;
 
@@ -1065,11 +1071,12 @@ mod tests {
 
     #[test]
     fn calibration_corrects_measured_overconfidence() {
-        // A mért pontok: 1X2 p=0.543 -> 0.485, p=0.644 -> 0.542;
-        // OU p=0.740 -> 0.628; BTTS p=0.738 -> 0.565 (2026-11-30 mérés).
-        assert!((calibrated_probability("1x2", 0.543) - 0.485).abs() < 0.01);
-        assert!((calibrated_probability("1x2", 0.644) - 0.542).abs() < 0.01);
-        assert!((calibrated_probability("ou", 0.740) - 0.628).abs() < 0.01);
+        // 2026-12-03: 47 mért pontból illesztett sigmoid (1X2 a=0.80,b=-0.13;
+        // OU a=0.49,b=0). A régi 2-pontos illesztés ezeket 0.485/0.542/0.628
+        // értékre adta; az új mért elongáció: 0.502/0.585/0.625.
+        assert!((calibrated_probability("1x2", 0.543) - 0.502).abs() < 0.01);
+        assert!((calibrated_probability("1x2", 0.644) - 0.585).abs() < 0.01);
+        assert!((calibrated_probability("ou", 0.740) - 0.625).abs() < 0.01);
         assert!((calibrated_probability("btts", 0.738) - 0.565).abs() < 0.01);
         // Ismeretlen piac: identitás, nem kitalált torzítás.
         assert!((calibrated_probability("ah", 0.60) - 0.60).abs() < 1e-9);

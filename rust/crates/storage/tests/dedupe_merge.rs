@@ -404,3 +404,135 @@ async fn mirrored_pair_with_only_victim_result_is_refused() {
         .unwrap();
     assert_eq!(count, 2, "elutasításnál nincs törlés");
 }
+
+/// Egy korábban S229-cel leállított placeholder túlélő a merge után nem
+/// maradhat `canceled` + placeholder: a merge már a kanonikus sort építi.
+/// Mért eset: a 12-03-i cancel után ugyanaznap merge-elték bele a győztest,
+/// a sor canceled maradt, de eredményt kapott → RESULT_STATUS_INVARIANT.
+#[tokio::test]
+async fn merge_restores_a_canceled_placeholder_survivor() {
+    let pool = test_pool().await;
+    let (survivor, duplicate) = seed_pair(&pool).await;
+    sqlx::query("UPDATE core.match SET status='canceled', duplicate_placeholder=true WHERE id=$1")
+        .bind(survivor)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    merge_duplicate(&pool, survivor, duplicate, "canceled placeholder túlélő")
+        .await
+        .unwrap();
+
+    let (status, placeholder): (String, bool) =
+        sqlx::query_as("SELECT status, duplicate_placeholder FROM core.match WHERE id=$1")
+            .bind(survivor)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        status, "finished",
+        "a merge után a túlélő a valódi státuszt hordozza"
+    );
+    assert!(
+        !placeholder,
+        "a tilalom-jelölés nem maradhat a kanonikus soron"
+    );
+}
+
+/// A `fact.match_insight` FK-ja CASCADE: a merge előtt át kell mozgatni az
+/// áldozat insightját a túlélőre, és az archívumba is be kell kerülnie.
+/// Ha a túlélőnél már van insight ugyanabból a forrásból, az marad.
+#[tokio::test]
+async fn merge_moves_and_archives_match_insight() {
+    let pool = test_pool().await;
+    let (survivor, duplicate) = seed_pair(&pool).await;
+    let source_id: Uuid = sqlx::query_scalar("SELECT id FROM ops.source WHERE code='dedupe-test'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO fact.match_insight (match_id, source_id, captured_at, preview_hu)
+         VALUES ($1,$2,now(),'{\"hu\":\"survivor\"}'::jsonb), ($3,$2,now(),'{\"hu\":\"victim\"}'::jsonb)",
+    )
+    .bind(survivor)
+    .bind(source_id)
+    .bind(duplicate)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    merge_duplicate(&pool, survivor, duplicate, "insight teszt")
+        .await
+        .unwrap();
+
+    let survivor_insight: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM fact.match_insight WHERE match_id=$1")
+            .bind(survivor)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(survivor_insight, 1, "egy sor forrásonként");
+    let kept: serde_json::Value = sqlx::query_scalar(
+        "SELECT preview_hu FROM fact.match_insight WHERE match_id=$1 AND source_id=$2",
+    )
+    .bind(survivor)
+    .bind(source_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        kept,
+        serde_json::json!({"hu": "survivor"}),
+        "a túlélő saját insightje marad (az áldozat példánya az archívumban)"
+    );
+
+    let archived: serde_json::Value = sqlx::query_scalar(
+        "SELECT payload->'match_insight' FROM ops.dedupe_archive WHERE duplicate_id=$1",
+    )
+    .bind(duplicate)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let archived = archived.as_array().expect("match_insight tömb");
+    assert_eq!(archived.len(), 1, "az áldozat insightja archiválva");
+    assert_eq!(archived[0]["match_id"], duplicate.to_string());
+    assert_eq!(
+        archived[0]["preview_hu"],
+        serde_json::json!({"hu": "victim"})
+    );
+}
+
+/// Ha a túlélőnél nincs insight, az áldozaté átkerül (nem vész el).
+#[tokio::test]
+async fn merge_carries_over_the_only_match_insight() {
+    let pool = test_pool().await;
+    let (survivor, duplicate) = seed_pair(&pool).await;
+    let source_id: Uuid = sqlx::query_scalar("SELECT id FROM ops.source WHERE code='dedupe-test'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO fact.match_insight (match_id, source_id, captured_at, preview_hu)
+         VALUES ($1,$2,now(),'{\"hu\":\"victim\"}'::jsonb)",
+    )
+    .bind(duplicate)
+    .bind(source_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    merge_duplicate(&pool, survivor, duplicate, "insight átvétel")
+        .await
+        .unwrap();
+
+    let rows: Vec<(uuid::Uuid, serde_json::Value)> =
+        sqlx::query_as("SELECT match_id, preview_hu FROM fact.match_insight")
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+    assert_eq!(rows.len(), 1, "egy insight sor maradt");
+    assert_eq!(rows[0].0, survivor, "a túlélőnél");
+    assert_eq!(rows[0].1, serde_json::json!({"hu": "victim"}));
+}

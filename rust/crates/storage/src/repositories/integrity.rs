@@ -23,7 +23,11 @@ pub struct IntegrityReport {
     /// S215: lejárt kezdésű, még `scheduled` státuszú meccs eredmény nélkül.
     /// Forráshiány jelzése: nem írunk eredményt, csak jelezzük a hiányt.
     pub stale_scheduled_without_result: i64,
-    /// Lezárt státuszú meccs, de nincs `core.match_result` sor.
+    /// Lezárt státuszú meccs, de nincs `core.match_result` sor. Csak azok a
+    /// státuszok számítanak, amelyeknél a domain eredményt vár
+    /// (`MatchStatus::requires_result()` = `finished`, `awarded`). Az
+    /// `abandoned`/`canceled`/`postponed` terminális, de eredmény nélkül is
+    /// teljes állapot, ezért nem adathiány (S230).
     pub missing_finished_result: i64,
     /// Ugyanaz a csapatpár pontosan ugyanabban a kickoff-pillanatban több
     /// sorban — verseny-entitástól függetlenül. Egy klub nem játszhat két
@@ -149,6 +153,9 @@ pub async fn report(
     .await
     .context("lejárt, eredmény nélküli meccsek számlálása")?;
 
+    // A státusz-lista a `MatchStatus::requires_result()` tükre: az `abandoned`
+    // és a többi nem-eredményes terminális státusz szándékosan kimarad, mert
+    // azoknál a hiányzó eredmény nem hiba (S230).
     let missing_finished: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM core.match m
           WHERE m.status IN ('finished','awarded')

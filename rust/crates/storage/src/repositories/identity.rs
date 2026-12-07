@@ -123,6 +123,25 @@ pub async fn list_sources(pool: &PgPool) -> Result<Vec<(Uuid, String)>> {
 
 /// Aktív source→entity ref (entity_id, method). Csak `status='active'` sor;
 /// superseded/rejected ref nem old fel.
+/// Egy entitás országkódja (`core.country.code`), ha van. A csapat-ág a
+/// `core.team.country_id`-ból, a személy-ág a `core.entity.country_id`-ból
+/// olvassa (COALESCE). NULL, ha nincs ország-kötés.
+pub async fn entity_country_code(pool: &PgPool, entity_id: Uuid) -> Result<Option<String>> {
+    let row: Option<(Option<String>,)> = sqlx::query_as(
+        "SELECT COALESCE(c.code, ec.code) AS country_code
+         FROM core.entity e
+         LEFT JOIN core.team t ON t.entity_id = e.id
+         LEFT JOIN core.country c ON c.id = t.country_id
+         LEFT JOIN core.country ec ON ec.id = e.country_id
+         WHERE e.id = $1",
+    )
+    .bind(entity_id)
+    .fetch_optional(pool)
+    .await
+    .context("entitás országkód lekérés")?;
+    Ok(row.and_then(|r| r.0))
+}
+
 pub async fn active_ref(
     pool: &PgPool,
     source_id: Uuid,

@@ -1,6 +1,6 @@
 use chrono::{NaiveDate, TimeZone, Utc};
 use football_storage::object_store::StoredArtifact;
-use football_storage::repositories::day::{DayFilter, fetch_day};
+use football_storage::repositories::day::{DayFilter, fetch_day, fetch_day_gaps};
 use football_storage::repositories::worker::{RawCapture, persist_raw};
 use football_storage::test_support::test_pool;
 use sqlx::PgPool;
@@ -544,4 +544,109 @@ async fn editorial_hold_hides_match_from_day() {
     let ids: Vec<_> = rows.iter().map(|row| row.match_id).collect();
     assert_eq!(ids, vec![visible_id]);
     assert!(!ids.contains(&held_id));
+}
+
+/// 2026-12-02: a v1 `date_only` placeholder napja éjfélen átcsúszhat a valós
+/// meccshez képest (Coventry–Ipswich: placeholder 12-02, a lejátszott meccs
+/// 12-01 este). A napi lista a placeholder helyett a lezárt, pontos sort
+/// mutatja, és a hiány-mutatók sem számolják a rejtett sort — de csak addig,
+/// amíg a helyőrzőnek nincs saját eredménye: azt nem rejthetjük el.
+#[tokio::test]
+async fn cross_midnight_placeholder_is_hidden_only_without_a_result() {
+    let pool = test_pool().await;
+    let base = seed_match_base(&pool).await;
+
+    let placeholder_id = seed_match(
+        &pool,
+        &base,
+        "verified_publish",
+        Utc.with_ymd_and_hms(2026, 11, 10, 12, 0, 0).unwrap(),
+    )
+    .await;
+    sqlx::query(
+        "UPDATE core.match SET kickoff_precision='date_only', status='scheduled' WHERE id=$1",
+    )
+    .bind(placeholder_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE ops.publish_gate SET publish_date='2026-11-10' WHERE match_id=$1")
+        .bind(placeholder_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let played_id = seed_match(
+        &pool,
+        &base,
+        "verified_publish",
+        Utc.with_ymd_and_hms(2026, 11, 9, 20, 0, 0).unwrap(),
+    )
+    .await;
+    sqlx::query("UPDATE core.match SET status='finished' WHERE id=$1")
+        .bind(played_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,2,0)")
+        .bind(played_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let filter_for = |date: NaiveDate| DayFilter {
+        date,
+        timezone: "Europe/Budapest".into(),
+        include_all: false,
+        competition_id: None,
+        window_days: 0,
+        team_id: None,
+    };
+    let placeholder_day = fetch_day(
+        &pool,
+        &filter_for(NaiveDate::from_ymd_opt(2026, 11, 10).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert!(
+        placeholder_day.is_empty(),
+        "a lejátszott meccs placeholder sora nem jelenhet meg a következő napon"
+    );
+    let gap_day = fetch_day_gaps(
+        &pool,
+        &filter_for(NaiveDate::from_ymd_opt(2026, 11, 10).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(gap_day.missing_kickoff, 0, "a rejtett sor nem hiány-mutató");
+
+    let played_day = fetch_day(
+        &pool,
+        &filter_for(NaiveDate::from_ymd_opt(2026, 11, 9).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(played_day.len(), 1);
+    assert_eq!(played_day[0].match_id, played_id);
+    assert_eq!(played_day[0].home_score, Some(2));
+
+    // Ha a helyőrző mégis eredményt kap, az adat nem tűnhet el.
+    sqlx::query("UPDATE core.match SET status='finished' WHERE id=$1")
+        .bind(placeholder_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,1,0)")
+        .bind(placeholder_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let with_result = fetch_day(
+        &pool,
+        &filter_for(NaiveDate::from_ymd_opt(2026, 11, 10).unwrap()),
+    )
+    .await
+    .unwrap();
+    assert_eq!(with_result.len(), 1);
+    assert_eq!(with_result[0].match_id, placeholder_id);
 }

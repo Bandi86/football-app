@@ -77,6 +77,10 @@ pub struct FixtureResult {
     pub away_pens: Option<i16>,
 }
 
+fn default_kickoff_precision() -> String {
+    "exact".into()
+}
+
 #[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct FixtureMatch {
     pub id: Uuid,
@@ -85,6 +89,10 @@ pub struct FixtureMatch {
     pub away_source_entity_id: String,
     pub round_label: Option<String>,
     pub kickoff_at: DateTime<Utc>,
+    /// A kickoff pontossága (`exact` | `date_only`); a valódi adapterekhez
+    /// hasonlóan a payload mindig jelöli. Alapértelmezés: `exact`.
+    #[serde(default = "default_kickoff_precision")]
+    pub kickoff_precision: String,
     pub competition_timezone: String,
     pub status: String,
     pub result: Option<FixtureResult>,
@@ -220,6 +228,7 @@ pub fn build_observations(fixture: &FixtureSource) -> Result<Vec<Observation>> {
             "source_home_id": fixture_match.home_source_entity_id,
             "source_away_id": fixture_match.away_source_entity_id,
             "kickoff_at": fixture_match.kickoff_at,
+            "kickoff_precision": fixture_match.kickoff_precision,
             "status": fixture_match.status,
             "result": fixture_match.result,
             "round_label": fixture_match.round_label,

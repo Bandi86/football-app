@@ -644,6 +644,8 @@ pub async fn merge_duplicate(
                              FROM fact.odds_quote q WHERE q.match_id=$3),
             'stats', (SELECT COALESCE(jsonb_agg(to_jsonb(s)), '[]'::jsonb)
                         FROM fact.match_stats s WHERE s.match_id=$3),
+            'match_insight', (SELECT COALESCE(jsonb_agg(to_jsonb(mi)), '[]'::jsonb)
+                                FROM fact.match_insight mi WHERE mi.match_id=$3),
             'source_ref', (SELECT COALESCE(jsonb_agg(to_jsonb(r)), '[]'::jsonb)
                              FROM identity.source_entity_ref r
                             WHERE r.entity_kind = 'match' AND r.entity_id = $3)
@@ -772,6 +774,27 @@ pub async fn merge_duplicate(
     .execute(&mut *tx)
     .await?;
 
+    // 5c. Insight átmozgatás: a `fact.match_insight` FK-ja CASCADE, ezért az
+    //     áldozat sora a meccs törlésével elveszne. Előbb átkerül a túlélőre;
+    //     ha ott már van ugyanabból a forrásból, a meglévő marad (az áldozat
+    //     példánya az archívumban megvan).
+    sqlx::query(
+        "INSERT INTO fact.match_insight
+           (match_id, source_id, captured_at, preview_hu, prediction, h2h_streaks,
+            standings, season_stats, injuries, fan_poll, odds_markets, venue_details,
+            match_report_hu)
+         SELECT $2, mi.source_id, mi.captured_at, mi.preview_hu, mi.prediction,
+                mi.h2h_streaks, mi.standings, mi.season_stats, mi.injuries,
+                mi.fan_poll, mi.odds_markets, mi.venue_details, mi.match_report_hu
+           FROM fact.match_insight mi
+          WHERE mi.match_id = $1
+         ON CONFLICT (match_id, source_id) DO NOTHING",
+    )
+    .bind(duplicate)
+    .bind(survivor)
+    .execute(&mut *tx)
+    .await?;
+
     // 6. Az áldozat gyermeksorai: a publish_gate NEM kaszkádol, ezért
     //    explicit törlés (archívumban megvan); a maradék provenance is megy.
     sqlx::query("DELETE FROM ops.publish_gate WHERE match_id = $1")
@@ -782,6 +805,25 @@ pub async fn merge_duplicate(
         .bind(duplicate)
         .execute(&mut *tx)
         .await?;
+    // 6b. Ha a túlélő korábban leállított duplikátum-placeholder volt, a merge
+    //     után már ő a kanonikus sor: a leállított státusz és a tilalom-jelölés
+    //     nem maradhat rajta, különben a behozott eredmény
+    //     RESULT_STATUS_INVARIANT blokkerrel withheld lenne (mért: Čelik
+    //     Zenica–BSK Banja Luka, Singapore W–Bangladesh Women, 2026-12-07).
+    sqlx::query(
+        "UPDATE core.match m
+            SET status = d.status,
+                duplicate_placeholder = false,
+                updated_at = now()
+           FROM core.match d
+          WHERE m.id = $1 AND d.id = $2
+            AND m.duplicate_placeholder AND m.status = 'canceled'
+            AND NOT d.duplicate_placeholder AND d.status <> 'canceled'",
+    )
+    .bind(survivor)
+    .bind(duplicate)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM core.match WHERE id = $1")
         .bind(duplicate)
         .execute(&mut *tx)

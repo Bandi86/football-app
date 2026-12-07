@@ -1062,6 +1062,54 @@ pub fn looks_like_cup_competition(name: &str) -> bool {
     .iter()
     .any(|marker| folded.contains(marker))
 }
+/// Cross-border liga tagországai: olyan bajnokság, amelyben több ország
+/// klubjai is hazai pályán versenyeznek (MLS: US + CA).
+///
+/// `None` = a verseny országa szerinti hazai bajnokság; ilyenkor a
+/// FOREIGN_TEAMS_DOMESTIC_COMPETITION szabály a megszokott módon tüzel. A lista
+/// azért explicit, mert adatból nem lehet megkülönböztetni a valódi cross-border
+/// ligát a hibásan címkézett bajnokságtól — utóbbi épp az, amit a szabály el
+/// akar kapni (pl. uruguayi párok a „LaLiga 2” alatt).
+pub fn cross_border_member_countries(competition_name: &str) -> Option<&'static [&'static str]> {
+    // A `fold_name` a szóközöket és írásjeleket eldobja: "MLS Next Pro" →
+    // "mlsnextpro", "Major League Soccer" → "majorleaguesoccer".
+    let folded = fold_name(competition_name).to_lowercase();
+    if folded.starts_with("mls") || folded.contains("majorleaguesoccer") {
+        // Az MLS-ben kanadai klubok (Toronto FC, CF Montréal, Vancouver
+        // Whitecaps) és a kanadai tartalékcsapatok is a ligában versenyeznek.
+        return Some(&["US", "CA"]);
+    }
+    None
+}
+
+#[cfg(test)]
+mod cross_border_tests {
+    use super::cross_border_member_countries;
+
+    #[test]
+    fn mls_is_cross_border_us_ca() {
+        for name in ["MLS", "MLS Next Pro", "Major League Soccer"] {
+            assert_eq!(
+                cross_border_member_countries(name),
+                Some(&["US", "CA"][..]),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn domestic_leagues_are_not_cross_border() {
+        for name in [
+            "LaLiga 2",
+            "Premier League",
+            "Serie B",
+            "Canadian Championship",
+        ] {
+            assert_eq!(cross_border_member_countries(name), None, "{name}");
+        }
+    }
+}
+
 #[cfg(test)]
 mod cup_name_tests {
     use super::looks_like_cup_competition;

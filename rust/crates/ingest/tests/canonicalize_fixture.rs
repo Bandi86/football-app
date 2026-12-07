@@ -371,6 +371,70 @@ async fn ingest_writes_odds_quotes_with_default_bookmaker() {
 // S1.6/S2.9: create-on-miss alias ország és nyelv
 // ---------------------------------------------------------------------------
 
+/// S262: elavult payload (scheduled) újrajátszásakor a már tárolt terminus
+/// megfigyelés eredménye nem veszhet el: a kanonikus sor lezárul, az eredmény
+/// bekerül.
+#[tokio::test]
+async fn stale_scheduled_payload_does_not_lose_the_stored_terminal_result() {
+    let pool = test_pool().await;
+    let temp = tempfile::tempdir().unwrap();
+    let store = ObjectStore::new(temp.path()).unwrap();
+    let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/fixture_a_day.json");
+    FixtureAdapter::ingest(&pool, &store, &fixture_path)
+        .await
+        .unwrap();
+    let fixture: FixtureSource =
+        serde_json::from_slice(&std::fs::read(&fixture_path).unwrap()).unwrap();
+    let mut day = football_ingest::normalized::NormalizedDay::from(&fixture);
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM core.match LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // A forrás később lezárta a meccset: terminus megfigyelés ugyanarra a kulcsra.
+    let inserted = sqlx::query(
+        "INSERT INTO stage.observation
+           (id, source_id, capture_id, entity_kind, aspect, natural_key,
+            source_record_key, observed_at, event_time, normalized_payload,
+            schema_version, quality_flags, content_hash, created_at)
+         SELECT gen_random_uuid(), source_id, capture_id, entity_kind, aspect,
+                natural_key, source_record_key, observed_at + interval '1 hour',
+                event_time,
+                jsonb_set(jsonb_set(normalized_payload, '{status}', '\"finished\"'),
+                          '{result}', '{\"home_ft\":2,\"away_ft\":1,\"home_ht\":1,\"away_ht\":0}'::jsonb),
+                schema_version, quality_flags, md5(random()::text), now()
+           FROM stage.observation
+          WHERE aspect = 'match_core'
+          ORDER BY observed_at DESC LIMIT 1",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+    assert_eq!(inserted.rows_affected(), 1);
+
+    // Elavult envelope újrajátszása: a payload továbbra is scheduled, eredmény nélkül.
+    day.matches[0].status = "scheduled".into();
+    day.matches[0].result = None;
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    let status: String = sqlx::query_scalar("SELECT status FROM core.match WHERE id=$1")
+        .bind(id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "finished", "a tárolt terminus nem veszett el");
+    let (home, away): (i16, i16) =
+        sqlx::query_as("SELECT home_ft, away_ft FROM core.match_result WHERE match_id=$1")
+            .bind(id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!((home, away), (2, 1));
+}
+
 async fn seed_create_on_miss_source(pool: &PgPool, code: &str) -> Uuid {
     let id = Uuid::now_v7();
     sqlx::query(

@@ -165,6 +165,59 @@ fn midnight_kickoff_is_marked_date_only() {
     assert_eq!(precision("fm:2"), "exact");
 }
 
+/// S230: a forrás a terminális címkét (`Aband.`, `AW`) `code: "live"` mellett
+/// küldte, ezért a meccsek örökre `live`-ban ragadtak és a napi `open_past`
+/// számot is rontották. A címke ilyenkor viszi a státuszt.
+#[test]
+fn terminal_status_labels_override_live_code() {
+    let daily = r#"{
+      "meta": { "generated_at": "2026-12-01T19:00:00Z" },
+      "data": [
+        {
+          "uid": "espn:9001",
+          "kickoff": { "utc": "2026-12-01T13:00:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "live", "label": "Aband.", "minute": 63 },
+          "competition": { "name": "Nike Liga", "country": "SVK" },
+          "teams": { "home": { "id": "h1", "name": "FK Pohronie" },
+                     "away": { "id": "a1", "name": "Slovan Bratislava" } }
+        },
+        {
+          "uid": "espn:9002",
+          "kickoff": { "utc": "2026-12-01T13:00:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "live", "label": "AW" },
+          "competition": { "name": "I-League", "country": "IND" },
+          "teams": { "home": { "id": "h2", "name": "Chanmari FC" },
+                     "away": { "id": "a2", "name": "Mohammedan SC" } }
+        },
+        {
+          "uid": "espn:9003",
+          "kickoff": { "utc": "2026-12-01T15:00:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "live", "label": "63'", "minute": 63 },
+          "competition": { "name": "Nike Liga", "country": "SVK" },
+          "teams": { "home": { "id": "h3", "name": "Zilina" },
+                     "away": { "id": "a3", "name": "Trnava" } }
+        }
+      ]
+    }"#;
+    let adapter = ResearchAdapter::default();
+    let observations = adapter.parse(&raw(daily), &ctx("day:2026-12-01")).unwrap();
+    let status_of = |key: &str| {
+        observations
+            .iter()
+            .find(|o| o.aspect == "match_core" && o.source_record_key == key)
+            .unwrap_or_else(|| panic!("nincs match_core: {key}"))
+            .payload["status"]
+            .as_str()
+            .expect("status string")
+            .to_string()
+    };
+
+    assert_eq!(status_of("espn:9001"), "abandoned");
+    assert_eq!(status_of("espn:9002"), "awarded");
+    // A nem terminális címke nem írja felül az élő kódot.
+    assert_eq!(status_of("espn:9003"), "live");
+}
+
 #[test]
 fn day_parse_emits_teams_matches_and_referee() {
     let adapter = ResearchAdapter::default();

@@ -246,6 +246,11 @@ impl Canonicalizer {
                 );
                 continue;
             }
+            // A csapatnév markerei (női ág, U-korosztály) felülírják a
+            // versenyből származó kontextust: egy `X (W)` csapat nem kaphat
+            // férfi genderű entitást csak azért, mert a verseny nevében nincs
+            // női jelölő (S261). A linker és a tárolás ugyanazt látja.
+            let team = &team_with_name_markers(team);
             match team.id {
                 // Fixture-út: az id-hint kanonikus; a seed-ref a demóhoz tartozik.
                 Some(team_id) => {
@@ -390,22 +395,24 @@ impl Canonicalizer {
                     id,
                     reversed: false,
                 },
-                None => {
-                    find_or_insert_match_id(
-                        &mut tx,
-                        &MatchLookup {
-                            competition_id,
-                            season_id,
-                            competition_name: competition.name.clone(),
-                            fixture: fixture_match,
-                            home,
-                            away,
-                            home_name,
-                            away_name,
-                        },
-                    )
-                    .await?
-                }
+                None => match find_or_insert_match_id(
+                    &mut tx,
+                    &MatchLookup {
+                        competition_id,
+                        season_id,
+                        competition_name: competition.name.clone(),
+                        fixture: fixture_match,
+                        home,
+                        away,
+                        home_name,
+                        away_name,
+                    },
+                )
+                .await?
+                {
+                    Some(link) => link,
+                    None => continue,
+                },
             };
 
             // S86: cross-source híd — a forrás más verseny-/csapatnévvel
@@ -461,7 +468,55 @@ impl Canonicalizer {
                 Some((status, protected)) => (Some(status), protected),
                 None => (None, false),
             };
-            let incoming_status = status_db(status);
+            // S262: elavult payload újrajátszása nem veszítheti el a már
+            // megfigyelt terminus eredményt. A provenance-kiválasztás a
+            // legfrissebb megfigyelést követi; ha a futás payloadja nyitott,
+            // de a forrás-kulcshoz tartozó legfrissebb eredményes terminus
+            // megfigyelés lezárt, abból számolunk. A merge-szabály marad a
+            // döntőbíró: terminálisból nyitottba továbbra sincs visszalépés.
+            let mut incoming_status = status_db(status);
+            let mut stored_terminal: Option<(MatchStatus, MatchResultSnapshot)> = None;
+            if current_status.as_deref().is_some_and(is_open_status) && !reversed {
+                let row: Option<(String, serde_json::Value)> = sqlx::query_as(
+                    "SELECT o.normalized_payload->>'status', o.normalized_payload->'result'
+                       FROM stage.observation o
+                       JOIN ops.source s ON s.id = o.source_id
+                      WHERE s.code = $1 AND o.entity_kind = 'match'
+                        AND o.aspect = 'match_core' AND o.source_record_key = $2
+                        AND o.normalized_payload->>'status' IN ('finished','awarded')
+                        AND o.normalized_payload->'result' IS NOT NULL
+                        AND o.normalized_payload->'result' <> 'null'::jsonb
+                      ORDER BY o.observed_at DESC LIMIT 1",
+                )
+                .bind(&day.source_code)
+                .bind(&fixture_match.source_match_id)
+                .fetch_optional(&mut *tx)
+                .await?;
+                if let Some((stored_status, value)) = row
+                    && let Some(snapshot) = stored_result_snapshot(&value)
+                {
+                    let parsed = parse_status(&stored_status)?;
+                    let stored_db = status_db(parsed);
+                    if matches!(
+                        merge_status_guarded(
+                            current_status.as_deref(),
+                            stored_db,
+                            duplicate_placeholder
+                        ),
+                        StatusMerge::Write(_)
+                    ) {
+                        tracing::info!(
+                            source = %day.source_code,
+                            match_id = %match_id,
+                            payload_status = incoming_status,
+                            stored_status = stored_db,
+                            "elavult payload: a tárolt terminus megfigyelésből számolok"
+                        );
+                        incoming_status = stored_db;
+                        stored_terminal = Some((parsed, snapshot));
+                    }
+                }
+            }
             let merge = merge_status_guarded(
                 current_status.as_deref(),
                 incoming_status,
@@ -614,6 +669,26 @@ impl Canonicalizer {
                 .await?;
             }
 
+            // S-S260: a visszafelé irányú (S236) rontás után a pontos forrás
+            // visszaállíthatja a valódi időt a MEGLEVŐ entitáson. Kizárólag
+            // akkor, ha a beadott forrás `exact`, a tárolt sor `date_only` és
+            // a link már híd/név-variáns révén ugyanarra a meccsre mutat
+            // (tehát nem insert és nem false-positive híd). A kickoff dátuma
+            // egyezik; a pontos időt a forrás adja, nem mi találjuk ki.
+            if !link.writes_canonical() && fixture_match.kickoff_precision == "exact" {
+                sqlx::query(
+                    "UPDATE core.match
+                     SET kickoff_at = $2, kickoff_precision = 'exact', updated_at = now()
+                     WHERE id = $1
+                       AND kickoff_precision = 'date_only'
+                       AND kickoff_at::date = $2::date",
+                )
+                .bind(match_id)
+                .bind(fixture_match.kickoff_at)
+                .execute(&mut *tx)
+                .await?;
+            }
+
             // S37b: meccs-szintű forrás-híd (eddig csak csapat-szintű volt).
             // Név-variáns linknél alacsonyabb bizalmi szint, hogy a
             // későbbi audit lássa, nem ID-egyezés hozta létre.
@@ -635,17 +710,37 @@ impl Canonicalizer {
             .execute(&mut *tx)
             .await?;
 
-            let result = fixture_match.result.as_ref().map(|r| MatchResultSnapshot {
-                home_ft: r.home_ft,
-                away_ft: r.away_ft,
-                home_ht: r.home_ht,
-                away_ht: r.away_ht,
-                home_et: r.home_et,
-                away_et: r.away_et,
-                home_pens: r.home_pens,
-                away_pens: r.away_pens,
-                validity: football_domain::StoredResultValidity::Valid,
-            });
+            // A snapshot a kanonikus, effektív állapotot írja le: terminus
+            // megfigyelésből származó eredménynél annak státuszát, különben a
+            // payloadét (S262).
+            let status = stored_terminal
+                .as_ref()
+                .map(|(stored, _)| *stored)
+                .unwrap_or(status);
+            let result = match &stored_terminal {
+                Some((_, snapshot)) => Some(snapshot.clone()),
+                None => fixture_match.result.as_ref().map(|r| MatchResultSnapshot {
+                    home_ft: r.home_ft,
+                    away_ft: r.away_ft,
+                    home_ht: r.home_ht,
+                    away_ht: r.away_ht,
+                    home_et: r.home_et,
+                    away_et: r.away_et,
+                    home_pens: r.home_pens,
+                    away_pens: r.away_pens,
+                    validity: football_domain::StoredResultValidity::Valid,
+                }),
+            };
+            // Terminus megfigyelésből származó eredménynél nincs payload-oldali
+            // döntési mód (a forrás csak a gólszámot adja).
+            let decided_by = if stored_terminal.is_some() {
+                None
+            } else {
+                fixture_match
+                    .result
+                    .as_ref()
+                    .and_then(|r| r.decided_by.as_deref())
+            };
 
             // S90: az eredmény csak konzisztens státusz mellett írható. A
             // név-variáns és híd-linkelt forrás-sor eddig mindenképp kiírta
@@ -678,16 +773,7 @@ impl Canonicalizer {
                         );
                     }
                     (Some(snapshot), true) => {
-                        persist_result(
-                            &mut tx,
-                            match_id,
-                            Some(snapshot),
-                            fixture_match
-                                .result
-                                .as_ref()
-                                .and_then(|r| r.decided_by.as_deref()),
-                        )
-                        .await?;
+                        persist_result(&mut tx, match_id, Some(snapshot), decided_by).await?;
                     }
                     (Some(_), false) => {
                         tracing::warn!(
@@ -1038,6 +1124,26 @@ async fn create_team_on_miss(
     Ok(team_id)
 }
 
+/// A forrásból jövő csapat-kontextus (gender/age_group/branch) egyesítése a
+/// csapatnév markereivel (női ág, U-korosztály). Egy helyen, hogy a linker és
+/// a tárolás ugyanazt a kontextust lássa: `X (W)` nem válhat férfi entitássá
+/// csak azért, mert a verseny nevében nincs női jelölő (S261).
+fn team_with_name_markers(team: &NormalizedTeam) -> NormalizedTeam {
+    let base = football_domain::identity::IdentityContext {
+        country_code: None,
+        gender: Some(team.gender.clone()),
+        age_group: Some(team.age_group.clone()),
+        branch: Some(team.branch.clone()),
+    };
+    let (ctx, _notes) = football_domain::identity::merge_name_markers(&team.name, &base);
+    NormalizedTeam {
+        gender: ctx.gender.unwrap_or_else(|| team.gender.clone()),
+        age_group: ctx.age_group.unwrap_or_else(|| team.age_group.clone()),
+        branch: ctx.branch.unwrap_or_else(|| team.branch.clone()),
+        ..team.clone()
+    }
+}
+
 async fn upsert_team(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     team: &NormalizedTeam,
@@ -1136,6 +1242,45 @@ async fn persist_result(
     Ok(())
 }
 
+/// A tárolt forrás-megfigyelés `result` payloadjából kanonikus
+/// eredmény-snapshot. Hiányos FT (bármelyik oldal nélkül) nem eredmény.
+fn stored_result_snapshot(value: &serde_json::Value) -> Option<MatchResultSnapshot> {
+    #[derive(serde::Deserialize)]
+    struct StoredResult {
+        #[serde(default)]
+        home_ft: Option<i16>,
+        #[serde(default)]
+        away_ft: Option<i16>,
+        #[serde(default)]
+        home_ht: Option<i16>,
+        #[serde(default)]
+        away_ht: Option<i16>,
+        #[serde(default)]
+        home_et: Option<i16>,
+        #[serde(default)]
+        away_et: Option<i16>,
+        #[serde(default)]
+        home_pens: Option<i16>,
+        #[serde(default)]
+        away_pens: Option<i16>,
+    }
+    let r: StoredResult = serde_json::from_value(value.clone()).ok()?;
+    if r.home_ft.is_none() || r.away_ft.is_none() {
+        return None;
+    }
+    Some(MatchResultSnapshot {
+        home_ft: r.home_ft,
+        away_ft: r.away_ft,
+        home_ht: r.home_ht,
+        away_ht: r.away_ht,
+        home_et: r.home_et,
+        away_et: r.away_et,
+        home_pens: r.home_pens,
+        away_pens: r.away_pens,
+        validity: football_domain::StoredResultValidity::Valid,
+    })
+}
+
 async fn observations_for_match(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     source_code: &str,
@@ -1201,6 +1346,12 @@ async fn team_country_id(
     team: &NormalizedTeam,
     competition_country: Option<Uuid>,
 ) -> Result<Option<Uuid>> {
+    // Placeholder csapatnév (`TBD Home`): hiányzó adat, ezért nem kap országot
+    // — a verseny országának fallbackje félrevezetné a külföldi-csapat
+    // szabályt (mért eset: Serie B [BR] TBD Home/TBD Away → US).
+    if football_domain::identity::is_placeholder_team_name(&team.name) {
+        return Ok(None);
+    }
     if team.country_code.trim().is_empty() {
         return Ok(competition_country);
     }
@@ -1260,12 +1411,23 @@ async fn ensure_live_team(
 /// Élő meccs natural-key keresése, különben új id. A `round_label` NEM
 /// része az azonosságnak (két forrás eltérő forduló-jelöléssel ugyanazt a
 /// meccset írja le); megjelenítési adatként frissül.
+/// S258: a gyökér-guard. A forrás-payload neve nem placeholder, de a
+/// feloldott *kanonikus* csapat placeholder (`TBD Home`) — ilyenkor nem
+/// hozunk létre és nem linkelünk meccset: a fixture-nek nincs még résztvevője.
 async fn find_or_insert_match_id(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     lookup: &MatchLookup<'_>,
-) -> Result<MatchLink> {
+) -> Result<Option<MatchLink>> {
     let (competition_id, season_id, m) = (lookup.competition_id, lookup.season_id, lookup.fixture);
     let _ = &lookup.competition_name; // S249: a híd olvassa
+    if let Some(name) = placeholder_canonical_team(tx, [lookup.home, lookup.away]).await? {
+        tracing::debug!(
+            source = %m.source_match_id,
+            team = %name,
+            "kanonikus placeholder csapat: a meccs kimarad"
+        );
+        return Ok(None);
+    }
     for (h, a, reversed) in [
         (lookup.home, lookup.away, false),
         (lookup.away, lookup.home, true),
@@ -1287,27 +1449,71 @@ async fn find_or_insert_match_id(
         .fetch_optional(&mut **tx)
         .await?;
         if let Some(id) = existing {
-            return Ok(MatchLink::Exact { id, reversed });
+            // S-S260 kontroll: ha a beadott forrás ESPN ID-t hordoz, és a
+            // meglévő sornak van ESPN refje, külön ID esetén NEM Exact-link
+            // (nem olvadhat össze két külön ESPN-meccs).
+            let incoming_espn = m
+                .source_match_id
+                .strip_prefix("espn:")
+                .map(str::trim)
+                .filter(|v| !v.is_empty());
+            if let Some(incoming) = incoming_espn {
+                let existing_espn: Vec<String> = sqlx::query_scalar(
+                    "SELECT source_entity_id FROM identity.source_entity_ref
+                     WHERE entity_id=$1 AND entity_kind='match'
+                       AND source_entity_id LIKE 'espn:%'",
+                )
+                .bind(id)
+                .fetch_all(&mut **tx)
+                .await?;
+                if !existing_espn.is_empty()
+                    && !existing_espn
+                        .iter()
+                        .any(|v| v.strip_prefix("espn:") == Some(incoming))
+                {
+                    tracing::warn!(
+                        espn_id = incoming,
+                        candidate = %id,
+                        "külön ESPN ID a natural-key találaton: nem linkelünk (S-S260 kontroll)"
+                    );
+                    continue;
+                }
+            }
+            return Ok(Some(MatchLink::Exact { id, reversed }));
         }
     }
 
     if let Some(link) =
         find_variant_match(tx, competition_id, m, lookup.home_name, lookup.away_name).await?
     {
-        return Ok(link);
+        return Ok(Some(link));
     }
 
     // S86: ha a forrás más verseny-névvel (és más csapat-névvel) hozza
     // ugyanazt a fixture-t, a versenyen belüli keresés nem talál. Ország +
     // kickoff + ID-szerint egyező csapat alapján hidat keresünk.
     if let Some(link) = find_cross_source_fixture(tx, lookup).await? {
-        return Ok(link);
+        return Ok(Some(link));
     }
 
-    Ok(MatchLink::Exact {
+    Ok(Some(MatchLink::Exact {
         id: Uuid::now_v7(),
         reversed: false,
-    })
+    }))
+}
+
+/// A megadott kanonikus csapatok közül az első placeholder nevet adja vissza.
+async fn placeholder_canonical_team(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    ids: [Uuid; 2],
+) -> Result<Option<String>> {
+    let names: Vec<String> = sqlx::query_scalar("SELECT name FROM core.team WHERE id = ANY($1)")
+        .bind(&ids[..])
+        .fetch_all(&mut **tx)
+        .await?;
+    Ok(names
+        .into_iter()
+        .find(|n| football_domain::identity::is_placeholder_team_name(n)))
 }
 
 /// Név-variáns meccs-link (S37b): a különböző források ugyanazt a klubot
@@ -1326,8 +1532,14 @@ async fn find_variant_match(
     if home_name.trim().is_empty() || away_name.trim().is_empty() {
         return Ok(None);
     }
-    let candidates: Vec<(Uuid, chrono::DateTime<Utc>, String, String)> = sqlx::query_as(
-        "SELECT m.id, m.kickoff_at, th.name, ta.name
+    type VariantCandidate = (Uuid, chrono::DateTime<Utc>, String, String, Vec<String>);
+    let candidates: Vec<VariantCandidate> = sqlx::query_as(
+        "SELECT m.id, m.kickoff_at, th.name, ta.name,
+                COALESCE((
+                  SELECT array_agg(r.source_entity_id) FROM identity.source_entity_ref r
+                   WHERE r.entity_id = m.id AND r.entity_kind='match'
+                     AND r.source_entity_id LIKE 'espn:%'
+                ), '{}') AS espn_ids
          FROM core.match m
          JOIN core.team th ON th.id = m.home_team_id
          JOIN core.team ta ON ta.id = m.away_team_id
@@ -1342,7 +1554,20 @@ async fn find_variant_match(
     .await?;
 
     let mut hits = Vec::new();
-    for (id, kickoff_at, home, away) in candidates {
+    let incoming_espn = m
+        .source_match_id
+        .strip_prefix("espn:")
+        .map(str::trim)
+        .filter(|v| !v.is_empty());
+    for (id, kickoff_at, home, away, espn_ids) in candidates {
+        // S-S260 kontroll: külön ESPN ID esetén nem variáns-link (false-positive ellen).
+        if let Some(incoming) = incoming_espn
+            && !espn_ids
+                .iter()
+                .any(|v| v.strip_prefix("espn:") == Some(incoming))
+        {
+            continue;
+        }
         if football_domain::identity::names_likely_same(home_name, &home)
             && football_domain::identity::names_likely_same(away_name, &away)
         {
@@ -1382,6 +1607,8 @@ struct CrossSourceCandidate {
     season_id: Uuid,
     home_team_id: Uuid,
     away_team_id: Uuid,
+    /// A jelölt meccshez tartozó `espn:` forrás-ID-k (kontroll: külön ESPN ID nem olvad).
+    espn_ids: Vec<String>,
 }
 
 /// Cross-source fixture-híd keresése (S86).
@@ -1417,7 +1644,12 @@ async fn find_cross_source_fixture(
     //találgatással. Több jelöltnél a meglévő S86 'nem linkelünk' szabály él.
     let candidates: Vec<CrossSourceCandidate> = if let Some(country_id) = country_id {
         sqlx::query_as(
-            "SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id
+            "SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id,
+                    COALESCE((
+                      SELECT array_agg(r.source_entity_id) FROM identity.source_entity_ref r
+                       WHERE r.entity_id = m.id AND r.entity_kind='match'
+                         AND r.source_entity_id LIKE 'espn:%'
+                    ), '{}') AS espn_ids
              FROM core.match m
              JOIN core.competition c ON c.id = m.competition_id
              JOIN core.entity e ON e.id = c.entity_id
@@ -1445,7 +1677,12 @@ async fn find_cross_source_fixture(
             return Ok(None);
         }
         sqlx::query_as(
-            "SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id
+            "SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id,
+                    COALESCE((
+                      SELECT array_agg(r.source_entity_id) FROM identity.source_entity_ref r
+                       WHERE r.entity_id = m.id AND r.entity_kind='match'
+                         AND r.source_entity_id LIKE 'espn:%'
+                    ), '{}') AS espn_ids
              FROM core.match m
              JOIN core.competition c ON c.id = m.competition_id
              JOIN core.entity e ON e.id = c.entity_id
@@ -1480,6 +1717,27 @@ async fn find_cross_source_fixture(
             return Ok(None);
         }
     };
+    // S-S260 kontroll: a beadott forrás ESPN ID-je, ha van, egyeznie kell a
+    // jelölt ESPN ID-jével. Külön ESPN ID nem olvad össze (false-positive híd).
+    let incoming_espn = lookup
+        .fixture
+        .source_match_id
+        .strip_prefix("espn:")
+        .map(str::trim)
+        .filter(|id| !id.is_empty());
+    if let Some(incoming) = incoming_espn
+        && !candidate
+            .espn_ids
+            .iter()
+            .any(|id| id.strip_prefix("espn:") == Some(incoming))
+    {
+        tracing::warn!(
+            espn_id = incoming,
+            candidate = %candidate.id,
+            "külön ESPN ID: nem hidalunk (S-S260 kontroll)"
+        );
+        return Ok(None);
+    }
     // A híd akkor is működik, ha a forrás a meccset tükrözve listázza: a
     // jelölt hazai oldala a mi vendégünk (vagy a vendég oldala a mi hazaink).
     let reversed = candidate.home_team_id == lookup.away || candidate.away_team_id == lookup.home;
@@ -2232,6 +2490,43 @@ fn status_db(status: MatchStatus) -> &'static str {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn stored_result_requires_both_full_time_sides() {
+        let full = serde_json::json!({"home_ft": 2, "away_ft": 1, "home_ht": 1});
+        let snap = stored_result_snapshot(&full).expect("teljes FT");
+        assert_eq!(
+            (snap.home_ft, snap.away_ft, snap.home_ht),
+            (Some(2), Some(1), Some(1))
+        );
+        assert_eq!(snap.away_ht, None);
+        assert!(stored_result_snapshot(&serde_json::json!({"home_ft": 2})).is_none());
+        assert!(stored_result_snapshot(&serde_json::json!(null)).is_none());
+    }
+
+    #[test]
+    fn team_name_markers_override_the_source_context() {
+        let base = NormalizedTeam {
+            id: None,
+            source_entity_id: "src-1".into(),
+            name: "Albania Women U19".into(),
+            country_code: "AL".into(),
+            gender: "male".into(),
+            age_group: "senior".into(),
+            branch: "senior".into(),
+        };
+        let fixed = team_with_name_markers(&base);
+        assert_eq!(fixed.gender, "female");
+        assert_eq!(fixed.branch, "women");
+        // A névben nem jelölt csapat kontextusa változatlan marad.
+        let plain = NormalizedTeam {
+            name: "Albania".into(),
+            ..base
+        };
+        let unchanged = team_with_name_markers(&plain);
+        assert_eq!(unchanged.gender, "male");
+        assert_eq!(unchanged.branch, "senior");
+    }
 
     #[test]
     fn result_bearing_terminal_is_frozen() {

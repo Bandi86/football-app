@@ -7,6 +7,11 @@ pub struct SourceMaterialValues {
     pub home_team_id: uuid::Uuid,
     pub away_team_id: uuid::Uuid,
     pub kickoff_at: chrono::DateTime<chrono::Utc>,
+    /// A kickoff pontossága. `None` = ismeretlen (a payload nem jelölte):
+    /// ilyenkor a forrás ideje nem tekinthető pontosnak. A `date_only` forrás
+    /// csak naptári napot közöl (12:00Z helyőrző). Mindkét esetben a
+    /// konfliktus-szabály napos tűréssel hasonlít, nem 120 perccel.
+    pub kickoff_precision: Option<football_domain::KickoffPrecision>,
     pub status: football_domain::MatchStatus,
     pub home_ft: Option<i16>,
     pub away_ft: Option<i16>,
@@ -26,6 +31,9 @@ pub struct VerificationContext<'a> {
     pub away_team_country: Option<String>,
     /// A verseny ország-kódja (`core.competition.country_id`).
     pub competition_country: Option<String>,
+    /// Cross-border liga (pl. MLS) tagországai; `None` = nem cross-border
+    /// verseny. Ha mindkét csapat a listából való, a verseny hazai a számukra.
+    pub competition_member_countries: Option<&'a [&'a str]>,
     pub duplicate_match_count: i64,
     pub source_values: &'a [SourceMaterialValues],
     pub source_trust: &'a [SourceTrust],

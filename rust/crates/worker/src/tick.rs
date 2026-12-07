@@ -280,7 +280,13 @@ pub async fn tick(
         Err(_) => false,
     };
     if sweep_due {
-        for days_ago in 0..=1i64 {
+        // S37e+: a későn importált forrás (pl. ESPN 12-03-án egy 12-01-i meccset
+        // hoz létre) duplikátumot szül a RÉGI napon. A dedupe eddig csak ma+
+        // tegnap napokra futott, ezért a régi nap duplikátuma örökre bent
+        // maradt (mérve: Accrington-Crewe 12-01, 2 sor, 2 külön id).
+        // 7 napos visszamenőleges sweep: a `kickoff_at::date` szerinti
+        // duplikátum-keresés így megtalálja a későn importált párokat is.
+        for days_ago in 0..=7i64 {
             let date = (now - chrono::Duration::days(days_ago)).date_naive();
             match auto_dedupe_day(pool, date).await {
                 Ok((0, _)) => {}
@@ -1018,8 +1024,18 @@ async fn load_team_context(
     Ok(info)
 }
 
-/// A meccs versenyének ország-kódja (FOREIGN_TEAMS_DOMESTIC_COMPETITION).
-async fn load_competition_country(pool: &PgPool, match_id: Uuid) -> Result<Option<String>> {
+/// A meccs versenyének ország-kódja és cross-border tagországai
+/// (FOREIGN_TEAMS_DOMESTIC_COMPETITION).
+struct CompetitionContext {
+    country_code: Option<String>,
+    member_countries: Option<&'static [&'static str]>,
+}
+
+async fn load_competition_context(pool: &PgPool, match_id: Uuid) -> Result<CompetitionContext> {
+    let none = CompetitionContext {
+        country_code: None,
+        member_countries: None,
+    };
     let row: Option<(Option<String>, String)> = sqlx::query_as(
         "SELECT ctry.code, c.name
            FROM core.match m
@@ -1032,15 +1048,18 @@ async fn load_competition_country(pool: &PgPool, match_id: Uuid) -> Result<Optio
     .await
     .context("verseny-ország betöltése a verification-höz")?;
     let Some((code, name)) = row else {
-        return Ok(None);
+        return Ok(none);
     };
     // A kupákban (pl. Coupe de France, Taça de Portugal) tengerentúli csapatok
     // is indulhatnak, ezért ott a FOREIGN_TEAMS_DOMESTIC_COMPETITION szabály
     // ne kapjon országot (ne tüzeljen).
     if football_domain::identity::looks_like_cup_competition(&name) {
-        return Ok(None);
+        return Ok(none);
     }
-    Ok(code)
+    Ok(CompetitionContext {
+        country_code: code,
+        member_countries: football_domain::identity::cross_border_member_countries(&name),
+    })
 }
 
 /// Kanonikus materializálás + meccsenkénti verification és publish gate.
@@ -1087,7 +1106,7 @@ pub async fn verify_and_publish(
         let resolved_fields = load_resolved_fields(pool, materialized.match_id).await?;
         let team =
             load_team_context(pool, materialized.home_team_id, materialized.away_team_id).await?;
-        let competition_country = load_competition_country(pool, materialized.match_id).await?;
+        let competition = load_competition_context(pool, materialized.match_id).await?;
         let context = VerificationContext {
             snapshot: &materialized.snapshot,
             home_identity_exact,
@@ -1096,7 +1115,8 @@ pub async fn verify_and_publish(
             away_team_name: team.away_name,
             home_team_country: team.home_country_code,
             away_team_country: team.away_country_code,
-            competition_country,
+            competition_country: competition.country_code,
+            competition_member_countries: competition.member_countries,
             duplicate_match_count,
             source_values,
             source_trust: &source_trust,
@@ -1174,10 +1194,15 @@ pub async fn resolve_team_identity(
     }
 }
 
-/// Egy meccs újraellenőrzése a tárolt megfigyelésekből (fetch nélkül).
+/// Egy meccs újraellenőrzése a tárolt megfigyelésekből (fetch nélkül), írás nélkül.
 /// A trust- és konfliktus-szabály a provenance-ból töltött forrásértékekkel
 /// fut, így a korábbi, forrásérték nélkül számolt gate-állapotok javulnak.
-pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
+/// A visszaadott riportot a `reverify_match` írja ki; a dry-run eszközök
+/// (pl. `examples/gate_dry_run.rs`) ezt hívják, adatbázis-írás nélkül.
+pub async fn evaluate_match_readonly(
+    pool: &PgPool,
+    match_id: Uuid,
+) -> Result<(football_domain::VerificationReport, DateTime<Utc>)> {
     use football_domain::MatchStatus;
     use football_domain::match_state::{MatchResultSnapshot, MatchSnapshot};
 
@@ -1258,7 +1283,7 @@ pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
     let duplicate_match_count =
         repo::count_duplicate_matches(pool, match_id, home, away, kickoff_at).await?;
     let team = load_team_context(pool, home, away).await?;
-    let competition_country = load_competition_country(pool, match_id).await?;
+    let competition = load_competition_context(pool, match_id).await?;
     let context = VerificationContext {
         snapshot: &snapshot,
         home_identity_exact: true,
@@ -1267,7 +1292,8 @@ pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
         away_team_name: team.away_name,
         home_team_country: team.home_country_code,
         away_team_country: team.away_country_code,
-        competition_country,
+        competition_country: competition.country_code,
+        competition_member_countries: competition.member_countries,
         duplicate_match_count,
         source_values: &source_values,
         source_trust: &source_trust,
@@ -1276,6 +1302,14 @@ pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
         resolved_fields: &resolved_fields,
     };
     let report = VerificationEngine::run(&default_rules(), &context);
+    Ok((report, kickoff_at))
+}
+
+/// Az `evaluate_match_readonly` riportjának kiírása: verification report +
+/// publish gate + odds trust. A számítás és az írás szétválasztása teszi
+/// lehetővé az írás nélküli dry-run diffet.
+pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
+    let (report, kickoff_at) = evaluate_match_readonly(pool, match_id).await?;
     persist_report(pool, match_id, &report, RULE_SET_VERSION).await?;
     let date = local_publish_date(kickoff_at, PUBLISH_TIMEZONE)?;
     evaluate_and_persist_gate(pool, match_id, date, &report, RULE_SET_VERSION).await?;
@@ -1288,6 +1322,7 @@ pub async fn reverify_match(pool: &PgPool, match_id: Uuid) -> Result<()> {
         .bind(date)
         .execute(pool)
         .await?;
+    let odds_values = trust::load_match_odds(pool, match_id).await?;
     let odds_state = evaluate_odds_trust(&odds_values, ODDS_TOLERANCE_DEFAULT);
     if odds_state != OddsTrustState::NoOdds {
         trust::update_odds_trust_state(pool, match_id, odds_state).await?;

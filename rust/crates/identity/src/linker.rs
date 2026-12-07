@@ -93,12 +93,44 @@ pub async fn resolve_with_options(
     // (a review.rs db_err-jével azonos formátum).
     let db = |e: anyhow::Error| IdentityError::Db(format!("{e:#}"));
 
+    // S259: a foldolt név már itt kell (hazai-kontextus ellenőrzéshez).
+    let folded = fold_name(proposed_name);
+
     // 1. egzakt külső ID
-    if let Some((entity_id, method)) =
-        repo::active_ref(pool, source_id, entity_kind, source_entity_id)
-            .await
-            .map_err(db)?
+    // S259: hazai ligában, ha az aktív ref egy idegen országú entitásra mutat,
+    // ÉS létezik azonos (foldolt) nevű hazai entitás a kért országban, akkor
+    // NEM linkelünk csendben a rossz (idegen) entitásra — helyette pending
+    // review-sort nyitunk (identity review). Ez akadályozza meg, hogy pl. egy
+    // spanyol versenyben az argentin "Colón" entitás kössön a spanyol "Colón"
+    // (vagy a forrás által tévesen küldött idegen csapat) helyett.
+    let active = repo::active_ref(pool, source_id, entity_kind, source_entity_id)
+        .await
+        .map_err(db)?;
+    let mut force_review = false;
+    if let Some((entity_id, method)) = &active
+        && entity_kind == "team"
+        && method.as_str() != "manual_review"
+        && let Some(cc_raw) = ctx
+            .country_code
+            .as_deref()
+            .map(str::trim)
+            .filter(|s| !s.is_empty())
     {
+        let ctx_cc = cc_raw.to_uppercase();
+        if let Ok(Some(entity_cc)) = repo::entity_country_code(pool, *entity_id).await
+            && entity_cc.trim().to_uppercase() != ctx_cc
+            && let Ok(hits) = repo::entities_by_normalized_name(pool, entity_kind, &folded).await
+            && hits.iter().any(|e| {
+                e.country_code
+                    .as_deref()
+                    .map(|c| c.trim().to_uppercase() == ctx_cc)
+                    .unwrap_or(false)
+            })
+        {
+            force_review = true;
+        }
+    }
+    if !force_review && let Some((entity_id, method)) = active {
         let m = match method.as_str() {
             "manual_review" => ResolveMethod::ManualReview,
             _ => ResolveMethod::ExactExternalId,
@@ -110,32 +142,34 @@ pub async fn resolve_with_options(
     }
 
     // 2. crosswalk-lánc (strong/medium; minden elem aktív). A weak rung
-    // sem Exact-et, sem jelöltet nem ad.
-    for cw in repo::active_crosswalk(pool, source_slug, source_entity_id)
-        .await
-        .map_err(db)?
-    {
-        if cw.rung == "weak" {
-            continue;
-        }
-        if let Some(target_source) = repo::source_id_by_code(pool, &cw.right_source)
+    // sem Exact-et, sem jelöltet nem ad. S259: force_review esetén kihagyva.
+    if !force_review {
+        for cw in repo::active_crosswalk(pool, source_slug, source_entity_id)
             .await
             .map_err(db)?
-            && let Some((entity_id, _)) =
-                repo::active_ref(pool, target_source, entity_kind, &cw.right_external_id)
-                    .await
-                    .map_err(db)?
         {
-            return Ok(Resolution::Exact {
-                entity_id,
-                method: ResolveMethod::CrosswalkChain,
-            });
+            if cw.rung == "weak" {
+                continue;
+            }
+            if let Some(target_source) = repo::source_id_by_code(pool, &cw.right_source)
+                .await
+                .map_err(db)?
+                && let Some((entity_id, _)) =
+                    repo::active_ref(pool, target_source, entity_kind, &cw.right_external_id)
+                        .await
+                        .map_err(db)?
+            {
+                return Ok(Resolution::Exact {
+                    entity_id,
+                    method: ResolveMethod::CrosswalkChain,
+                });
+            }
         }
     }
 
     // S1: az exact kulcs a foldolt név (ékezet + írásjel + whitespace nélkül);
     // a fuzzy jelöltképzés továbbra is a normalize_name/token_overlap marad.
-    let folded = fold_name(proposed_name);
+    // (`folded` már a fenti S259-blokkban számolva.)
 
     // 3. review-olt alias + kontextus (pontosan 1 különböző entitás)
     let aliases = repo::reviewed_aliases_by_name(pool, &folded)
@@ -146,7 +180,8 @@ pub async fn resolve_with_options(
         .filter(|a| context_matches(ctx, &a.context()))
         .map(|a| a.entity_id)
         .collect();
-    if alias_entities.len() == 1
+    if !force_review
+        && alias_entities.len() == 1
         && let Some(&entity_id) = alias_entities.iter().next()
     {
         return Ok(Resolution::Exact {
@@ -210,7 +245,7 @@ pub async fn resolve_with_options(
         .filter(|e| context_matches(ctx, &e.context()))
         .collect();
     let auto_link_exact = entity_kind != "referee" || is_full_person_name(proposed_name);
-    if name_hits.len() == 1 && auto_link_exact {
+    if !force_review && name_hits.len() == 1 && auto_link_exact {
         return Ok(Resolution::Exact {
             entity_id: name_hits[0].entity_id,
             method: ResolveMethod::ExactName,
@@ -267,7 +302,9 @@ pub async fn resolve_with_options(
             }
         });
     }
-    let reason = if !candidates.is_empty() {
+    let reason = if force_review {
+        "foreign_entity_in_domestic_context"
+    } else if !candidates.is_empty() {
         if name_hits.len() > 1 {
             "multiple_candidates"
         } else {

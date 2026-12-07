@@ -54,6 +54,12 @@ pub async fn load_material_values(
         let kickoff_at = required_str(&payload, "kickoff_at")?
             .parse::<DateTime<Utc>>()
             .with_context(|| format!("forrás kickoff: {match_id}"))?;
+        // Hiányzó/érthetetlen jelölés = ismeretlen pontosság (`None`): az
+        // ilyen időértéket a konfliktus-szabály nem veszi pontosnak.
+        let kickoff_precision = payload
+            .get("kickoff_precision")
+            .and_then(serde_json::Value::as_str)
+            .and_then(football_domain::KickoffPrecision::parse);
         let status = match required_str(&payload, "status")? {
             "scheduled" => MatchStatus::Scheduled,
             "confirmed" => MatchStatus::Confirmed,
@@ -90,6 +96,7 @@ pub async fn load_material_values(
             home_team_id: match_home,
             away_team_id: match_away,
             kickoff_at,
+            kickoff_precision,
             status,
             home_ft,
             away_ft,

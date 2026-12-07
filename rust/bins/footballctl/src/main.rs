@@ -2,7 +2,7 @@ use std::collections::HashMap;
 use std::path::PathBuf;
 
 use anyhow::{Context, Result};
-use chrono::{NaiveDate, TimeZone, Utc};
+use chrono::{DateTime, NaiveDate, TimeZone, Utc};
 use clap::{Parser, Subcommand};
 #[cfg(feature = "obscura")]
 use football_domain::policy::Transport;
@@ -433,6 +433,15 @@ enum Command {
         #[arg(long)]
         reason: String,
     },
+    /// Kickoff kiválasztása a meccs provenance-láncából (auditált revízió).
+    KickoffSelect {
+        #[arg(long)]
+        match_id: Uuid,
+        #[arg(long)]
+        observation_id: Uuid,
+        #[arg(long)]
+        reason: String,
+    },
     /// Történelmi backfill jobok tervezése (S23).
     Backfill {
         #[command(subcommand)]
@@ -713,8 +722,7 @@ async fn main() -> Result<()> {
                 let team =
                     load_team_context(&pool, materialized.home_team_id, materialized.away_team_id)
                         .await?;
-                let competition_country =
-                    load_competition_country(&pool, materialized.match_id).await?;
+                let competition = load_competition_context(&pool, materialized.match_id).await?;
                 let context = VerificationContext {
                     snapshot: &materialized.snapshot,
                     home_identity_exact,
@@ -723,7 +731,8 @@ async fn main() -> Result<()> {
                     away_team_name: team.away_name,
                     home_team_country: team.home_country_code,
                     away_team_country: team.away_country_code,
-                    competition_country,
+                    competition_country: competition.country_code,
+                    competition_member_countries: competition.member_countries,
                     duplicate_match_count: duplicate_count(&pool, materialized).await?,
                     source_values,
                     source_trust: &source_trust,
@@ -2025,6 +2034,26 @@ async fn main() -> Result<()> {
             .await?;
             println!("feloldva: {id} | meccs {match_id} | mező {field} | győztes {winner}");
         }
+        Command::KickoffSelect {
+            match_id,
+            observation_id,
+            reason,
+        } => {
+            let selection = football_storage::repositories::kickoff::select_kickoff(
+                &pool,
+                match_id,
+                observation_id,
+                &reason,
+            )
+            .await?;
+            println!(
+                "kickoff kiválasztva: {match_id} | {} ({}) → {} ({}) | megfigyelés {observation_id}",
+                selection.old_kickoff_at.to_rfc3339(),
+                selection.old_precision,
+                selection.new_kickoff_at.to_rfc3339(),
+                selection.new_precision,
+            );
+        }
         Command::Backfill { action } => match action {
             BackfillAction::V1Import {
                 tournament,
@@ -2980,8 +3009,21 @@ async fn load_team_context(
     Ok(info)
 }
 
-/// A meccs versenyének ország-kódja (FOREIGN_TEAMS_DOMESTIC_COMPETITION).
-async fn load_competition_country(pool: &sqlx::PgPool, match_id: Uuid) -> Result<Option<String>> {
+/// A meccs versenyének ország-kódja és cross-border tagországai
+/// (FOREIGN_TEAMS_DOMESTIC_COMPETITION).
+struct CompetitionContext {
+    country_code: Option<String>,
+    member_countries: Option<&'static [&'static str]>,
+}
+
+async fn load_competition_context(
+    pool: &sqlx::PgPool,
+    match_id: Uuid,
+) -> Result<CompetitionContext> {
+    let none = CompetitionContext {
+        country_code: None,
+        member_countries: None,
+    };
     let row: Option<(Option<String>, String)> = sqlx::query_as(
         "SELECT ctry.code, c.name
            FROM core.match m
@@ -2993,14 +3035,17 @@ async fn load_competition_country(pool: &sqlx::PgPool, match_id: Uuid) -> Result
     .fetch_optional(pool)
     .await?;
     let Some((code, name)) = row else {
-        return Ok(None);
+        return Ok(none);
     };
     // Kupákban külföldi résztvevők is lehetnek: itt ne tüzeljen a
     // FOREIGN_TEAMS_DOMESTIC_COMPETITION szabály.
     if football_domain::identity::looks_like_cup_competition(&name) {
-        return Ok(None);
+        return Ok(none);
     }
-    Ok(code)
+    Ok(CompetitionContext {
+        country_code: code,
+        member_countries: football_domain::identity::cross_border_member_countries(&name),
+    })
 }
 
 async fn duplicate_count(
@@ -3049,7 +3094,20 @@ type V1ResultEntry = (
     Option<i16>,
     Option<i16>,
 );
-type V1OddsRow = (i64, String, String, Option<f64>, Option<f64>);
+type V1OddsRow = (
+    i64,
+    String,
+    String,
+    Option<f64>,
+    Option<f64>,
+    Option<DateTime<Utc>>,
+);
+
+/// A v1 odds megfigyelési ideje: a forrás időbélyegét őrizzük meg (as-of),
+/// hiány esetén az import ideje a fallback.
+fn v1_odds_observed_at(source: Option<DateTime<Utc>>, fallback: DateTime<Utc>) -> DateTime<Utc> {
+    source.unwrap_or(fallback)
+}
 
 async fn run_v1_import(
     pool: &sqlx::PgPool,
@@ -3125,7 +3183,7 @@ async fn run_v1_import(
 
     let odds: Vec<V1OddsRow> = sqlx::query_as(
         "SELECT o.match_id, o.bookmaker, o.outcome,
-                o.opening_odds::float8, o.closing_odds::float8
+                o.opening_odds::float8, o.closing_odds::float8, o.observed_at
          FROM match_odds o
          JOIN matches m ON m.id=o.match_id
          JOIN seasons s ON s.id=m.season_id
@@ -3138,7 +3196,18 @@ async fn run_v1_import(
     .await
     .context("v1 odds")?;
     let mut odds_by_match: HashMap<i64, Vec<serde_json::Value>> = HashMap::new();
-    for (match_id, bookmaker, outcome, opening, closing) in odds {
+    let mut odds_time_by_match: HashMap<i64, DateTime<Utc>> = HashMap::new();
+    for (match_id, bookmaker, outcome, opening, closing, observed_at) in odds {
+        if let Some(at) = observed_at {
+            odds_time_by_match
+                .entry(match_id)
+                .and_modify(|current| {
+                    if at > *current {
+                        *current = at;
+                    }
+                })
+                .or_insert(at);
+        }
         let (value, phase) = match (closing, opening) {
             (Some(v), _) if v > 1.0 => (v, "closing"),
             (_, Some(v)) if v > 1.0 => (v, "opening"),
@@ -3302,7 +3371,10 @@ async fn run_v1_import(
                     aspect: "match_odds".into(),
                     natural_key: source_match_id.clone(),
                     source_record_key: source_match_id,
-                    observed_at: captured_at,
+                    observed_at: v1_odds_observed_at(
+                        odds_time_by_match.get(match_id).copied(),
+                        captured_at,
+                    ),
                     payload: serde_json::json!({
                         "canonical_match_id": null,
                         "quotes": merged,
@@ -3542,4 +3614,22 @@ fn truncate(value: &str, max: usize) -> String {
     let mut out: String = value.chars().take(max.saturating_sub(1)).collect();
     out.push('…');
     out
+}
+
+#[cfg(test)]
+mod v1_import_tests {
+    use super::*;
+
+    #[test]
+    fn v1_odds_timestamp_is_preserved() {
+        let source = Utc.with_ymd_and_hms(2026, 8, 1, 10, 0, 0).unwrap();
+        let fallback = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
+        assert_eq!(v1_odds_observed_at(Some(source), fallback), source);
+    }
+
+    #[test]
+    fn v1_odds_timestamp_falls_back_to_import_time() {
+        let fallback = Utc.with_ymd_and_hms(2026, 12, 1, 8, 0, 0).unwrap();
+        assert_eq!(v1_odds_observed_at(None, fallback), fallback);
+    }
 }

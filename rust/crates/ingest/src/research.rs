@@ -122,6 +122,10 @@ struct Kickoff {
 #[derive(Debug, Deserialize)]
 struct Status {
     code: String,
+    /// A forrás emberi címkéje (`FT`, `Aband.`, `AW`). A `code` néha `live`
+    /// marad a terminális címke mellett (S230) — ilyenkor a címke dönt.
+    #[serde(default)]
+    label: Option<String>,
     /// Élő meccs játékideje a research pillanatképben (pl. 87). A kliens
     /// ennek hiányában a kezdésből becsül — S134.
     #[serde(default)]
@@ -513,16 +517,7 @@ impl ResearchAdapter {
                 } else {
                     "exact"
                 };
-            let status = match m.status.code.as_str() {
-                "finished" => "finished",
-                "live" => "live",
-                "postponed" => "postponed",
-                // A kanonikus szótár a "canceled" írásmódot használja
-                // (a DB CHECK is ezt engedi); a research "cancelled"-t ad.
-                "cancelled" | "canceled" => "canceled",
-                "awarded" => "awarded",
-                _ => "scheduled",
-            };
+            let status = canonical_status(&m.status);
             let result = result_payload(status, m.score.as_ref());
             let season_label = season_label(kickoff_at);
             observations.push(Observation {
@@ -1171,6 +1166,40 @@ fn season_label(kickoff_at: DateTime<Utc>) -> String {
     }
 }
 
+/// A research `status` kanonikus státuszra képezése. A terminális `label`
+/// elsőbbséget élvez a `code`-dal szemben: a forrás az `Aband.`/`AW` címkét
+/// néha `code: "live"` mellett adja, és a kód alapján a meccs örökre `live`
+/// maradna (S230). Nem terminális címke (pl. `63'`, `FT`) nem írja felül a kódot.
+fn canonical_status(status: &Status) -> &'static str {
+    if let Some(label) = status.label.as_deref()
+        && let Some(mapped) = terminal_status_from_label(label)
+    {
+        return mapped;
+    }
+    match status.code.as_str() {
+        "finished" => "finished",
+        "live" => "live",
+        "postponed" => "postponed",
+        // A kanonikus szótár a "canceled" írásmódot használja
+        // (a DB CHECK is ezt engedi); a research "cancelled"-t ad.
+        "cancelled" | "canceled" => "canceled",
+        "abandoned" => "abandoned",
+        "awarded" => "awarded",
+        _ => "scheduled",
+    }
+}
+
+/// A research terminális címkéi (`Aband.`, `AW`) és a hosszú alakjaik.
+/// A pontot és a kis/nagybetűt elhagyjuk; minden más címke `None`.
+fn terminal_status_from_label(label: &str) -> Option<&'static str> {
+    let normalized = label.trim().trim_end_matches('.').to_ascii_lowercase();
+    match normalized.as_str() {
+        "aband" | "abandoned" => Some("abandoned"),
+        "aw" | "awarded" => Some("awarded"),
+        _ => None,
+    }
+}
+
 fn result_payload(status: &str, score: Option<&Score>) -> Option<serde_json::Value> {
     if !matches!(status, "finished" | "awarded") {
         return None;
@@ -1337,6 +1366,45 @@ mod tests {
         assert_eq!(live.minute, Some(87));
         let finished: Status = serde_json::from_str(r#"{"code":"finished"}"#).unwrap();
         assert_eq!(finished.minute, None);
+    }
+
+    /// S230: a forrás a terminális címkét (`Aband.`, `AW`) `code: "live"`
+    /// mellett is adhatja; a címke ilyenkor a mérvadó.
+    #[test]
+    fn terminal_label_overrides_live_code() {
+        let abandoned: Status =
+            serde_json::from_str(r#"{"code":"live","label":"Aband.","minute":63}"#).unwrap();
+        assert_eq!(canonical_status(&abandoned), "abandoned");
+
+        let awarded: Status = serde_json::from_str(r#"{"code":"live","label":"AW"}"#).unwrap();
+        assert_eq!(canonical_status(&awarded), "awarded");
+
+        let abandoned_long: Status =
+            serde_json::from_str(r#"{"code":"live","label":"Abandoned"}"#).unwrap();
+        assert_eq!(canonical_status(&abandoned_long), "abandoned");
+    }
+
+    /// Nem terminális címke nem írhatja felül a kódot.
+    #[test]
+    fn non_terminal_label_keeps_the_code() {
+        let live: Status =
+            serde_json::from_str(r#"{"code":"live","label":"63'","minute":63}"#).unwrap();
+        assert_eq!(canonical_status(&live), "live");
+
+        let finished: Status = serde_json::from_str(r#"{"code":"finished","label":"FT"}"#).unwrap();
+        assert_eq!(canonical_status(&finished), "finished");
+    }
+
+    /// Döntés (2026-12-03): az `Int.` (interrupted / félbeszakított) NEM
+    /// terminális címke. A meccs folytatódhat, ezért a kód (`live`) marad az
+    /// irányadó, és nem gyártunk `abandoned`/`awarded` állapotot eredmény nélkül.
+    #[test]
+    fn interrupted_label_is_not_terminal() {
+        let interrupted: Status =
+            serde_json::from_str(r#"{"code":"live","label":"Int.","minute":null}"#).unwrap();
+        assert_eq!(canonical_status(&interrupted), "live");
+        assert_eq!(terminal_status_from_label("Int."), None);
+        assert_eq!(terminal_status_from_label("Int"), None);
     }
 
     #[test]
