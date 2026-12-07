@@ -704,8 +704,9 @@ final class FootballAppUITests: XCTestCase {
         h2h.click()
         XCTAssertTrue(element("match.detail.block.h2h", in: app).waitForExistence(timeout: 10),
                       "az egységes H2H widget hiányzik")
+        // A H2H sorok most egyedi, lánc-kattintható azonosítót kapnak.
         let h2hMatches = app.descendants(matching: .any)
-            .matching(identifier: "match.detail.h2h.match").count
+            .matching(NSPredicate(format: "identifier BEGINSWITH 'match.detail.h2h.'")).count
         XCTAssertGreaterThanOrEqual(h2hMatches, 2, "túl kevés H2H meccs")
 
         let odds = element("match.detail.section.odds", in: app)
