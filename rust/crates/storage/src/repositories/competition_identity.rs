@@ -337,6 +337,11 @@ async fn competition_by_alias(
                  OR a.country_code = $2
                  OR (a.country_code IS NULL
                      AND ($3::uuid IS NULL OR c.country_id IS NULL OR c.country_id = $3))
+                 -- S261: azonos országkodú reviewed alias akkor is feloldja a
+                 -- versenyt, ha a meglévő entitás country_id-je NULL.
+                 OR (a.country_code IS NOT NULL
+                     AND a.country_code = $2
+                     AND c.country_id IS NULL)
                )
          ORDER BY (a.country_code = $2) DESC NULLS LAST,
                   (SELECT count(*) FROM core.match m WHERE m.competition_id = c.id) DESC,

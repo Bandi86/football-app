@@ -759,3 +759,102 @@ async fn cross_country_source_ref_is_rejected_by_country_guard() {
         "az osztrák kódú forrás nem oldódhat fel a német versenyre"
     );
 }
+
+/// S261: azonos országkódú reviewed alias akkor is feloldja a versenyt, ha a
+/// meglévő entitás `country_id`-je NULL (J. League JP → Japanese J1 League).
+#[tokio::test]
+async fn reviewed_alias_matches_competition_with_null_country() {
+    let pool = test_pool().await;
+    let jp = seed_country(&pool, "JP", "Japan").await;
+    let cl = seed_country(&pool, "CL", "Chile").await;
+    let co = seed_country(&pool, "CO", "Colombia").await;
+
+    // A meglévő entitás ország nélküli, de van rá reviewed JP alias.
+    let existing = find_or_create_competition(
+        &mut pool.acquire().await.unwrap(),
+        &CompetitionIdentity {
+            id_hint: None,
+            name: "J. League",
+            country_id: None,
+            country_code: None,
+            tier: Some(1),
+            priority: Some(10),
+            source_id: None,
+            source_entity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let entity_id: Uuid =
+        sqlx::query_scalar("SELECT entity_id FROM core.competition WHERE id = $1")
+            .bind(existing.competition_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    sqlx::query(
+        "INSERT INTO identity.alias (id, entity_id, alias, lang, country_code, status, method)
+         VALUES ($1, $2, 'J. League', 'und', 'JP', 'reviewed', 'import')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(entity_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Ugyanaz a foldolt név + JP országkód → ugyanaz a verseny, nem új entitás.
+    let same = find_or_create_competition(
+        &mut pool.acquire().await.unwrap(),
+        &CompetitionIdentity {
+            id_hint: None,
+            name: "J. League",
+            country_id: Some(jp),
+            country_code: Some("JP"),
+            tier: Some(1),
+            priority: Some(10),
+            source_id: None,
+            source_entity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(
+        same.competition_id, existing.competition_id,
+        "azonos országkódú aliasnak fel kell oldania a NULL országú entitást"
+    );
+
+    // Kontroll: azonos név, de más ország (Primera B CL vs CO) NEM olvad össze.
+    let cl_comp = find_or_create_competition(
+        &mut pool.acquire().await.unwrap(),
+        &CompetitionIdentity {
+            id_hint: None,
+            name: "Primera B",
+            country_id: Some(cl),
+            country_code: Some("CL"),
+            tier: Some(2),
+            priority: Some(20),
+            source_id: None,
+            source_entity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    let co_comp = find_or_create_competition(
+        &mut pool.acquire().await.unwrap(),
+        &CompetitionIdentity {
+            id_hint: None,
+            name: "Primera B",
+            country_id: Some(co),
+            country_code: Some("CO"),
+            tier: Some(2),
+            priority: Some(20),
+            source_id: None,
+            source_entity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_ne!(
+        cl_comp.competition_id, co_comp.competition_id,
+        "külön országú azonos név nem olvadhat össze"
+    );
+}
