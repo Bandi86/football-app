@@ -17,6 +17,9 @@ fi
 # (ops.audit_20261128_*); ezek nem migrációból jönnek, ezért a számolás
 # kizárja @@ops.audit_YYYYMMDD_*@@ alapú neveket — mindkét DB-nél.
 expected_tables=66
+# A 0042_result_status_invariant.sql (2026-11-30) a 7. validációs szabályt adja
+# (RESULT_STATUS_INVARIANT); a korábbi 6 nem aktuális egyik DB-ben sem.
+expected_rules=7
 
 for name in DATABASE_URL TEST_DATABASE_URL; do
   url="${!name}"
@@ -38,7 +41,7 @@ for name in DATABASE_URL TEST_DATABASE_URL; do
     (SELECT count(*) FROM core.standing) + (SELECT count(*) FROM fact.odds_snapshot) +
     (SELECT count(*) FROM ops.source_trust);")"
 
-  if [ "$tables" -ne "$expected_tables" ] || [ "$rules" -ne 6 ]; then
+  if [ "$tables" -ne "$expected_tables" ] || [ "$rules" -ne "$expected_rules" ]; then
     printf 'HIBA: %s nincs az elvárt migrációs állapotban (elvárt táblák: %s, táblák: %s, szabályok: %s, üzleti sorok: %s)\n' "$identity" "$expected_tables" "$tables" "$rules" "$business" >&2
     exit 1
   fi

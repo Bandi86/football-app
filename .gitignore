@@ -52,6 +52,8 @@ apps/FootballApp/Info.plist
 
 # Runtime and generated data
 /data/
+/backups/
+rust/data/
 /runtime/
 /logs/
 *.log
