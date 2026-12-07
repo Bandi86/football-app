@@ -121,3 +121,75 @@ async fn insight_upsert_is_idempotent_and_tracks_captured_at() {
     assert_eq!(stored[0].kind, "reference");
     assert_eq!(stored[1].url, "https://www.fotmob.com/match/1");
 }
+
+#[tokio::test]
+async fn match_link_stores_espn_summary_and_scoreboard() {
+    let pool = test_pool().await;
+    let country_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.country (id, code, name) VALUES ($1,'XX','Ismeretlen')
+         ON CONFLICT (code) DO UPDATE SET name=EXCLUDED.name RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let home_id = seed_team(&pool, country_id, "ESPN Home").await;
+    let away_id = seed_team(&pool, country_id, "ESPN Away").await;
+    let comp_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.entity (id, kind, canonical_name) VALUES ($1,'competition','ESPN Liga')",
+    )
+    .bind(comp_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core.competition (id, entity_id, country_id, name, tier, priority) VALUES ($1,$1,$2,'ESPN Liga',1,1)")
+        .bind(comp_id)
+        .bind(country_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let season_id = Uuid::now_v7();
+    sqlx::query("INSERT INTO core.season (id, competition_id, label) VALUES ($1,$2,'26/27')")
+        .bind(season_id)
+        .bind(comp_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let match_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO core.match (id, competition_id, season_id, home_team_id, away_team_id, kickoff_at, competition_timezone, status)
+         VALUES ($1, $2, $3, $4, $5, now(), 'UTC', 'scheduled')
+         RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .bind(comp_id)
+    .bind(season_id)
+    .bind(home_id)
+    .bind(away_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let source_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO ops.source (id, code, display_name) VALUES ($1,'espn','ESPN')
+         ON CONFLICT (code) DO UPDATE SET display_name=EXCLUDED.display_name RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    let links = json!([
+        {"kind": "scoreboard", "label": "ESPN scoreboard", "url": "https://site.api.espn.com/apis/site/v2/sports/soccer/all/scoreboard"},
+        {"kind": "summary", "label": "ESPN summary", "url": "https://site.api.espn.com/apis/site/v2/sports/soccer/all/summary?event=401842620"}
+    ]);
+    let inserted = match_link::upsert(&pool, match_id, source_id, chrono::Utc::now(), &links)
+        .await
+        .unwrap();
+    assert_eq!(
+        inserted, 2,
+        "az ESPN summary/scoreboard linkeket is tárolni kell"
+    );
+    let stored = match_link::fetch(&pool, match_id).await.unwrap();
+    assert_eq!(stored.len(), 2);
+    assert!(stored.iter().any(|r| r.kind == "summary"));
+    assert!(stored.iter().any(|r| r.kind == "scoreboard"));
+}

@@ -51,7 +51,7 @@ where
          SELECT gen_random_uuid(), $1,
                 item->>'kind', item->>'label', item->>'url', $2, $3
            FROM jsonb_array_elements($4::jsonb) AS item
-          WHERE item->>'kind' IN ('source','reference','standing','weather','other')
+          WHERE item->>'kind' IN ('source','reference','standing','weather','other','summary','scoreboard')
          ON CONFLICT (match_id, kind, url, source_id) DO UPDATE SET
            label=EXCLUDED.label, captured_at=EXCLUDED.captured_at",
     )
