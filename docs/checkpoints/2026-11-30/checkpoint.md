@@ -155,6 +155,128 @@ mérés és kód).
   WHERE rule_key='RESULT_STATUS_INVARIANT'`); a verzió vissza `1.3`-ra; Swift:
   a `resultStatusConflict` ágak és a szűrőlista-elem.
 
+### A 23 publikált meccs javítása (törölt duplikátumok maradék eredménye)
+
+- **Mérés (2026-12-01 08:31 CET):** a publikált (verified/provisional) gate-eken
+  **23** meccs esett volna `withheld`-be: mind `canceled` + gólérték, `validity=valid`.
+  A tegnapi „jövőbeli kezdésű finished” meccs (Ashton United–Warrington 0–1)
+  kezdése azóta elmúlt, ezért az ma már nem konfliktus. Publikált gate összesen:
+  **313 971**, ebből 23 érintett (0,007%).
+- **Ok:** mind a 23 a S229 `duplicate_fixture_cancel` vesztes sora; a nyertes
+  fixture `finished` és **ugyanazt az FT-t** hordozza. 21 esetben a nyertes sor
+  él, 2 argentin sorban (`01a220da-12f4…`, `01a220da-12f9…`) a nyertes későbbi
+  `match_dedupe_merge` miatt megszűnt, a sor maradt a kanonikus fixture — ott
+  nem az eredmény a felesleg, hanem a `canceled` státusz elavult.
+- **Javítás:** `scripts/corrections-2026-12-01-duplicate-fixture-results.sql`
+  (tranzakciós, idempotens, régi értékre illeszkedő): 21 `core.match_result`
+  törlés (`duplicate_fixture_result_clear` audit, teljes régi eredmény JSON-nal)
+  + 2 `canceled → finished` (`external_source_correction` audit). Rollback a
+  script fejlécében (az audit `old_result`-jából visszaállítható).
+- **Eredmény (futott):** a script `INSERT 0 21` + `INSERT 0 2`, ismételt futásra
+  `INSERT 0 0` (idempotens); a withheld-lekérdezés **0 / 0**, a 21 sornál nincs
+  eredmény, a 2 sornál `finished` + FT, audit 21 + 2.
+- **A script friss szemű átvizsgálása (futott):** 20 ID (a közben merge-elt
+  `01a20d21…` kivéve), a régi értékre illesztés join-alapú (`canceled` +
+  gólérték, illetve `canceled` + teljes FT), az audit a teljes régi sort tárolja
+  (`to_jsonb`), a rollback `jsonb_populate_record` + `EXISTS` guard + `ON
+  CONFLICT (match_id) DO NOTHING` (a megszűnt meccsre nem ír, kétszer futva sem).
+  Ellenőrzés: idempotens újrafuttatás `0 + 0`; round-trip tranzakcióban
+  (rollback → rollback újra → script → `ROLLBACK`): **20 + 2**, majd `0 + 0`,
+  végül `0 + 2`, a DB érintetlen; a visszaállított minta `0-2 valid`.
+- **MATERIAL date_only-álkonfliktus lezárva a 3 érintett meccsen (futott):**
+  a precízió-tudatos kickoff-összevetés (két `exact` → 120 perc, egyébként
+  ±24 óra) a Győri ETO–Nyíregyházán már korábban élt; a két Liga MX Femenil
+  playoff-meccs gate-je viszont **elavult** volt (2026-11-16, research
+  `03:10Z`/`01:00Z` ismeretlen precízióval vs soccerway `12:00Z` `date_only`,
+  eltérés 11 óra / 8 óra 50 perc). `reverify 2026-11-15…16` (648 meccs, 0 hiba)
+  után mindhárom meccs **`verified_publish`, `blockers=[]`**. Megjegyzés: a két
+  Liga MX sor `kickoff_precision`-je továbbra is `exact`, holott a forrásai
+  nem pontosak — külön adatminőségi pont.
+- **TBD placeholder nem külföldi csapat (futott):** a
+  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` szabály hiányzó adatként kezeli a
+  placeholder csapatneveket (`is_placeholder_team_name`), és nem tüzel, ha
+  valamelyik oldal placeholder; az ingest `team_country_id` is `NULL`-t ad a
+  placeholder nevekre (a verseny-ország fallback nem írja felül). Mért eset:
+  Serie B [BR] TBD Home/TBD Away (US kóddal) `withheld` → **`provisional_publish`,
+  `blockers=[]`** (reverify 2026-11-28, 906 meccs, 0 hiba); a
+  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` withheld 5 → **4** (maradék: 4 LaLiga 2
+  sor). Teszt: `placeholder_teams_are_missing_data_not_foreign` (kontrollal:
+  valós külföldi pár továbbra is blokkol); verification lib 20/20,
+  ingest teszt EXIT=0, clippy 0, fmt 0.
+- **Al Zawraa–Al Talaba kickoff-döntés (futott):** `01a1f824-8e62-7003-8c56-
+  a15dd0ea208f` — a research (és a tipplap) 15:30Z értéke kiválasztva
+  (`kickoff-select`, a döntés a 2026-11-24-i research megfigyelésre mutat,
+  audit `kickoff_selection` / `manual-kickoff-1.0`). A nyitott `match` konfliktus
+  `resolved_manual`, a gate `withheld` → **`verified_publish`**, `blockers=[]`
+  (reverify 2026-11-19…20, 373 meccs, 0 hiba). Az openfoot 11:15Z-e (14:15
+  bagdadi) forrásoldali adat: az adapter offset-tudatos RFC3339-et parsol, a
+  14 iraki összevetett meccsből 11 pontosan egyezik, és a 4ó15 nem valós
+  időzóna-eltolás — nem pipeline-hiba.
+- **Kanadai MLS-klubok országa + cross-border kivétel (futott):**
+  `scripts/corrections-2026-12-01-mls-canadian-teams-country.sql` (auditált,
+  idempotens, rollbackkel) US → CA állította a Toronto FC-t, a CF Montréalt és
+  a Vancouver Whitecapsot (3 sor, `team_country_correction`). A
+  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` szabály új
+  `competition_member_countries` kontextus-mezőt kapott: ha mindkét csapat a
+  cross-border liga tagországa (MLS: US+CA), nem tüzel; a harmadik ország
+  (pl. MX) továbbra is blokkol. A lista a
+  `football_domain::identity::cross_border_member_countries`-ból jön, mindkét
+  betöltő (`tick.rs`, `footballctl`) ezt használja. Reverify 2026-09-03,
+  09-16…17, 10-10, 11-07: a két Canadian Championship meccs `withheld` →
+  `provisional_publish` (blockers=[]), az MLS kanadai derbik nem blokkoltak.
+  Tesztek: 2 domain + 2 rules teszt zöld; domain+verification és worker
+  tesztek EXIT=0; clippy 0; fmt 0.
+- **`MATERIAL_SOURCE_CONFLICT`: ismeretlen precízió sem anyagi (futott, P1):** a
+  `SourceMaterialValues.kickoff_precision` most `Option<KickoffPrecision>`; a
+  hiányzó/érthetetlen payload-jelölés `None` (ismeretlen), nem `Exact`. A
+  szabály csak akkor használ 120 perces küszöböt, ha **mindkét** forrás `exact`;
+  `date_only` vagy ismeretlen → ±24 óra. A fixture adapter mostantól kiírja a
+  `kickoff_precision` mezőt (alapértelmezés `exact`), így a
+  `conflict_pipeline` konfliktus-fixture továbbra is valódi eltérést mutat. Új
+  teszt: `unknown_precision_does_not_conflict_with_exact_kickoff` (17 rules
+  teszt zöld). verification EXIT=0, ingest EXIT=0, clippy 0, fmt 0.
+- **Győri ETO–Nyíregyháza kickoff-kiválasztás (futott):** új, auditált útvonal
+  `footballctl kickoff-select` (storage `repositories::kickoff::select_kickoff`):
+  a nyertes megfigyelés kickoffját a meccs sorára alkalmazza, átállítja a
+  kiválasztott provenance-sort, lezárja a nyitott kickoff/match konfliktust és
+  auditál. A meccsen a v1 `date_only` 12:00Z helyőrző helyett a research
+  **15:30Z (exact)** lett kiválasztva; `reverify 2026-08-02` után a gate
+  **verified_publish**, `blockers=[]`; a `MATERIAL_SOURCE_CONFLICT` withheld-ek
+  száma 4 → **3**. Tesztek: `kickoff_selection` 2/2 (kiválasztás + konfliktus
+  lezárás + idempotencia; idegen megfigyelés/üres indok elutasítva).
+- **`MATERIAL_SOURCE_CONFLICT` precízió-tudatos (futott):** a kickoff-összevetés
+  `date_only` (12:00Z helyőrző) oldalnál napos (±24 óra) tűrést használ, két
+  `exact` forrásnál marad a 120 perces küszöb. A forrásértékek `kickoff_precision`
+  mezőt kaptak (`SourceMaterialValues`). 4 új unit-teszt (date_only vs exact nem
+  konfliktus; exact vs exact igen; >24 óra date_only igen; eredményeltérés nem
+  maszkolódik). Valós adat: a 3 ismert date_only withheld (Győri ETO, 2× Liga MX)
+  az új szabállyal **0 finding** mellett `verified_publish` lenne; a 2 132
+  publikált date_only-vs-exact meccsen **0** MATERIAL blokkoló.
+- **`merge_duplicate` insight-rés javítva (futott):** a `fact.match_insight` FK-ja
+  CASCADE, ezért a merge eddig elveszítette az áldozat insightját. Most a merge
+  ① archiválja (`ops.dedupe_archive.payload->'match_insight'`), ② átmozgatja a
+  túlélőre (`ON CONFLICT (match_id, source_id) DO NOTHING` — a túlélő saját
+  insightje marad). Tesztek: `merge_moves_and_archives_match_insight`,
+  `merge_carries_over_the_only_match_insight`; `dedupe_merge` **6/6 zöld**,
+  `cargo test -p football-storage` **41/41 zöld**, clippy 0, fmt 0.
+- **2026-10-30 duplikátum-pár feloldása (futott):** `footballctl dedupe pair`
+  (`01a20d21…` canceled → survivor `01a1f834-808a…`), audit
+  `match_dedupe_merge`, archívum `ops.dedupe_archive` (match/gate/result/provenance/
+  odds/source_ref), majd `reverify` a napra: a nyertes **`provisional_publish`,
+  blokker nélkül**, a napon `withheld` = **0**. Mellékesen kiderült, hogy a
+  `merge_duplicate` a `fact.match_insight` sort nem viszi át és nem archiválja
+  (FK CASCADE), ezért a napra `match-insight-import --apply` visszatöltötte
+  (161 → 162 insight, a nyertesnél 1) — a merge kódjában ez nyitott rés.
+- **Kapu-újraértékelés (futott):** `footballctl reverify` a 16 érintett napra,
+  **0 hiba**. A 23 javított sorból **22 publikált**, 1 `withheld` — de nem az
+  invariáns miatt: a 2026-10-30-i duplikátum-párnál (`01a20d21…` törölt sor és
+  `01a1f834-808a…` nyertes) a `DUPLICATE_NATURAL_KEY` fogja mindkettőt, mert a
+  S229 csak cancel-, nem merge-el. `RESULT_STATUS_INVARIANT` blokkoló gate:
+  **0** az egész DB-ben. Az újraértékelés emellett 3 `FOREIGN_TEAMS_DOMESTIC_COMPETITION`
+  és 1 `MATERIAL_SOURCE_CONFLICT` `withheld`-et hozott felszínre (korábbi, 1.1/1.3
+  rule set mellett publikált gate-ek) — ezek nem ehhez a szelethez tartoznak,
+  külön döntést igényelnek.
+
 ### Állapot–eredmény invariáns: egy definíció, két fogyasztó
 
 - **Hiba:** a `detect_day` a `core.match_result` sor puszta létezését nézte
