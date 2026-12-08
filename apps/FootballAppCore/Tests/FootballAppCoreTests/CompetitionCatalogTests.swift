@@ -13,6 +13,23 @@ struct CompetitionCatalogTests {
         #expect(a == b)
     }
 
+    /// S266: a Bajnokok Ligája két entitás alatt él (v1-import „Champions
+    /// League" + research „UEFA Champions League"), ezért a napi lista két
+    /// külön szekciót rajzolt ugyanarra a fordulóra. A megjelenítés egységes;
+    /// a CAF BL viszont más verseny, nem eshet össze az UEFA-val.
+    @Test("A Bajnokok Ligája UEFA-előtagú névvariánsa ugyanabba a szekcióba esik")
+    func uefaChampionsLeagueAlias() {
+        let research = CompetitionCatalog.canonical(
+            name: "UEFA Champions League", countryCode: "XX", countryName: "Ismeretlen")
+        let base = CompetitionCatalog.canonical(
+            name: "Champions League", countryCode: "XX", countryName: "Ismeretlen")
+        #expect(research.name == "Champions League")
+        #expect(research.key == base.key)
+        let caf = CompetitionCatalog.canonical(
+            name: "CAF Champions League", countryCode: "XX", countryName: "Ismeretlen")
+        #expect(caf.key != base.key)
+    }
+
     @Test("Az ország a kulcs része: azonos nevű liga két országban nem olvad össze")
     func sameNameDifferentCountry() {
         let tr = CompetitionCatalog.canonical(

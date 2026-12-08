@@ -80,6 +80,12 @@ public enum CompetitionCatalog {
         ("primera division rfef group 2", "ES", "Primera Federación: Group 2"),
         // Indiai női liga: a magyar nevű entitás maradt meg merge után.
         ("iwl noi", "IN", "IWL Women"),
+        // S266: a Bajnokok Ligája két entitás alatt él (v1-import „Champions
+        // League" + research „UEFA Champions League"); a listán egy szekció
+        // legyen. Az entitás-merge a tool név-őre miatt nem megy, ezért a
+        // megjelenítés itt egységesít. Konföderáció-független: a „UEFA" előtag
+        // egyértelműen ugyanazt a versenyt jelöli.
+        ("uefa champions league", nil, "Champions League"),
         // Argentin bajnoki rájátszás.
         ("liga profesional clausura play off", "AR", "Liga Profesional: Clausura Playoff"),
         ("liga profesional clausura playoff", "AR", "Liga Profesional: Clausura Playoff"),
