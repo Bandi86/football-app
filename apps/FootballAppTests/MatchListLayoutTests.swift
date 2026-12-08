@@ -44,6 +44,25 @@ final class MatchListLayoutTests: XCTestCase {
         }
     }
 
+    // S267: a beágyazott részletező panel belső szöveg-szélessége. A blokkok
+    // fix oszlopai ehhez mérhetők; 1200 pt-on 514 pt panel = 430 pt szöveg.
+    func testSidePanelTextWidthFollowsTheColumnMath() {
+        XCTAssertEqual(MatchListView.sidePanelTextWidth(totalWidth: 1200), 430)
+        XCTAssertEqual(MatchListView.sidePanelTextWidth(totalWidth: 1284), 514)
+        XCTAssertEqual(MatchListView.sidePanelTextWidth(totalWidth: 1600), 830)
+        // Egyoszlopos (keskeny) elrendezésben nincs panel — a részletező sheet.
+        XCTAssertEqual(MatchListView.sidePanelTextWidth(totalWidth: 1_100), 0)
+    }
+
+    /// A hero forma+odds sora a legszűkebb panelbe is be kell hogy férjen.
+    /// A régi fix 32/44 pt-os cellákkal 552 pt volt a sor minimuma (122 pt-tal
+    /// több a 430 pt-os helynél) — a jobb oldali forma-oszlop levágódott.
+    func testHeroFormStripFitsTheNarrowestSidePanel() {
+        let narrowest = MatchListView.sidePanelTextWidth(totalWidth: 1200)
+        XCTAssertEqual(HeroFormOddsStrip.minimumWidth, 412)
+        XCTAssertLessThanOrEqual(HeroFormOddsStrip.minimumWidth, narrowest)
+    }
+
     func testAtBreakEvenBothColumnsExactlyFit() {
         let columns = MatchListView.columnWidths(totalWidth: 1284)
         XCTAssertEqual(columns.list, 574)

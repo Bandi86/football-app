@@ -52,7 +52,11 @@ struct HeroFormOddsStrip: View {
                                 .font(.appLabel(8))
                                 .foregroundStyle(AppTheme.tertiaryText)
                         }
-                        .frame(width: 32)
+                        // S267: rugalmas, nem fix. A széles panelon 32 pt, a
+                        // legszűkebb panelen 24 pt — a fix 32 pt-os pill-ek
+                        // 552 pt-os minimumot adtak a 430 pt-os panelbe.
+                        .frame(minWidth: Self.formPillMinWidth,
+                               maxWidth: Self.formPillWidth)
                         .accessibilityElement(children: .combine)
                         .accessibilityLabel("\(side) \(entry.outcome), \(entry.teamGoals):\(entry.opponentGoals) ellenfél \(entry.opponentName)")
                         .accessibilityIdentifier("\(accessibilityPrefix).form.\(side)")
@@ -61,6 +65,33 @@ struct HeroFormOddsStrip: View {
             }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
+    }
+
+    // S267: a sor méretei egy helyen, hogy a panel szélességéhez mérhető
+    // legyen (a `MatchListLayoutTests` ezekből számol).
+    static let formCount = 5
+    static let formPillMinWidth: CGFloat = 24
+    static let formPillWidth: CGFloat = 32
+    static let formPillSpacing: CGFloat = 3
+    static let oddCellMinWidth: CGFloat = 36
+    static let oddCellWidth: CGFloat = 44
+    static let oddCellSpacing: CGFloat = 8
+
+    /// Egy forma-oszlop elvi minimuma (5 pill + 4 rés).
+    static var formColumnMinimumWidth: CGFloat {
+        CGFloat(formCount) * formPillMinWidth + CGFloat(formCount - 1) * formPillSpacing
+    }
+
+    /// A középső 1X2 blokk elvi minimuma (3 cella + 2 rés).
+    static var oddsMinimumWidth: CGFloat {
+        3 * oddCellMinWidth + 2 * oddCellSpacing
+    }
+
+    /// A szűkebbik (egy soros) változat elvi minimuma: 412 pt. Ez alatt a
+    /// jobb oldali forma-oszlop kilóg — a régi fix 32/44 pt-tal 552 pt volt,
+    /// ami a 430 pt-os legszűkebb panelbe nem fért bele.
+    static var minimumWidth: CGFloat {
+        2 * formColumnMinimumWidth + oddsMinimumWidth + 2 * AppTheme.Spacing.m
     }
 
     var body: some View {
@@ -91,7 +122,7 @@ struct HeroFormOddsStrip: View {
             Text(label).font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText)
             Text(value).font(.appText(13, weight: .bold).monospacedDigit()).foregroundStyle(color)
         }
-        .frame(minWidth: 44)
+        .frame(minWidth: Self.oddCellMinWidth, maxWidth: Self.oddCellWidth)
         .accessibilityLabel("\(label): \(value)")
     }
 }

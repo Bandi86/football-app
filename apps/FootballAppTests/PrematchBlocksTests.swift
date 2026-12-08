@@ -7,6 +7,18 @@ import XCTest
 final class PrematchBlocksTests: XCTestCase {
     private let now = Date(timeIntervalSince1970: 1_764_000_000)
 
+    /// S267: a predikció-ellenőrző sor a legszűkebb részletező panel belső
+    /// terébe (430 pt szöveg mínusz a kártya 2x12 pt kártya-kerete = 406 pt)
+    /// is be kell hogy férjen. A régi fix oszlopokkal 518 pt volt.
+    func testPredictionValidationRowFitsTheNarrowestPanel() {
+        let inner = MatchListView.sidePanelTextWidth(totalWidth: 1200)
+            - 2 * AppTheme.Spacing.m
+        XCTAssertEqual(inner, 406)
+        XCTAssertEqual(PredictionValidationBlock.minimumWidth, 374)
+        XCTAssertLessThanOrEqual(PredictionValidationBlock.minimumWidth, inner,
+                                 "a táblázat szélesebb a panel belső terénél")
+    }
+
     private func lineup(
         side: String,
         id: String,

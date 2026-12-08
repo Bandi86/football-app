@@ -156,6 +156,56 @@ rendesen mentve”. Mérés a dev DB-n (`core.*`, `fact.*`, `identity.*`) és a
 - [!] `withheld gate: 1662`, `lezárt, eredmény nélkül: 1300` — forrás-oldali
   hiány, külön szelet.
 
+## Szelet 4: a részletező panel és a Prematch blokkok fix oszlopainak auditja (S267)
+
+Ugyanaz a hibacsalád (fix szélesség + hosszabb tartalom) a listán kívül. Minden
+szám a panel belső szöveg-szélességéből jön: `MatchListView.sidePanelTextWidth`
+= oszlop szélessége − 2×24 (tartalom) − 2×18 (hero). A legszűkebb kétoszlopos
+panel (1200 pt ablak) 514 pt → **430 pt szöveg**, a kártya belső tere 406 pt.
+
+### Bizonyított túllógások (javítva)
+
+- [x] **Hero forma+odds sor** (`HeroFormOddsStrip`): fix 32 pt-os forma-pillek
+  (5×32+4×3 = 172 oszloponként) + fix 44 pt-os odds-cellák (3×44+2×8 = 148)
+  → **552 pt minimum** a 430 pt-os helyre. A jobb oldali (vendég) forma-oszlop
+  levágódott, illetve a hero jobb belső margóját ette meg. Javítás: a pillek
+  `minWidth 24 / maxWidth 32`, az odds-cellák `minWidth 36 / maxWidth 44` →
+  az új elvi minimum **412 pt** (18 pt ráhagyás). A széles panelon a méret
+  változatlan (32/44).
+- [x] **Predikciók utólag** (`PredictionValidationBlock`): fix 110+160+80+80 pt
+  + hézagok = 462, az „EREDMÉNY” oszloppal **518 pt** a 406 pt-os belső térre.
+  Javítás: 88 + rugalmas mutató (min 90) + 56 + 56 + rugalmas eredmény
+  (min 52) + 4×8 = **374 pt** (32 pt ráhagyás).
+- [x] Tesztek: `MatchListLayoutTests.testSidePanelTextWidthFollowsTheColumnMath`
+  (430 / 514 / 830 / 0), `testHeroFormStripFitsTheNarrowestSidePanel`
+  (412 ≤ 430), `PrematchBlocksTests.testPredictionValidationRowFitsTheNarrowestPanel`
+  (374 ≤ 406). App unit **135/135 zöld**, BUILD + telepítés OK.
+
+### Átvizsgálva, nem lóg túl (számokkal)
+
+- `PrematchMetricsBlock`: fix 190 pt címke + két rugalmas szám-oszlop = 242 pt.
+- `PrematchVsActualBlock`: 150 + 2×(42+nyíl+42) + 2×8 = 378 pt.
+- `SeasonComparisonBlock`: 170 pt címke + két rugalmas oszlop.
+- `HeadToHeadWidget` korábbi meccs-sor: 100 pt dátum-oszlop; `MatchInsightView`: 130 pt.
+- `AvailabilityBlock` / `KeyPlayersBlock`: két rugalmas oszlop, fix szélesség nincs.
+- Kézi szerkesztő sheet: fix 560 pt, a sor 190+72+~10+72+3×8 = 368 pt + 2×24 keret.
+
+### Nem ellenőrizhető élőben
+
+- [!] A `PredictionValidationBlock` a panelben a hajtás alatt van; a natív
+  ablakot nem tudom görgetni (nincs Accessibility engedély, szintetikus
+  bemenet tilos), így a javítás **számítással és teszttel** bizonyított, nem
+  képernyőképpel.
+- [!] Pontosan 1200 pt-os ablak nem állítható elő: az app ~1286 px-nél szűkebbre
+  nem megy, ott a részletező sheetben nyílik. A 430 pt-os legszűkebb panel
+  esete ezért elméleti határ; a valós legszűkebb panel 600 pt (514 pt szöveg),
+  ahol a régi 552 pt-os sor a jobb margót ette meg — ez látszott a képernyőn
+  (`/tmp/fb_pred1240.png`), a javítás után a margó helyreállt
+  (`/tmp/fb_after_narrow.png`, `/tmp/fb_after_wide.png`).
+- [!] A betűmetrikák (mennyi pt egy adott szöveg) nem mérhetők AX nélkül; a
+  fenti számok a kódbeli fix értékekből jönnek, a rugalmas oszlopok
+  viselkedése ettől eltérhet.
+
 ## Nem ellenőrzött
 
 - A tördelt (stacked) sorok csak 640/760/900 pt-os mintán látszanak; a részletező

@@ -219,6 +219,18 @@ struct MatchListView: View {
         return (list, usable - list - columnSpacing, true)
     }
 
+    /// A jobb oldali részletező panel **belső szöveg-szélessége**: a panel
+    /// szélessége mínusz a tartalom (`xl` = 24) és a hero (`l` = 18)
+    /// vízszintes kerete. A panelben lévő blokkok fix oszlopait ehhez a
+    /// számhoz kell mérni — 1200 pt-os ablakban ez 430 pt.
+    /// Kétoszlopos elrendezés nélkül 0 (a részletező ilyenkor sheetben nyílik).
+    static func sidePanelTextWidth(totalWidth: CGFloat) -> CGFloat {
+        let padding = listPadding(totalWidth: totalWidth)
+        let columns = columnWidths(totalWidth: totalWidth, padding: padding)
+        guard columns.twoColumns else { return 0 }
+        return columns.side - 2 * AppTheme.Spacing.xl - 2 * AppTheme.Spacing.l
+    }
+
     private var orderedIDs: [String] {
         leagues.flatMap { league in
             league.matches.sorted { ($0.time, $0.id) < ($1.time, $1.id) }.map(\.id)
