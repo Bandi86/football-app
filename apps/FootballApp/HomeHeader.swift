@@ -101,19 +101,26 @@ struct HomeHeader: View {
             HeaderAtmosphere(palette: palette, reduceMotion: reduceMotion)
 
             VStack(alignment: .leading, spacing: 2) {
-                if compact {
-                    HStack(spacing: 8) {
-                        compactDateBlock(phase: phase, palette: palette)
-                        Spacer(minLength: 8)
-                        dateControls(palette: palette)
-                    }
-                    statsRow(palette: palette, refresh: refresh)
-                } else {
+                // S265: nem ablakméret-küszöb dönt az elrendezésről, hanem az,
+                // hogy a széles sor elfér-e. 900 pt-on a széles változat
+                // összenyomta a statisztika-kártyákat („14 / 1 mérkőzés” két
+                // sorba tört, a „-4,4 °C” szétesett), mert a küszöb (900) a
+                // valóban szükséges ~950 pt alatt volt.
+                ViewThatFits(in: .horizontal) {
                     HStack(alignment: .center, spacing: 10) {
                         dateBlock(phase: phase, palette: palette)
+                            .fixedSize(horizontal: true, vertical: false)
                         Spacer(minLength: 8)
                         dateControls(palette: palette)
-                        statsRow(palette: palette, refresh: refresh)
+                        statsRow(palette: palette, refresh: refresh, scrolls: false)
+                    }
+                    VStack(alignment: .leading, spacing: 2) {
+                        HStack(spacing: 8) {
+                            compactDateBlock(phase: phase, palette: palette)
+                            Spacer(minLength: 8)
+                            dateControls(palette: palette)
+                        }
+                        statsRow(palette: palette, refresh: refresh, scrolls: true)
                     }
                 }
             }
@@ -274,7 +281,9 @@ struct HomeHeader: View {
 
     // MARK: - Ikonos összefoglaló téglák
 
-    private func statsRow(palette: HeaderPalette, refresh: RefreshInfo) -> some View {
+    /// A statisztika-kártyák sora. `scrolls` esetén keskeny helyen a sor
+    /// görgethető (a kártyák fix méretűek, nem nyomódnak össze).
+    private func statsRow(palette: HeaderPalette, refresh: RefreshInfo, scrolls: Bool) -> some View {
         let tiles = HStack(spacing: 6) {
             statTile(
                 icon: "sportscourt",
@@ -302,11 +311,10 @@ struct HomeHeader: View {
             countdownTile(info: refresh, palette: palette)
             refreshFailedTile()
         }
+        .fixedSize(horizontal: true, vertical: false)
         return Group {
-            if compact {
-                ScrollView(.horizontal, showsIndicators: false) {
-                    tiles.fixedSize(horizontal: true, vertical: false)
-                }
+            if scrolls {
+                ScrollView(.horizontal, showsIndicators: false) { tiles }
             } else {
                 tiles
             }

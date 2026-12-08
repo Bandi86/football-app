@@ -541,17 +541,21 @@ private struct TopNavigationBar: View {
                     .font(.system(size: 12, weight: .semibold))
                     .tracking(3)
                     .foregroundStyle(AppTheme.primaryText)
+                    // S265: keskeny ablakban a cím nem törhet szét „F/O/…”-ra
+                    // azért, mert a fülek sora nem fér el.
+                    .lineLimit(1)
+                    .fixedSize(horizontal: true, vertical: false)
             }
 
             Spacer()
 
-            HStack(spacing: 8) {
-                pill("Főoldal", tab: .day, identifier: "day", active: selected == .day) { onSelect(.day) }
-                pill("Versenyek", tab: .competitions, identifier: "competitions", active: selected == .competitions) { onSelect(.competitions) }
-                pill("Csapatok", tab: .teams, identifier: "teams", active: selected == .teams) { onSelect(.teams) }
-                pill("Üzemeltetés", tab: .ops, identifier: "ops", active: selected == .ops) { onSelect(.ops) }
-                pill("Kitti Bot", tab: .kittiBot, identifier: "kittiBot", active: selected == .kittiBot) { onSelect(.kittiBot) }
-                pill("Modell", tab: .model, identifier: "model", active: selected == .model) { onSelect(.model) }
+            // S265: a hat fül fix szélességű; ha nem férnek el, a sor
+            // görgethető, nem nyomja össze a címet és az ikonokat.
+            ViewThatFits(in: .horizontal) {
+                tabsRow
+                ScrollView(.horizontal, showsIndicators: false) {
+                    tabsRow.fixedSize(horizontal: true, vertical: false)
+                }
             }
 
             Button {
@@ -593,6 +597,17 @@ private struct TopNavigationBar: View {
         }
         .padding(.horizontal, 20)
         .frame(height: 54)
+    }
+
+    private var tabsRow: some View {
+        HStack(spacing: 8) {
+            pill("Főoldal", tab: .day, identifier: "day", active: selected == .day) { onSelect(.day) }
+            pill("Versenyek", tab: .competitions, identifier: "competitions", active: selected == .competitions) { onSelect(.competitions) }
+            pill("Csapatok", tab: .teams, identifier: "teams", active: selected == .teams) { onSelect(.teams) }
+            pill("Üzemeltetés", tab: .ops, identifier: "ops", active: selected == .ops) { onSelect(.ops) }
+            pill("Kitti Bot", tab: .kittiBot, identifier: "kittiBot", active: selected == .kittiBot) { onSelect(.kittiBot) }
+            pill("Modell", tab: .model, identifier: "model", active: selected == .model) { onSelect(.model) }
+        }
     }
 
     @ViewBuilder

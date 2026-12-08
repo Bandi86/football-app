@@ -60,17 +60,39 @@ struct FilterBar: View {
             ScrollView(.horizontal, showsIndicators: false) {
                 chipRow
             }
-            HStack(spacing: 8) {
-                searchField
-                featuredButton
-                womensButton
-                favoritesButton
-                Spacer(minLength: 8)
-                menus
+            // S265: a sor fix elemei (kereső, három gomb, három menü) 900 pt
+            // alatt nem férnek el. Korábban a SwiftUI összenyomta őket: a
+            // gombok felirata „…”-ra csökkent, a jobb szélső menü levágódott.
+            // Tartalomvezérelt megoldás: ha nem fér el egy sorba, a három
+            // legördülő második sorba kerül — így semmi nem csúszik ki az
+            // ablakból és nem kell kereső-görgetni a menüket.
+            ViewThatFits(in: .horizontal) {
+                controlsRow
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 8) {
+                        searchField
+                        featuredButton
+                        womensButton
+                        favoritesButton
+                        Spacer(minLength: 8)
+                    }
+                    menus
+                }
             }
         }
         .padding(.horizontal, 48)
         .padding(.bottom, 10)
+    }
+
+    private var controlsRow: some View {
+        HStack(spacing: 8) {
+            searchField
+            featuredButton
+            womensButton
+            favoritesButton
+            Spacer(minLength: 8)
+            menus
+        }
     }
 
     private var chipRow: some View {

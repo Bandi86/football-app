@@ -388,13 +388,18 @@ struct MatchCardModel: Identifiable {
     /// — ezeket korábban tévesen „odds nélkül”-ként kezelte a kliens.
     var hasOdds: Bool { odds?.hasAnyValue ?? false }
 
+    /// Van-e 1X2 piac — ez a napi kártya elsődleges odds-sora.
+    var hasMainOdds: Bool {
+        odds.map { $0.home != nil || $0.draw != nil || $0.away != nil } ?? false
+    }
+
     /// Csak a ténylegesen elérhető piacok pilljei. Tipplap-forrásnál nincs
     /// 1X2, de van BTTS/OU — korábban ez „1: –, X: –, 2: –”ként jelent meg,
     /// ami odds hiányának tűnt. A piacok sorrendje stabil: 1X2, BTTS, 2,5.
     var oddsPills: [OddsPill] {
         guard let odds else { return [] }
         var pills: [OddsPill] = []
-        if odds.home != nil || odds.draw != nil || odds.away != nil {
+        if hasMainOdds {
             pills.append(contentsOf: [
                 OddsPill(label: "1", value: Self.oddsText(odds.home), isWinner: winner1x2 == .home),
                 OddsPill(label: "X", value: Self.oddsText(odds.draw), isWinner: winner1x2 == .draw),
@@ -411,6 +416,15 @@ struct MatchCardModel: Identifiable {
         }
         return pills
     }
+
+    /// A napi lista kártyájára kerülő pillék: egyetlen, önmagában is értelmes
+    /// piac-csoport. 1X2 meccsnél a három 1X2 pill, 1X2 híján (tipplap-forrás)
+    /// a BTTS pár, majd a 2,5 pár. Piacot nem bontunk meg: a fél 1X2 („1, X"
+    /// 2 nélkül) vagy a fél BTTS/2,5 pár hiányzó oddsnak látszana. A
+    /// legszélesebb megengedett csoport (BTTS pár) ~165 pt, ami belefér a
+    /// 180 pt-os odds-oszlopba (S264). A teljes készlet a részletes nézeté és
+    /// a VoiceOver-címkéé (`oddsAccessibilityText`).
+    var listOddsPills: [OddsPill] { Array(oddsPills.prefix(hasMainOdds ? 3 : 2)) }
 
     var oddsAccessibilityText: String? {
         guard hasOdds else { return nil }

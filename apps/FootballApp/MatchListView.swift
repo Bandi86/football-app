@@ -189,15 +189,33 @@ struct MatchListView: View {
     /// S213: a bal oszlop pontosan akkora, amekkora a kártya tartalmához kell;
     /// a maradék a jobb oldali panelé. Pure függvény, ezért pixelre tesztelhető.
     static let listHorizontalPadding: CGFloat = 48
+    /// S265: a 48 pt-os oldalkeret + a kártya minimuma 670 pt alatt nem fér el
+    /// egy ablakban; ilyenkor a keret 24 pt-ra szűkül, hogy a kártya ne lógjon
+    /// ki a listából (640 pt-os ablakban a kártya kilógott).
+    static let narrowListHorizontalPadding: CGFloat = 24
     static let columnSpacing: CGFloat = 16
     /// S230: a lista tetejének ScrollView-anchorja („Tetejére" gomb / Home).
     static let topAnchorID = "match.list.top"
 
-    static func columnWidths(totalWidth: CGFloat) -> (list: CGFloat, side: CGFloat, twoColumns: Bool) {
-        let usable = totalWidth - 2 * listHorizontalPadding
+    /// Az oldalkeret az ablak szélességéhez: szélesen 48, ha a kártya minimuma
+    /// mellett nem fér el, 24 pt.
+    static func listPadding(totalWidth: CGFloat) -> CGFloat {
+        let wide = MatchItemRow.minimumContentWidth + 2 * listHorizontalPadding
+        return totalWidth < wide ? narrowListHorizontalPadding : listHorizontalPadding
+    }
+
+    static func columnWidths(
+        totalWidth: CGFloat,
+        padding: CGFloat = listHorizontalPadding
+    ) -> (list: CGFloat, side: CGFloat, twoColumns: Bool) {
+        let usable = totalWidth - 2 * padding
         let twoColumns = totalWidth >= twoColumnThreshold
         guard twoColumns else { return (usable, 0, false) }
-        let list = min(max(MatchItemRow.minimumContentWidth, usable * 0.25), usable * 0.5)
+        // S264: a bal oszlop a rendelkezésre álló hely negyede, de **soha nem
+        // keskenyebb a kártya tartalmi minimumánál**. A régi 0,5-es felső korlát
+        // 1200–1284 pt között a minimum alá szorította (552 pt), a széles sor
+        // kilógott, a kártya a tartalmához nőtt — ezért csúszott el a lista.
+        let list = max(MatchItemRow.minimumContentWidth, usable * 0.25)
         return (list, usable - list - columnSpacing, true)
     }
 
@@ -222,7 +240,8 @@ struct MatchListView: View {
             .accessibilityIdentifier("match.list.empty")
         } else {
             GeometryReader { geometry in
-                let columns = Self.columnWidths(totalWidth: geometry.size.width)
+                let padding = Self.listPadding(totalWidth: geometry.size.width)
+                let columns = Self.columnWidths(totalWidth: geometry.size.width, padding: padding)
                 // Két oszlopnál a kártya csak a saját, pointosan mért oszlopában
                 // dönt a széles/stacked elrendezésről; egy oszlopnál marad a régi küszöb.
                 let isWide = columns.twoColumns
@@ -269,7 +288,7 @@ struct MatchListView: View {
                                 .accessibilityIdentifier("home.sidepanel")
                             }
                         }
-                        .padding(.horizontal, Self.listHorizontalPadding)
+                        .padding(.horizontal, padding)
                         .padding(.vertical, 10)
                     }
                     .scrollIndicators(.visible)
@@ -421,7 +440,9 @@ struct MatchItemRow: View {
     static let teamMinWidth: CGFloat = 190
     static let teamMaxWidth: CGFloat = 280
     static let scoreMinWidth: CGFloat = 56
-    /// Három 1X2 pill: ~56 pt/pill + 2×6 pt rés + 10 pt szegély.
+    /// Három 1X2 pill: ~54 pt/pill + 2×6 pt rés + szegély. A kártya legfeljebb
+    /// három pillt mutat (`MatchCardModel.listOddsPills`), ennél szélesebb
+    /// tartalom nem kerülhet a fix oszlopba (S264).
     static let oddsWidth: CGFloat = 180
     static let cardHorizontalPadding: CGFloat = 14
 
@@ -682,12 +703,16 @@ struct MatchItemRow: View {
         .accessibilityLabel(match.scoreDisplay?.accessibilityText ?? match.scoreText)
     }
 
-    /// Csak az 1X2 három pillje; BTTS, 2,5 és a piacok a részletes nézetben.
+    /// Egyetlen piac-csoport: 1X2, illetve 1X2 híján a BTTS/2,5 pár
+    /// (`MatchCardModel.listOddsPills`). A csoport szélessége a 180 pt-os
+    /// oszlop alatt marad, ezért fix mérettel rajzoljuk — így a sor nem tud
+    /// a kártyájánál szélesebbre nőni (S264).
     @ViewBuilder
     private var oddsBlock: some View {
-        if match.hasOdds {
+        let pills = match.listOddsPills
+        if !pills.isEmpty {
             HStack(spacing: 6) {
-                ForEach(match.oddsPills) { pill in
+                ForEach(pills) { pill in
                     oddsPill(pill)
                 }
             }
@@ -701,10 +726,12 @@ struct MatchItemRow: View {
                 .font(.system(size: 10, weight: .semibold))
                 .foregroundStyle(pill.isWinner ? AppTheme.accent : AppTheme.secondaryText)
             Text(pill.value)
-                .font(.system(size: 12.5, weight: pill.isWinner ? .bold : .medium).monospacedDigit())
+                .font(.system(size: 12, weight: pill.isWinner ? .bold : .medium).monospacedDigit())
                 .foregroundStyle(pill.isWinner ? AppTheme.accent : AppTheme.primaryText.opacity(0.85))
         }
-        .padding(.horizontal, 8)
+        // S264: 7 pt oldalpaddel a három 1X2 pill belefér a 180 pt-os
+        // odds-oszlopba (174 pt), így a kártya nem nő a tartalmához.
+        .padding(.horizontal, 7)
         .padding(.vertical, 3)
         .background(
             pill.isWinner ? AppTheme.accent.opacity(0.16) : AppTheme.surface,

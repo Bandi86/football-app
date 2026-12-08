@@ -28,7 +28,15 @@ struct HeroFormOddsStrip: View {
     @ViewBuilder
     private func formColumn(_ entries: [FormEntry], name: String, side: String) -> some View {
         VStack(alignment: .leading, spacing: 4) {
-            Text(name).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText).lineLimit(1)
+            // S265: a beágyazott panel a legszűkebb (514 pt) esetben a
+            // vendégcsapat nevét „Tene…”-ra vágta. A név zsugorodhat, és a
+            // teljes név tooltipben is elérhető marad.
+            Text(name)
+                .font(.appLabel(9))
+                .foregroundStyle(AppTheme.secondaryText)
+                .lineLimit(1)
+                .minimumScaleFactor(0.7)
+                .help(name)
             if entries.isEmpty {
                 Text("nincs forma").font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
             } else {

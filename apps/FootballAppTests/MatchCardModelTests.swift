@@ -198,6 +198,60 @@ final class MatchCardModelTests: XCTestCase {
                        "BTTS I: 1,68, BTTS N: 1,94, 2,5+: 1,53, 2,5-: 2,20")
     }
 
+    /// S264: a napi lista kártyája legfeljebb három pillt rajzol ki (a fix
+    /// 180 pt-os odds-oszlopba ennyi fér; többtől a kártya a tartalmához nőtt
+    /// és a lista balra csúszott). A teljes készlet a részletes nézeté és a
+    /// VoiceOver-címkéé.
+    func testListPillsAreCappedAtThreeButAccessibilityKeepsAll() throws {
+        let matches = try decode("""
+        {"date":"2026-11-20","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000904","kickoff_at":"2026-11-20T17:00:00Z",
+           "status":"finished","home":"A","away":"B","home_score":2,"away_score":0,
+           "publish_state":"verified_publish","blockers":[],
+           "odds":{"home":1.85,"draw":3.4,"away":4.2,
+                   "btts_yes":1.9,"btts_no":1.9,"over25":2.1,"under25":1.7}}
+        ]}
+        """)
+        let card = MatchCardModel.from(matches[0])
+        XCTAssertEqual(card.oddsPills.count, 7)
+        XCTAssertEqual(card.listOddsPills.map(\.label), ["1", "X", "2"])
+        XCTAssertEqual(card.oddsAccessibilityText?.contains("BTTS I"), true)
+    }
+
+    /// 1X2 nélküli (tipplap) meccsnél a kártya a BTTS párt mutatja — piacot
+    /// nem bontunk meg, fél pár hiányzó oddsnak látszana.
+    func testListPillsFallBackToTheBttsPairWhenThereIsNo1X2() throws {
+        let matches = try decode("""
+        {"date":"2026-12-06","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000905","kickoff_at":"2026-12-06T18:00:00Z",
+           "status":"scheduled","home":"Honvéd","away":"Ferencváros",
+           "home_score":null,"away_score":null,
+           "publish_state":"verified_publish","blockers":[],
+           "odds":{"home":null,"draw":null,"away":null,"btts_yes":1.68,"btts_no":1.94,
+                   "over25":1.53,"under25":2.2}}
+        ]}
+        """)
+        let card = MatchCardModel.from(matches[0])
+        XCTAssertEqual(card.listOddsPills.map(\.label), ["BTTS I", "BTTS N"])
+        // A teljes készlet (BTTS + 2,5) a részletes nézeté marad.
+        XCTAssertEqual(card.oddsPills.count, 4)
+    }
+
+    /// Ha csak a 2,5 piac van meg, az kerül a kártyára — párban.
+    func testListPillsUseTheOverUnderPairWhenOnlyThatMarketExists() throws {
+        let matches = try decode("""
+        {"date":"2026-12-06","timezone":"Europe/Budapest","matches":[
+          {"id":"00000000-0000-0000-0000-000000000906","kickoff_at":"2026-12-06T18:00:00Z",
+           "status":"scheduled","home":"A","away":"B","home_score":null,"away_score":null,
+           "publish_state":"verified_publish","blockers":[],
+           "odds":{"home":null,"draw":null,"away":null,
+                   "over25":1.53,"under25":2.2}}
+        ]}
+        """)
+        let card = MatchCardModel.from(matches[0])
+        XCTAssertEqual(card.listOddsPills.map(\.label), ["2,5+", "2,5-"])
+    }
+
     func testMissingOddsHideTheWholeBlock() throws {
         let matches = try decode("""
         {"date":"2026-11-20","timezone":"Europe/Budapest","matches":[
