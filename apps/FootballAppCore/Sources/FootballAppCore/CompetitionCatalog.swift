@@ -86,6 +86,16 @@ public enum CompetitionCatalog {
         // megjelenítés itt egységesít. Konföderáció-független: a „UEFA" előtag
         // egyértelműen ugyanazt a versenyt jelöli.
         ("uefa champions league", nil, "Champions League"),
+        // S268: az osztrák élvonal egy része a német `Bundesliga` nevet kapja a
+        // forrásból (Rapid Wien–LASK 2026-12-05 a német entitás alatt).
+        // Országhoz kötött alias: a német Bundesliga (DE) érintetlen marad.
+        ("bundesliga", "AT", "Austrian Bundesliga"),
+        // S268: bosnyák élvonal — a research-import „Premier League” néven hozta
+        // létre ugyanazt a ligát, amit a v1-import „Premijer Liga” néven tart.
+        ("premier league", "BA", "Premijer Liga"),
+        // S268: bolíviai élvonal — a research-import „Bolivian Liga Profesional”
+        // néven duplikálta a 2140 meccses „Primera División” entitást.
+        ("bolivian liga profesional", "BO", "Primera División"),
         // Argentin bajnoki rájátszás.
         ("liga profesional clausura play off", "AR", "Liga Profesional: Clausura Playoff"),
         ("liga profesional clausura playoff", "AR", "Liga Profesional: Clausura Playoff"),

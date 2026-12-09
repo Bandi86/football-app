@@ -30,6 +30,54 @@ struct CompetitionCatalogTests {
         #expect(caf.key != base.key)
     }
 
+    // S268: országfüggő aliasok a bizonyított verseny-entitás duplikátumokra.
+    @Test("Az osztrák Bundesliga a saját nevére oldódik, a német nem")
+    func austrianBundesligaAlias() {
+        let austrian = CompetitionCatalog.canonical(
+            name: "Bundesliga", countryCode: "AT", countryName: "Ausztria")
+        let austrianBase = CompetitionCatalog.canonical(
+            name: "Austrian Bundesliga", countryCode: "AT", countryName: "Ausztria")
+        #expect(austrian.name == "Austrian Bundesliga")
+        #expect(austrian.key == austrianBase.key)
+
+        let german = CompetitionCatalog.canonical(
+            name: "Bundesliga", countryCode: "DE", countryName: "Németország")
+        let germanBase = CompetitionCatalog.canonical(
+            name: "Bundesliga", countryCode: "DE", countryName: "Németország")
+        #expect(german.name == "Bundesliga")
+        #expect(german.key != austrian.key)
+        #expect(german.key == germanBase.key)
+    }
+
+    @Test("A bosnyák Premier League a Premijer Liga szekcióba kerül")
+    func bosnianPremierLeagueAlias() {
+        let research = CompetitionCatalog.canonical(
+            name: "Premier League", countryCode: "BA", countryName: "Bosznia-Hercegovina")
+        let base = CompetitionCatalog.canonical(
+            name: "Premijer Liga", countryCode: "BA", countryName: "Bosznia-Hercegovina")
+        #expect(research.name == "Premijer Liga")
+        #expect(research.key == base.key)
+        // Az angol Premier League érintetlen.
+        let england = CompetitionCatalog.canonical(
+            name: "Premier League", countryCode: "GB-ENG", countryName: "Anglia")
+        #expect(england.name == "Premier League")
+        #expect(england.key != base.key)
+    }
+
+    @Test("A bolíviai Liga Profesional a Primera División szekcióba kerül")
+    func bolivianLigaProfesionalAlias() {
+        let research = CompetitionCatalog.canonical(
+            name: "Bolivian Liga Profesional", countryCode: "BO", countryName: "Bolívia")
+        let base = CompetitionCatalog.canonical(
+            name: "Primera División", countryCode: "BO", countryName: "Bolívia")
+        #expect(research.name == "Primera División")
+        #expect(research.key == base.key)
+        // A chilei és a costa rica-i Primera División nem olvad össze vele.
+        let chile = CompetitionCatalog.canonical(
+            name: "Primera División", countryCode: "CL", countryName: "Chile")
+        #expect(chile.key != base.key)
+    }
+
     @Test("Az ország a kulcs része: azonos nevű liga két országban nem olvad össze")
     func sameNameDifferentCountry() {
         let tr = CompetitionCatalog.canonical(
