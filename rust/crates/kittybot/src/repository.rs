@@ -53,6 +53,17 @@ pub async fn fetch_candidates(
     date: NaiveDate,
     fresh_hours: i64,
 ) -> Result<Vec<Candidate>> {
+    // 2026-12-13: egy napon több modellverzió is élhet (régi v1 + új
+    // temp-rho). A botnak CSAK a legfrissebb modellt szabad használnia,
+    // különben két külön szelvényt ír ugyanarra a napra két külön modellből.
+    let latest_model: Option<String> = sqlx::query_scalar(
+        "SELECT model_version FROM analytics.prediction
+          WHERE as_of <= $1 AND quality='ok'
+          ORDER BY as_of DESC, created_at DESC LIMIT 1",
+    )
+    .bind(date.and_hms_opt(23, 59, 59).map(|naive| naive.and_utc()))
+    .fetch_optional(pool)
+    .await?;
     let rows = sqlx::query_as::<_, CandidateRow>(
         r#"
         SELECT DISTINCT ON (m.id, p.market, p.outcome, p.line)
@@ -81,6 +92,7 @@ pub async fn fetch_candidates(
           AND p.market IN ('1x2', 'ou', 'ah') -- BTTS kizárva (Kitti 2026-11-30.2 B)
           AND q.price BETWEEN 1.30 AND 5.00
           AND o.observed_at > now() - ($2::integer * interval '1 hour')
+          AND ($3::text IS NULL OR p.model_version = $3)
         -- Az E) kereszt-ellenőrzés NEM kemény kapu: a mért adatokban a legtöbb
         -- lábnak egyetlen source_id-ja van (11-30: 32/32 jelölt), ezért a
         -- >=2 forrás követelmény 0 szelvényt eredményezne. Az odds_sources
@@ -90,6 +102,7 @@ pub async fn fetch_candidates(
     )
     .bind(date)
     .bind(fresh_hours)
+    .bind(latest_model)
     .fetch_all(pool)
     .await
     .with_context(|| "kittybot candidates")?;
