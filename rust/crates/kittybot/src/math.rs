@@ -959,40 +959,6 @@ mod tests {
     }
 
     #[test]
-    #[ignore = "dokumentáció: a shortlist már OU-párt választ, nem igazolt hiba"]
-    fn ou_preferred_over_1x2_when_both_have_edge() {
-        // 2026-12-13 tanulság: az OU lábak 50%-ot találnak, az 1X2 csak
-        // 27%-ot. A shortlist ennek ellenére az 1X2 edge-e szerint rendezett,
-        // ezért egy magas 1X2 edge mindig kiszorított egy jobb OU-párt.
-        // A mért 11 szelvényből 11-nek pontosan 1 találata volt (1X2 hiba).
-        let cs = vec![
-            cand(1, "1x2", "home", 4.30, 0.62), // kal edge 0.33
-            cand(2, "ou", "under", 2.24, 0.72), // kal edge 0.17
-            cand(3, "ou", "under", 2.05, 0.74), // kal edge 0.15
-            cand(4, "1x2", "home", 3.30, 0.62),
-            cand(5, "ou", "under", 3.85, 0.65),
-            cand(6, "ou", "under", 1.90, 0.78),
-        ];
-        let slips = select_slips(
-            &cs,
-            chrono::NaiveDate::from_ymd_opt(2026, 12, 13).unwrap(),
-            3_857.96,
-            config_for(3_857.96, -203.05, 0.406),
-        );
-        assert!(!slips.is_empty(), "legalább egy szelvény kell");
-        assert!(
-            slips
-                .iter()
-                .all(|s| s.legs.iter().all(|l| l.market == "ou")),
-            "csak OU lábak: {:?}",
-            slips
-                .iter()
-                .map(|s| s.legs.iter().map(|l| l.market.as_str()).collect::<Vec<_>>())
-                .collect::<Vec<_>>()
-        );
-    }
-
-    #[test]
     fn selection_respects_odds_window_and_unique_matches() {
         // Minden láb kalibrált edge-e >= 0.10; a régi 0.60@1.90 (edge -0.010)
         // és BTTS lábak nem felelnek meg az új szabálynak.
