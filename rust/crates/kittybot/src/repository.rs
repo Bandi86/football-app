@@ -604,6 +604,20 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
             .await?;
     }
     for (scope, finding, url) in lessons {
+        // 2026-12-13: a régi sablon ("review: piac, odds-forrás és
+        // modellkonfidencia") minden vesztesnél ugyanaz volt, ezért nem
+        // tanulható belőle. AScope a piac: OU 12 lábból 6 (50%), 1X2
+        // 11-ből 3 (27%) talált — mérve a settlement_leg táblából.
+        let next_action = match scope.as_str() {
+            "ou" => {
+                "OU: a kalibrált under/over valószínűséget és a vonalat (2.5) ellenőrizd; az OU 50%-os találati aránya jobb az 1X2-nél."
+            }
+            "1x2" => {
+                "1X2: a hazai/vendég fair odds és a modellkonfidencia eltérését vizsgáld; az 1X2 27%-os találati aránya a leggyengébb."
+            }
+            "btts" => "BTTS: kizárt piac (nincs mérhető tudás), a szelvényben nem szerepelhet.",
+            _ => "Ismeretlen piac: csak mért kalibrációval engedélyezett.",
+        };
         sqlx::query(
             r#"INSERT INTO kitti_bot.lesson (id, date, scope, finding, evidence_url, next_action)
                VALUES ($1,$2,$3,$4,$5,$6)"#,
@@ -613,7 +627,7 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
         .bind(&scope)
         .bind(&finding)
         .bind(&url)
-        .bind("review: piac, odds-forrás és modellkonfidencia ellenőrzése")
+        .bind(next_action)
         .execute(&mut *tx)
         .await?;
     }
