@@ -32,6 +32,14 @@ pub fn stake_floor(portfolio: f64) -> f64 {
         .min(portfolio * MAX_STAKE_PCT)
 }
 
+/// Napi exponálási fedél. A százalékos cap és a stake_floor ütközése
+/// (2026-12-13: 3857.96 × 0.05 = 192.90 < 200.00 minimum) korábban 0
+/// szelvényt eredményezett: a build_slips `spent+stake > cap` ága minden
+/// jelöltet eldobott. A fedél ezért legalább a minimumot engedi.
+pub fn exposure_cap(portfolio: f64, pct: f64) -> f64 {
+    (portfolio * pct).max(stake_floor(portfolio))
+}
+
 /// Egy meccs eredménye a piac szempontjából. A sima piacok a 90 perces
 /// (`home_ft`/`away_ft`) eredményt használják; a speciális piacok a
 /// hosszabbítás utánit (`home_et`/`away_et`), ha van.
@@ -457,7 +465,7 @@ fn build_slips(
     let mut used: Vec<uuid::Uuid> = Vec::new();
     let mut core_markets: Vec<String> = Vec::new();
     let mut out = Vec::new();
-    let exposure_cap = portfolio * config.max_daily_exposure_pct;
+    let exposure_cap = exposure_cap(portfolio, config.max_daily_exposure_pct);
     let mut spent = 0.0;
     let mut experiments = 0;
 
@@ -699,7 +707,7 @@ pub fn theme_slips(
     if !config.experiment {
         return Vec::new();
     }
-    let cap = portfolio * config.max_daily_exposure_pct;
+    let cap = exposure_cap(portfolio, config.max_daily_exposure_pct);
     let mut out = Vec::new();
     let mut current_spent = spent;
 
@@ -839,6 +847,21 @@ mod tests {
         // A portfólió 5%-a (5000) a 10%-os cap (10000) alatt van → a floor 5000.
         assert!((stake_floor(100_000.0) - 5_000.0).abs() < 1e-9);
         assert_eq!(stake_floor(0.0), 0.0);
+    }
+
+    #[test]
+    fn deep_drawdown_cap_at_least_minimum_stake() {
+        // 2026-12-13: 3857.96 portfóliónál a 0.05-ös exposure cap 192.90,
+        // a stake_floor viszont 200.00 — a kettő ütközése miatt a 651
+        // jelöltből 0 szelvény lett, holott a legjobb kalibrált edge 0.3315.
+        // A fedélnek legalább a minimumot el kell engednie.
+        let portfolio = 3_857.96_f64;
+        let cap = exposure_cap(portfolio, 0.05);
+        assert!(
+            cap >= stake_floor(portfolio) - 1e-9,
+            "cap={cap}, floor={}",
+            stake_floor(portfolio)
+        );
     }
 
     #[test]
