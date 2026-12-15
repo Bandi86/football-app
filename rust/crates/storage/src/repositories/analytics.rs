@@ -68,7 +68,7 @@ pub async fn market_odds_samples(
               ORDER BY o.captured_at DESC LIMIT 1
            ) a ON true
           WHERE m.status = 'finished'
-            AND m.kickoff_at::date BETWEEN $1 AND $2
+            AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
           ORDER BY m.kickoff_at",
     )
     .bind(from)
@@ -126,7 +126,7 @@ pub async fn upcoming_matches(
     sqlx::query_as::<_, UpcomingMatchRow>(
         "SELECT id, home_team_id AS home, away_team_id AS away, kickoff_at
            FROM core.match
-          WHERE kickoff_at::date = $1 AND kickoff_at > $2
+          WHERE (kickoff_at AT TIME ZONE 'UTC')::date = $1 AND kickoff_at > $2
           ORDER BY kickoff_at",
     )
     .bind(date)
@@ -243,7 +243,7 @@ pub async fn predicted_outcomes(
            JOIN core.match m ON m.id = p.match_id
            JOIN core.match_result r ON r.match_id = m.id
           WHERE p.model_version = $1
-            AND m.kickoff_at::date BETWEEN $2 AND $3
+            AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $2 AND $3
           GROUP BY p.match_id, m.competition_id, r.home_ft, r.away_ft
           HAVING count(*) FILTER (WHERE p.outcome IN ('home','draw','away')) = 3
           ORDER BY p.match_id",
@@ -281,7 +281,7 @@ pub async fn prediction_market_samples(
            JOIN core.match m ON m.id = p.match_id
            JOIN core.match_result r ON r.match_id = m.id
           WHERE p.model_version = $1
-            AND m.kickoff_at::date BETWEEN $2 AND $3
+            AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $2 AND $3
             AND p.market IN ('1x2', 'ou', 'btts')
           ORDER BY p.match_id, p.market, p.outcome",
     )
@@ -302,7 +302,10 @@ pub struct NewMeasurement {
     pub sample_size: i32,
     pub brier: f64,
     pub brier_baseline: f64,
-    pub brier_market: f64,
+    /// A piac Brier-e; `None`, ha arra a piacra nincs piaci minta (OU/BTTS
+    /// záró odds hiányában). Ilyenkor NULL az adatbázisban, NEM a modell
+    /// saját Brier-e — a modell önmagával összehasonlítva hamis verdiktet ad.
+    pub brier_market: Option<f64>,
     pub difference: f64,
     pub ci_low: f64,
     pub ci_high: f64,

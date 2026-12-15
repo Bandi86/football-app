@@ -19,6 +19,7 @@ import Testing
         let data = try Data(contentsOf: Self.fixtureURL)
         let response = try APIDecoding.makeDecoder().decode(IssuesResponseDTO.self, from: data)
         #expect(response.count == 1)
+        #expect(response.total == 1)
         let issue = try #require(response.issues.first)
         #expect(issue.code == .missingOdds)
         #expect(issue.severity == .warning)

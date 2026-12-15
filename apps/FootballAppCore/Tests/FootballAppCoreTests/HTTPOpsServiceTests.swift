@@ -66,7 +66,7 @@ struct HTTPOpsServiceTests {
         }
         let result = try await service.issues(query: IssuesQueryDTO(
             scope: "day", date: "2026-11-26", code: "missing_odds",
-            severity: "warning", openOnly: true
+            severity: "warning", openOnly: true, limit: 25, offset: 50
         ))
         let request = try #require(captured.value)
         #expect(request.url?.path == "/v1/issues")
@@ -75,6 +75,8 @@ struct HTTPOpsServiceTests {
         #expect(request.url?.query?.contains("code=missing_odds") == true)
         #expect(request.url?.query?.contains("severity=warning") == true)
         #expect(request.url?.query?.contains("open_only=true") == true)
+        #expect(request.url?.query?.contains("limit=25") == true)
+        #expect(request.url?.query?.contains("offset=50") == true)
         #expect(request.value(forHTTPHeaderField: "Authorization") == "Bearer ops-token")
         #expect(result.count == 1)
         #expect(result.issues[0].code == .missingOdds)

@@ -81,8 +81,21 @@ async fn issues_are_readable_with_read_token_and_validated() {
     let (status, body) = call(&app, "GET", "/v1/issues", Some("read-test"), Value::Null).await;
     assert_eq!(status, StatusCode::OK);
     assert_eq!(body["count"], 1);
+    assert_eq!(body["total"], 1);
     assert_eq!(body["issues"][0]["code"], "missing_odds");
     assert_eq!(body["issues"][0]["source"], "integrity");
+
+    let (status, body) = call(
+        &app,
+        "GET",
+        "/v1/issues?limit=1&offset=0",
+        Some("read-test"),
+        Value::Null,
+    )
+    .await;
+    assert_eq!(status, StatusCode::OK);
+    assert_eq!(body["count"], 1);
+    assert_eq!(body["total"], 1);
 
     let (status, body) = call(
         &app,

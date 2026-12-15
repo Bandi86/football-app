@@ -688,7 +688,7 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
                        row_number() OVER (
                            PARTITION BY least(s.home_team_id, s.away_team_id),
                                         greatest(s.home_team_id, s.away_team_id),
-                                        s.kickoff_at::date
+                                        (s.kickoff_at AT TIME ZONE 'UTC')::date
                            ORDER BY (s.kickoff_precision = 'exact') DESC, s.id
                        ) AS rn
                   FROM scoped s

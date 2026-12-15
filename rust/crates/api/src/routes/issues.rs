@@ -28,6 +28,10 @@ pub struct IssuesQuery {
     pub severity: Option<String>,
     #[serde(default)]
     pub open_only: bool,
+    /// Maximum number of issues in the response (1..=2000); omitted = all.
+    pub limit: Option<usize>,
+    /// Number of issues to skip before the returned page.
+    pub offset: Option<usize>,
 }
 
 fn default_scope() -> String {
@@ -37,7 +41,10 @@ fn default_scope() -> String {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct IssuesResponse {
     pub issues: Vec<IssueRow>,
+    /// Number of issues in this response (the page length).
     pub count: usize,
+    /// Total number of issues matching the filter before limit/offset.
+    pub total: usize,
 }
 
 #[utoipa::path(
@@ -50,7 +57,9 @@ pub struct IssuesResponse {
         ("date" = Option<String>, Query, description = "YYYY-MM-DD, scope=day esetén kötelező"),
         ("code" = Option<String>, Query, description = "Hiány-kód szűrő"),
         ("severity" = Option<String>, Query, description = "info|warning|hard"),
-        ("open_only" = Option<bool>, Query, description = "Csak megoldatlan jelek")
+        ("open_only" = Option<bool>, Query, description = "Csak megoldatlan jelek"),
+        ("limit" = Option<usize>, Query, description = "Lapméret (1..=2000); elhagyva: minden találat"),
+        ("offset" = Option<usize>, Query, description = "Lapkezdő eltolás (alap: 0)")
     ),
     responses(
         (status = 200, body = IssuesResponse),
@@ -114,9 +123,18 @@ pub async fn issues(
             tracing::error!(error = %err, "hiányjelek lekérdezése");
             AppError::internal("A hiányjelek lekérdezése sikertelen.")
         })?;
-    let count = rows.len();
+    let total = rows.len();
+    let offset = query.offset.unwrap_or(0).min(total);
+    let limit = query.limit.map(|l| l.clamp(1, 2000)).unwrap_or(total);
+    let issues: Vec<IssueRow> = rows
+        .into_iter()
+        .skip(offset)
+        .take(limit.min(total.saturating_sub(offset)))
+        .collect();
+    let count = issues.len();
     Ok(Json(IssuesResponse {
-        issues: rows,
+        issues,
         count,
+        total,
     }))
 }

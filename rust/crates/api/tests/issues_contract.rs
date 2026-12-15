@@ -15,6 +15,7 @@ fn issues_response_round_trips_the_shared_fixture() {
 
     let parsed: IssuesResponse = serde_json::from_str(fixture).unwrap();
     assert_eq!(parsed.count, 1);
+    assert_eq!(parsed.total, 1);
     assert_eq!(parsed.issues[0].code, "missing_odds");
     assert_eq!(parsed.issues[0].source, "daily-check");
     let actual = serde_json::to_value(&parsed).unwrap();
@@ -45,6 +46,7 @@ fn issue_row_serialization_matches_the_contract_shape() {
     let response = IssuesResponse {
         issues: vec![row],
         count: 1,
+        total: 1,
     };
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/contract/issues-response.json"

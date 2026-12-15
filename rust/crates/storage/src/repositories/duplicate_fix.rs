@@ -55,7 +55,7 @@ pub async fn candidates(
     to: Option<NaiveDate>,
 ) -> Result<Vec<DuplicateResolution>> {
     let rows: Vec<RawRow> = sqlx::query_as(
-        "SELECT m.id, m.home_team_id, m.away_team_id, m.kickoff_at::date,
+        "SELECT m.id, m.home_team_id, m.away_team_id, (m.kickoff_at AT TIME ZONE 'UTC')::date,
                 m.kickoff_precision, m.status, m.competition_id,
                 m.duplicate_placeholder,
                 EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id),
@@ -63,8 +63,8 @@ pub async fn candidates(
                           JOIN core.country co ON co.id = c.country_id
                          WHERE c.id = m.competition_id AND co.code <> 'XX')
            FROM core.match m
-          WHERE ($1::date IS NULL OR m.kickoff_at::date >= $1)
-            AND ($2::date IS NULL OR m.kickoff_at::date <= $2)",
+          WHERE ($1::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+            AND ($2::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date <= $2)",
     )
     .bind(from)
     .bind(to)

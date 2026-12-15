@@ -32,7 +32,6 @@ env:
   CARGO_TERM_COLOR: always
   # CI-ban nincs értelme inkrementális buildnek; kisebb target cache, gyorsabb tiszta build.
   CARGO_INCREMENTAL: "0"
-  APP_TIMEZONE: Europe/Budapest
   DATA_DIR: ./data
   BIND_ADDR: 127.0.0.1:0
 

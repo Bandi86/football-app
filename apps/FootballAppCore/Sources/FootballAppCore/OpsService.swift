@@ -45,6 +45,12 @@ public struct HTTPOpsService: OpsService {
         if query.openOnly {
             items.append(URLQueryItem(name: "open_only", value: "true"))
         }
+        if let limit = query.limit {
+            items.append(URLQueryItem(name: "limit", value: String(limit)))
+        }
+        if let offset = query.offset {
+            items.append(URLQueryItem(name: "offset", value: String(offset)))
+        }
         return try await send("GET", "v1/issues", query: items, body: nil, as: IssuesResponseDTO.self)
     }
 

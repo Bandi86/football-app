@@ -410,7 +410,7 @@ pub async fn value_bets(
              JOIN stage.observation o ON o.source_record_key=r.source_entity_id
                   AND o.entity_kind='match' AND o.aspect='match_odds'
              JOIN ops.source s ON s.id=o.source_id
-            WHERE m.kickoff_at::date=$1 AND p.model_version=$2 AND p.quality='ok'
+            WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date=$1 AND p.model_version=$2 AND p.quality='ok'
                   AND p.as_of <= m.kickoff_at AND q.price BETWEEN 1.30 AND 5.00
                   AND p.probability - 1.0/q.price::double precision >= $3
             ORDER BY p.match_id, p.market, p.outcome, p.as_of DESC, q.price DESC"#,
@@ -494,7 +494,7 @@ pub async fn coverage(
         pred_btts: i64,
     }
     let rows = sqlx::query_as::<_, Row>(
-        r#"SELECT m.kickoff_at::date AS date,
+        r#"SELECT (m.kickoff_at AT TIME ZONE 'UTC')::date AS date,
                   count(*)::bigint AS finished,
                   count(DISTINCT p1.match_id)::bigint AS pred_1x2,
                   count(DISTINCT p2.match_id)::bigint AS pred_ou,
@@ -503,7 +503,7 @@ pub async fn coverage(
              LEFT JOIN analytics.prediction p1 ON p1.match_id=m.id AND p1.market='1x2' AND p1.model_version=$3
              LEFT JOIN analytics.prediction p2 ON p2.match_id=m.id AND p2.market='ou' AND p2.model_version=$3
              LEFT JOIN analytics.prediction p3 ON p3.match_id=m.id AND p3.market='btts' AND p3.model_version=$3
-            WHERE m.status='finished' AND m.kickoff_at::date BETWEEN $1 AND $2
+            WHERE m.status='finished' AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
             GROUP BY 1 ORDER BY 1"#,
     )
     .bind(q.from)

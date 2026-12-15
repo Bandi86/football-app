@@ -60,10 +60,13 @@ Az `FootballAppUITests` XCUITest harness **szándékosan nem** fut CI-ben (lásd
 
 ## 2. Környezet és hitelesítő adatok
 
+A naphatár szerződése rögzítetten `Europe/Budapest` (a kliens `DayBoundary` és az API ugyanezt használja); nincs külön `APP_TIMEZONE` kapcsoló.
+
+
 - A PostgreSQL egy eldobható service konténer (`postgres:16-alpine`); a hitelesítő adat a
   PostgreSQL alapértéke (`postgres` / `postgres`), **nem titok**, és a futás után megsemmisül.
 - A repóban nincs `.env`; a lépések a job-szintű env változókból dolgoznak:
-  `DATABASE_URL`, `TEST_DATABASE_URL`, `APP_TIMEZONE`, `DATA_DIR`, `BIND_ADDR`,
+  `DATABASE_URL`, `TEST_DATABASE_URL`, `DATA_DIR`, `BIND_ADDR`,
   `PGHOST/PGPORT/PGUSER/PGPASSWORD`, valamint `CARGO_INCREMENTAL=0`.
 - Valódi titok (ha valaha kell) csak **GitHub Secret**-ből jöhet; a repóba nem kerülhet.
   Forkolt PR futásakor a secretek nem érhetők el — ezért a workflow secretek nélkül is zöld kell legyen.

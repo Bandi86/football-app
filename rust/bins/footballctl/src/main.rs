@@ -1784,8 +1784,8 @@ async fn main() -> Result<()> {
                      SELECT state FROM ops.publish_gate pg
                      WHERE pg.match_id=m.id ORDER BY publish_date DESC LIMIT 1
                  ) g ON true
-                 WHERE ($1::date IS NULL OR m.kickoff_at::date >= $1)
-                   AND ($2::date IS NULL OR m.kickoff_at::date <= $2)
+                 WHERE ($1::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                   AND ($2::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date <= $2)
                  GROUP BY 1,2
                  ORDER BY 4 DESC
                  LIMIT $3",
@@ -1834,8 +1834,8 @@ async fn main() -> Result<()> {
                      SELECT state FROM ops.publish_gate pg
                      WHERE pg.match_id=m.id ORDER BY publish_date DESC LIMIT 1
                  ) g ON true
-                 WHERE ($1::date IS NULL OR m.kickoff_at::date >= $1)
-                   AND ($2::date IS NULL OR m.kickoff_at::date <= $2)",
+                 WHERE ($1::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                   AND ($2::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date <= $2)",
             )
             .bind(from)
             .bind(to)
@@ -1844,8 +1844,8 @@ async fn main() -> Result<()> {
             let dup_groups: i64 = sqlx::query_scalar(
                 "SELECT count(*) FROM (
                     SELECT 1 FROM core.match
-                    WHERE ($1::date IS NULL OR kickoff_at::date >= $1)
-                      AND ($2::date IS NULL OR kickoff_at::date <= $2)
+                    WHERE ($1::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                      AND ($2::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date <= $2)
                     GROUP BY LEAST(home_team_id, away_team_id),
                              GREATEST(home_team_id, away_team_id), kickoff_at
                     HAVING count(*) > 1
@@ -2086,7 +2086,7 @@ async fn main() -> Result<()> {
         Command::Reverify { from, to, limit } => {
             let ids: Vec<Uuid> = sqlx::query_scalar(
                 "SELECT id FROM core.match
-                 WHERE kickoff_at::date BETWEEN $1 AND $2
+                 WHERE (kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
                  ORDER BY kickoff_at
                  LIMIT $3",
             )
@@ -2110,7 +2110,7 @@ async fn main() -> Result<()> {
             let states: Vec<(String, i64)> = sqlx::query_as(
                 "SELECT g.state, count(*)::bigint
                  FROM ops.publish_gate g JOIN core.match m ON m.id=g.match_id
-                 WHERE m.kickoff_at::date BETWEEN $1 AND $2
+                 WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
                  GROUP BY 1 ORDER BY 2 DESC",
             )
             .bind(from)

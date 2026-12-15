@@ -142,10 +142,13 @@ public struct IssueRowDTO: Decodable, Equatable, Sendable, Identifiable {
 public struct IssuesResponseDTO: Decodable, Equatable, Sendable {
     public let issues: [IssueRowDTO]
     public let count: Int
+    /// A szűrésnek megfelelő összes találat a lapméret előtt (ha a backend küldi).
+    public let total: Int?
 
-    public init(issues: [IssueRowDTO], count: Int) {
+    public init(issues: [IssueRowDTO], count: Int, total: Int? = nil) {
         self.issues = issues
         self.count = count
+        self.total = total
     }
 }
 
@@ -156,19 +159,26 @@ public struct IssuesQueryDTO: Equatable, Sendable {
     public var code: String?
     public var severity: String?
     public var openOnly: Bool
+    /// Lapméret; az alapértelmezés 500, hogy a nagy ops-lista ne kérjen le mindent.
+    public var limit: Int?
+    public var offset: Int?
 
     public init(
         scope: String = "all",
         date: String? = nil,
         code: String? = nil,
         severity: String? = nil,
-        openOnly: Bool = false
+        openOnly: Bool = false,
+        limit: Int? = 500,
+        offset: Int? = nil
     ) {
         self.scope = scope
         self.date = date
         self.code = code
         self.severity = severity
         self.openOnly = openOnly
+        self.limit = limit
+        self.offset = offset
     }
 }
 

@@ -393,7 +393,7 @@ pub async fn competition_duplicates(
            FROM core.competition c
            LEFT JOIN core.country cc ON cc.id = c.country_id
            JOIN core.match m ON m.competition_id = c.id
-          WHERE m.kickoff_at::date BETWEEN $1 AND $2
+          WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
           GROUP BY c.id, c.name, cc.code
           HAVING count(m.id) > 0",
     )
@@ -489,23 +489,23 @@ async fn consistency_report(
     let row = sqlx::query_as::<_, ConsistencyReport>(
         "SELECT
             (SELECT count(*) FROM core.match m
-              WHERE m.kickoff_at::date BETWEEN $1 AND $2
+              WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
                 AND m.status = 'finished'
                 AND NOT EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id))::bigint
                 AS finished_without_result,
             (SELECT count(*) FROM core.match m
               JOIN core.match_result r ON r.match_id = m.id
-              WHERE m.kickoff_at::date BETWEEN $1 AND $2
+              WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
                 AND m.status NOT IN ('finished','awarded','postponed','canceled','abandoned'))::bigint
                 AS result_without_terminal_status,
             (SELECT count(*) FROM ops.publish_gate g
               JOIN core.match m ON m.id = g.match_id
-              WHERE m.kickoff_at::date BETWEEN $1 AND $2
+              WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
                 AND g.state IN ('withheld','quarantined'))::bigint AS withheld,
             (SELECT count(*) FROM core.match m
               JOIN core.team h ON h.id = m.home_team_id
               JOIN core.team a ON a.id = m.away_team_id
-              WHERE m.kickoff_at::date BETWEEN $1 AND $2
+              WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
                 AND (h.country_id IS NULL OR a.country_id IS NULL))::bigint
                 AS matches_with_countryless_team",
     )

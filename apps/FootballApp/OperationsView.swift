@@ -92,7 +92,7 @@ struct OperationsView: View {
     }
 
     private var issuesCount: Int {
-        if case .loaded(let response) = model.issuesState { return response.count }
+        if case .loaded(let response) = model.issuesState { return response.total ?? response.count }
         return 0
     }
 
