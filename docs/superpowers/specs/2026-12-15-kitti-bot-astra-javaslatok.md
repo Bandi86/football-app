@@ -223,8 +223,10 @@ alatt van, és szabályváltozás lenne), hanem a következő lépés az új jel
 ### 8.1 Amit kipróbáltunk és elvetettünk (mind mérve)
 - **Shots-on-target és shots mint xG-proxy**: 1X2 Brier 0.2143 / 0.2189 vs gól-modell
   0.2113 (n=2682) — rosszabb, elvetve.
-- **PPG (forma) jel**: a magas ppg-különbségű sávokban a ROI a záró áron −14%…+2%
-  között szór (n=60–280 sávonként) — nincs stabil edge, elvetve.
+- **PPG (forma) jel**: kétszer mérve, 120 és 150 napos ablakon (14064, ill.
+  13169 meccs). A ROI a ppg-különbség sávjaiban nem monoton: a közepes
+  sávok −2…−6%, a szélek +1.8% és +6.4% (n=96–2095 sávonként, a szélső
+  sávokban n≤199) — a minta nem konzisztens, nincs stabil edge, elvetve.
 - **Nyitó ár mint korai döntési ár**: ugyanazon meccseken open vs close fair drift
   ±0.3 százalékpont sávonként, a nyitó áron mért ROI −16%…+3% (n=2164) — elvetve.
 - **Bajnokság-scoped bázis**: 0.2075 vs 0.2081 — elvetve.
