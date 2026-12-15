@@ -271,3 +271,25 @@ nem küszöb, nem hangolás, hanem: (1) a piac-minta forrásának átállítása
 `stage.observation` match_odds-ra (ez adja a 10x-es lefedettséget és a
 korábbi időpontokat), (2) ezután új jellemzők/adat (xG-betöltés) a modellbe.
 A (1) önmagában még nem javítja a modellt, de a mérést hitelesíti.
+
+### 9.1 Beépítve: a piaci minta forrása már a `stage.observation`
+- Új repository `observation_market_samples(from, to, market)`: a legkésőbbi
+  KICKOFF ELŐTTI `match_odds` payloadból, a legtöbb quotet adó bookmakertől,
+  a megfelelő kimenetek szorzói (1x2: home/draw/away; ou 2.5: over/under;
+  btts: yes/no). 12-01..12-14: 1334 / 905 / 876 meccs (előtte 1x2: 922 a
+  `fact.odds_quote`-ból; ou/btts piac: NULL).
+- A `prediction-measure` piaconként devigel Shin-nel, és mindhárom piacra
+  beállítja a piaci Briert. Újramérve 11-10..12-14 (n=509):
+
+| piac | modell | piac | verdikt |
+|---|---|---|---|
+| 1x2 | 0.2145 | 0.1922 | beats_baseline_loses_to_market |
+| ou | 0.2406 | 0.2263 | beats_baseline_loses_to_market |
+| btts | 0.2470 | 0.2358 | no_skill (CI átfedi a 0-t) |
+
+- A régi `market_odds_samples` (1X2, `fact.odds_quote`) megmaradt a
+  `market-shin-v1` baseline-méréshez (az a modell a piac saját Shinnel
+  devigelt valószínűsége, ezért 1x2-re kell).
+- Ezután a `generate` notes-ában a `market_brier` továbbra is 1X2 (az a
+  biztonsági kapu bemenete), de az `analytics.measurement` mindhárom
+  piacra valódi piaci Brier-t tartalmaz.
