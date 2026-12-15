@@ -1327,3 +1327,36 @@ async fn aszimmetrikus_klub_szo_es_tartalek_jelolo_egyezik() {
     // Az érintetlen más városú csapatnak nem kell a HU kontextushoz kötődnie XI-nek.
     let _ = hu;
 }
+
+/// Nemzeti válogatott (pl. "Oman") egzakt neve ne váljon többértelművé attól,
+/// hogy létezik "Oman Club" / "Oman FC" klub is: a pontos teljes fold-találat
+/// nyer, a klub-szó nélküli variánst csak 0 találat esetén használjuk.
+#[tokio::test]
+async fn national_team_exact_name_is_not_ambiguous_with_club_suffix() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let oman = seed_team(&pool, "Oman", None, "male", "senior", "senior").await;
+    seed_team(&pool, "Oman Club", None, "male", "senior", "senior").await;
+    seed_team(&pool, "Oman FC", None, "male", "senior", "senior").await;
+    let ctx = IdentityContext {
+        country_code: None,
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "oman-national",
+        "Oman",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, oman),
+        other => panic!("Oman: ExactName helyett {other:?}"),
+    }
+}

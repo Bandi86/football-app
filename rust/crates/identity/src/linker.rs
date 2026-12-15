@@ -276,7 +276,7 @@ pub async fn resolve_with_options(
     // miközben a forrás rövidebben (vagy más tartalékjelöléssel) küldi. A
     // meglévő exact kulcsok metszetét keressük a kontextus-egyezésű
     // entitásokon; továbbra sincs fuzzy merge.
-    if entity_kind == "team" && name_hit_indices.len() != 1 {
+    if entity_kind == "team" && name_hit_indices.is_empty() {
         let all = repo::entities_of_kind(pool, entity_kind)
             .await
             .map_err(db)?;
