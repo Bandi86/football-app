@@ -199,3 +199,48 @@
   versenynevek) konszolidálása, a Celta Fortuna / League One fixture-adathiány
   pótlása, valamint a tipplap férfi/női csapat-ID forrás-ref rendezése.
 
+
+
+## Kiegészítés — S8 verseny-névkonszolidáció (2026-12-15)
+
+- [x] **Csoport-/fázis- és névvariáns versenyek konszolidálása.**
+  - 227 további auditált verseny-merge (plan2 138, plan3 58, plan4 31):
+    főként csoport-/fázisversenyek a fő verseny alá (Liga 3 csoportok, EFL
+    Trophy, UEFA/CONCACAF Nations League csoportok, U21/U19/U17 selejtezők,
+    Torneo Federal A, orosz kupa csoportok, AFC elit ágak, CAF csoportok,
+    ausztrál bajnokság fázisai, CAF Confed Cup fázisok), valamint névvariáns
+    szellem-versenyek (WSL, Serie A Femminile, Schweizer Pokal, Svenska
+    Cupen, Emperor Cup, KNVB Beker, Copa Chile, PSL/Premiership, DFB Pokal,
+    Elitettan, J.League Cup, NM Cupen, stb.).
+  - Hibás minta kiszűrve: AFC U17/AFC U19/afrikai selejtezők nem kerültek a
+    UEFA selejtezők alá.
+  - 5 verseny-országjavítás (KNVB Beker XX→NL, Coupe de France XX→FR,
+    Paraguayan Primera XX→PY, German Cup XX→DE, Cymru Premier GB-SCT→GB-WLS).
+- [x] **Meccsáthelyezések.**
+  - 193 meccs 12 egyértelműen külön versenybe (Primeira Liga → Campeonato de
+    Portugal Prio 31, La Liga/Copa del Rey → Primera Federación 9,
+    First League → Second League B 26, Thai League 1 → Thai League 4 17,
+    Chinese Super League → Chinese Football League 2 5, Indian Super League →
+    I-League 2 6, NCAAM → NCAAW 64, FA Cup → Scottish Cup 18, FA Trophy →
+    Northern/Isthmian 12, Persha Liga → Druha Liga 2, Super League GR →
+    Super League 2 3).
+  - 5 további meccs (Friendlies → Friendlies U21 4, Second League BG → First
+    Professional League 1).
+  - Archívumok: ops.audit_20261215_competition_merge_plan2/3/4,
+    ops.audit_20261215_comp_move_plan3_archive,
+    ops.audit_20261215_comp_move_archive_plan4.
+- [x] **Ellenőrzés.**
+  - Név-alapú competition.id nélküli név-ütközések: 2 643 → 99
+    (ops.audit_20261215_nullid_comp_mismatch_v4).
+  - Globális duplicates-resolve dry-run: 0 placeholder duplikátum.
+  - 2026/27 nagy ligák meccs/team számai változatlanok és rendben: La Liga
+    380/20, Premier League 380/20, Primeira Liga 306/18, Ligue 1 306/18,
+    Bundesliga 306/18, Eredivisie 306/18, Championship 552/24, League Two
+    552/24, Serie A 380/20, Serie B 380/20, Austrian Bundesliga 95/12;
+    League One 542/24 és LaLiga 2 437/22 forrásadathiányos.
+  - Kódváltozás nem történt; daemon változatlan (sha256 99761b692f7940b2).
+- [x] **Dokumentáció:** docs/decisions/2026-12-15-verseny-nev-konszolidacio.md.
+- [ ] **Nyitott következő döntési pont:** spanyol Primera Federación /
+  Segunda Federación alsóbb osztály csoportkonszolidáció (40 név-ütközés,
+  53 csapat a fő versenyben), valamint a LaLiga 2 / League One fixture-
+  adathiány és a logóimport idempotencia.
