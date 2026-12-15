@@ -203,13 +203,33 @@ pub async fn run(
     }
 
     // Rögzített shadow predikciók: minden piac külön mérést kap.
-    let mut market_by_match: HashMap<uuid::Uuid, Vec<f64>> = HashMap::new();
-    for sample in &analytics::market_odds_samples(pool, from, to).await? {
-        if let Some(p) =
-            margin::shin_probabilities(&[sample.home_odds, sample.draw_odds, sample.away_odds])
-        {
-            market_by_match.insert(sample.match_id, p);
+    //
+    // 2026-12-15: a piaci minta forrása a `stage.observation`
+    // (`aspect='match_odds'`, időbélyeges sorozat) mindhárom piacra. A
+    // `fact.odds_snapshot` egy sor (match, source), a záró quote-ok
+    // `captured_at`-ja kickoff UTÁN van, ezért a `captured_at < kickoff_at`
+    // szűrés csak ~9.4%-ot fedett (9791-ből 922) és a nagy ligákra torzított.
+    // Most piaconként a legkésőbbi kickoff előtti match_odds payloadból
+    // devigelünk; a piaci Brier így mindhárom piacon valódi.
+    let rows_all = analytics::prediction_market_samples(pool, &model_version, from, to).await?;
+    // A szükséges piacok: amikhez van modell-sor a mintában.
+    let mut wanted: BTreeMap<String, ()> = BTreeMap::new();
+    for r in &rows_all {
+        wanted.insert(r.market.clone(), ());
+    }
+    let mut market_by_market: HashMap<String, HashMap<uuid::Uuid, Vec<f64>>> = HashMap::new();
+    for market in wanted.keys() {
+        let mut by_match: HashMap<uuid::Uuid, Vec<f64>> = HashMap::new();
+        for sample in analytics::observation_market_samples(pool, from, to, market).await? {
+            let prices: Vec<f64> = match (&sample.odds_c, market.as_str()) {
+                (Some(c), "1x2") => vec![sample.odds_a, sample.odds_b, *c],
+                _ => vec![sample.odds_a, sample.odds_b],
+            };
+            if let Some(p) = margin::shin_probabilities(&prices) {
+                by_match.insert(sample.match_id, p);
+            }
         }
+        market_by_market.insert(market.clone(), by_match);
     }
     let rows = analytics::prediction_market_samples(pool, &model_version, from, to).await?;
     let mut markets: BTreeMap<String, Vec<MarketSample>> = BTreeMap::new();
@@ -273,13 +293,11 @@ pub async fn run(
                 }
                 _ => continue,
             };
-            // A piac-összehasonlítás csak 1X2-re korlátozott: az OU/BTTS
-            // záró piaca nincs a mintában, ezért ott `None` (nem találgatunk).
-            let market_probs = if market == "1x2" {
-                market_by_match.get(&mid)
-            } else {
-                None
-            };
+            // A piaci összehasonlítás most mindhárom piacon valódi minta
+            // alapján történik (lásd a fenti `observation_market_samples`-t).
+            let market_probs = market_by_market
+                .get(&market)
+                .and_then(|by_match| by_match.get(&mid));
             acc.add(
                 &probs,
                 market_probs.map(Vec::as_slice),

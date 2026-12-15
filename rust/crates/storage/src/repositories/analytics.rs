@@ -11,6 +11,99 @@ use sqlx::{FromRow, PgPool};
 use utoipa::ToSchema;
 use uuid::Uuid;
 
+/// Piaci minta mindhárom piacra az idobelyeges `stage.observation`
+/// (`aspect='match_odds'`) sorozatbol (2026-12-15).
+///
+/// A `fact.odds_snapshot` EGY sor (match, source), ezert a `captured_at` a
+/// legutolso frissites ideje: a zaro quote-ok tobbsege kickoff UTAN irhato,
+/// es a `captured_at < kickoff_at` szures az osszes meccsnek csak ~9.4%-at
+/// fedi (9791-bol 922, a nagy ligakra tolva). A `stage.observation` viszont
+/// idobelyeges sorozatot tart meccsenkent, payloadja
+/// `{"quotes":[{market,outcome,line,phase,price,bookmaker}]}`, benne
+/// 1x2 + ou 2.5 + btts. A legkesobbi KICKOFF ELOTTI sort vesszuk.
+///
+/// `market`: '1x2' | 'ou' | 'btts'. A devigelt valoszinusegeket a hivo
+/// szamitja a ket/ket szorzobol (`shin_probabilities`).
+#[derive(Debug, Clone, FromRow)]
+pub struct ObservationMarketSample {
+    pub match_id: Uuid,
+    pub competition_id: Uuid,
+    pub kickoff_at: DateTime<Utc>,
+    pub home_ft: i16,
+    pub away_ft: i16,
+    pub odds_a: f64,
+    pub odds_b: f64,
+    /// 1x2-nel a harmadik szorzo (draw); ou/btts-nel ugyanaz mint `odds_b`
+    /// (a hivo a market alapjan ertelmezi).
+    pub odds_c: Option<f64>,
+    pub observed_at: DateTime<Utc>,
+}
+
+pub async fn observation_market_samples(
+    pool: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+    market: &str,
+) -> Result<Vec<ObservationMarketSample>> {
+    let (a, b, c, line) = match market {
+        "1x2" => ("home", "draw", Some("away"), 0.0_f64),
+        "ou" => ("over", "under", None, 2.5),
+        "btts" => ("yes", "no", None, 0.0),
+        _ => return Ok(Vec::new()),
+    };
+    let sql = r#"WITH pre AS (
+         SELECT DISTINCT ON (r.entity_id)
+                r.entity_id AS match_id, o.observed_at, o.normalized_payload
+           FROM stage.observation o
+           JOIN identity.source_entity_ref r
+             ON r.source_entity_id = o.source_record_key AND r.entity_kind = 'match'
+           JOIN core.match m ON m.id = r.entity_id
+          WHERE o.aspect = 'match_odds'
+            AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
+            AND o.observed_at < m.kickoff_at
+          ORDER BY r.entity_id, o.observed_at DESC
+       ), bm AS (
+         SELECT p.match_id, p.observed_at, p.normalized_payload,
+                (SELECT q->>'bookmaker'
+                   FROM jsonb_array_elements(p.normalized_payload->'quotes') q
+                  WHERE q->>'market' = $3
+                  GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1) AS bookmaker
+           FROM pre p
+       ), picked AS (
+         SELECT b.match_id, b.observed_at, q->>'outcome' AS outcome,
+                (q->>'price')::float8 AS price
+           FROM bm b
+           CROSS JOIN LATERAL jsonb_array_elements(b.normalized_payload->'quotes') q
+          WHERE q->>'market' = $3 AND q->>'bookmaker' = b.bookmaker
+            AND (q->>'line')::float8 = $4::float8
+       )
+       SELECT m.id AS match_id, m.competition_id, m.kickoff_at, r.home_ft, r.away_ft,
+              MAX(p.price) FILTER (WHERE p.outcome = $5) AS odds_a,
+              MAX(p.price) FILTER (WHERE p.outcome = $6) AS odds_b,
+              MAX(p.price) FILTER (WHERE p.outcome = $7) AS odds_c,
+              p.observed_at
+         FROM picked p
+         JOIN core.match m ON m.id = p.match_id
+         JOIN core.match_result r ON r.match_id = m.id
+        WHERE r.home_ft IS NOT NULL
+        GROUP BY m.id, m.competition_id, m.kickoff_at, r.home_ft, r.away_ft, p.observed_at
+       HAVING MAX(p.price) FILTER (WHERE p.outcome = $5) IS NOT NULL
+          AND MAX(p.price) FILTER (WHERE p.outcome = $6) IS NOT NULL
+          AND ($7::text IS NULL OR MAX(p.price) FILTER (WHERE p.outcome = $7) IS NOT NULL)
+       "#;
+    sqlx::query_as::<_, ObservationMarketSample>(sql)
+        .bind(from)
+        .bind(to)
+        .bind(market)
+        .bind(line)
+        .bind(a)
+        .bind(b)
+        .bind(c)
+        .fetch_all(pool)
+        .await
+        .context("idobelyeges piaci mintak (match_odds) lekerese")
+}
+
 /// Egy lezárt meccs as-of 1X2 piaca + tényleges eredménye. A három szorzót
 /// a kickoff ELŐTT rögzített snapshotokból választjuk (legfrissebb).
 #[derive(Debug, Clone, FromRow)]
