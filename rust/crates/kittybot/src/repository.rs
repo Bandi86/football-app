@@ -887,7 +887,33 @@ pub async fn replay(
         .fetch_optional(pool)
         .await?
         .unwrap_or(START_PORTFOLIO);
-        let slips = select_slips(&candidates, day, portfolio, config_for(portfolio, 0.0, 0.0));
+        // 2026-12-15: a replay korábban `config_for(portfolio, 0, 0)`-t hívott,
+        // ezért a mért drawdown- és előző-napi-profit alapú csökkentés sosem
+        // lépett be, és a szabály-összehasonlítás a könnyebb ágat mérte.
+        // A ledgerből olvassuk a valós előző napi záró egyenleget és a
+        // húzódást (csak olvasó SQL), az elején START-hoz viszonyítva.
+        let prev_closing: Option<f64> = sqlx::query_scalar(
+            "SELECT closing::double precision FROM kitti_bot.ledger
+              WHERE date < $1 ORDER BY date DESC LIMIT 1",
+        )
+        .bind(day)
+        .fetch_optional(pool)
+        .await?;
+        let last_profit = prev_closing.map(|c| c - portfolio).unwrap_or(0.0);
+        let drawdown: f64 = sqlx::query_scalar(
+            "SELECT COALESCE(drawdown, 0)::double precision FROM kitti_bot.ledger
+              WHERE date < $1 ORDER BY date DESC LIMIT 1",
+        )
+        .bind(day)
+        .fetch_optional(pool)
+        .await?
+        .unwrap_or(0.0);
+        let slips = select_slips(
+            &candidates,
+            day,
+            portfolio,
+            config_for(portfolio, last_profit, drawdown),
+        );
 
         let stored: Vec<(f64, Option<f64>)> = sqlx::query_as(
             "SELECT stake::double precision, payout::double precision FROM kitti_bot.pick_slip WHERE day_date=$1",
