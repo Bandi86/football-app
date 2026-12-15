@@ -261,3 +261,15 @@
 - [ ] Következő döntési pont: fuzzy logóillesztés szigorítása / csak egzakt
   egyezés, valamint a forrás team-ID nemi konfliktusok kezelése (linker +
   forrás-ref séma).
+
+
+## Kiegészítés — S10 egzakt logóimport (2026-12-15)
+
+- [x] scripts/import-luukhopman-logos.py: alapból csak egzakt név-egyezés;
+  a fuzzy illesztés csak --include-fuzzy kapcsolóval fut.
+- [x] --dry-run: 30 jelölt, 19 261 fuzzy kihagyva, 0 többértelmű.
+- [x] Import: 30 új luukhopman team-logo URL-asset (573 → 603; összes
+  team-logo asset 7981 → 8011); második dry-run 0 jelölt (idempotens).
+  Archív: ops.audit_20261215_logo_import_luukhopman.
+- [ ] Következő döntési pont: forrás team-ID nemi konfliktusok (research 282,
+  tipplap 77, soccerway 1) és spanyol alsóbb osztályú csoportkonszolidáció.

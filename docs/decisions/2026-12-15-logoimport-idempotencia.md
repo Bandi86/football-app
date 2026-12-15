@@ -33,3 +33,18 @@ A forrás-oldali team source_entity_id-k nemi ütközései több forrásban is
 megvannak (team_identity megfigyelések azonos natural_key alatt eltérő
 genderrel): research 282, tipplap 77, soccerway 1. Ez a következő szelet
 jelöltje (különösen a férfi/női azonos csapat-slugok).
+
+
+## S10 kiegészítés — egzakt illesztés és import (2026-12-15)
+
+- A fuzzy másodlagos illesztés alapból kikapcsolva; csak
+  --include-fuzzy kapcsolóval fut. Alapból csak egzakt, ékezet nélküli
+  név-egyezés engedélyezett.
+- python3 scripts/import-luukhopman-logos.py --dry-run: 30 egzakt jelölt,
+  19 261 fuzzy kihagyva, 0 többértelmű.
+- Import lefutott: 30 új luukhopman team-logo URL-asset
+  (573 → 603 sor; összes team-logo asset 7981 → 8011). A második dry-run
+  már 0 jelöltet ad (idempotens).
+- Visszaállítás: az új 30 sor archívja
+  ops.audit_20261215_logo_import_luukhopman; visszavonáshoz a tábla alapján
+  DELETE FROM ops.asset WHERE id IN (...).

@@ -11,7 +11,10 @@ csak akkor kerül be, ha a név a repón belül egyértelmű. Országot nem
 kényszerítünk, de a találatnál a mappa neve megjelenik az attributionben.
 
 Használat:
-    python3 scripts/import-luukhopman-logos.py [--dry-run]
+    python3 scripts/import-luukhopman-logos.py [--dry-run] [--include-fuzzy]
+
+S9: alapból csak egzakt, ékezet nélküli név-egyezés; a fuzzy illesztés
+téves találatokat adhat, ezért csak --include-fuzzy kapcsolóval fut.
 """
 from __future__ import annotations
 
@@ -74,6 +77,11 @@ def psql(dsn: str, sql: str) -> list[list[str]]:
 def main() -> int:
     parser = argparse.ArgumentParser()
     parser.add_argument("--dry-run", action="store_true")
+    parser.add_argument(
+        "--include-fuzzy",
+        action="store_true",
+        help="Rövidítés-tűrő, kockázatosabb fuzzy illesztés engedélyezése (alapból csak egzakt név-egyezés)",
+    )
     args = parser.parse_args()
     dsn = os.environ.get("DATABASE_URL")
     if not dsn:
@@ -109,13 +117,18 @@ def main() -> int:
     """)
     candidates = []
     ambiguous = 0
-    fuzzy = 0
+    fuzzy_teams = 0
+    fuzzy_skipped = 0
     for team_id, name, country in teams:
         hits = files.get(fold(name)) or []
         if not hits:
+            if not args.include_fuzzy:
+                fuzzy_skipped += 1
+                continue
             # rövidítés-tűrő második kör: csak egyértelmű találatot fogadunk el
             hits = [hit for key, rows_ in files.items() if similar_name(name, key) for hit in rows_]
-            fuzzy += 1 if hits else 0
+            if hits:
+                fuzzy_teams += 1
         if not hits:
             continue
         if len(hits) > 1:
@@ -128,7 +141,10 @@ def main() -> int:
         path, folder = hits[0]
         candidates.append((team_id, RAW + urllib.request.quote(path, safe="/"), name, folder))
 
-    print(f"repó fájlok: {sum(len(v) for v in files.values())}, jelölt: {len(candidates)} (ebből rövidítés-egyezés: {fuzzy}), többértelmű kihagyva: {ambiguous}")
+    print(
+        f"repó fájlok: {sum(len(v) for v in files.values())}, jelölt: {len(candidates)} "
+        f"(fuzzy engedélyezve: {fuzzy_teams}, fuzzy kihagyva: {fuzzy_skipped}), többértelmű kihagyva: {ambiguous}"
+    )
     if args.dry_run:
         for row in candidates[:12]:
             print("  ", row[2], "→", row[3], "|", row[1][:80])
