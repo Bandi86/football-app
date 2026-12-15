@@ -29,6 +29,32 @@ final class MatchFilterTests: XCTestCase {
         return try! decode(json)[0]
     }
 
+    /// A `date_only` (idő nélküli) meccsek nem jelennek meg a státusz-/idő-
+    /// listákban (Mind, Következik, Élő, Befejezett, Elhalasztott, Lejárt);
+    /// a dedikált „Idő nélkül" chip és a hiány-szűrők továbbra is mutatják.
+    func testDateOnlyMatchesAreExcludedFromStatusViews() {
+        let now = ISO8601DateFormatter().date(from: "2026-11-21T12:00:00Z")!
+        let dateOnly = match(id: "00000000-0000-0000-0000-0000000000b1",
+                             kickoff: "2026-11-21T13:00:00Z", status: "scheduled",
+                             precision: "date_only")
+        let finishedDateOnly = match(id: "00000000-0000-0000-0000-0000000000b2",
+                                     kickoff: "2026-11-21T13:00:00Z", status: "finished",
+                                     precision: "date_only")
+        let exact = match(id: "00000000-0000-0000-0000-0000000000b3",
+                          kickoff: "2026-11-21T18:00:00Z", status: "scheduled")
+        for filter in [MatchFilter.all, .upcoming, .finished, .postponed, .openPast, .live] {
+            XCTAssertFalse(filter.matches(dateOnly, now: now), "\(filter) date_only")
+            XCTAssertFalse(filter.matches(finishedDateOnly, now: now),
+                           "\(filter) finished date_only")
+        }
+        XCTAssertTrue(MatchFilter.all.matches(exact, now: now))
+        XCTAssertTrue(MatchFilter.missingKickoff.matches(dateOnly))
+        XCTAssertFalse(MatchFilter.missingKickoff.matches(exact))
+        // A hiány-szűrők továbbra is látják a date_only sorokat.
+        XCTAssertTrue(MatchFilter.missingOdds.matches(dateOnly))
+        XCTAssertTrue(MatchFilter.missingResult.matches(finishedDateOnly, now: now))
+    }
+
     func testMissingKickoffSelectsOnlyDateOnlyMatches() {
         let dateOnly = match(id: "00000000-0000-0000-0000-000000000001",
                              kickoff: "2026-11-20T13:00:00Z", status: "scheduled",

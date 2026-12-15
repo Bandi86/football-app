@@ -22,6 +22,7 @@ struct CompetitionSheet: View {
     enum CompetitionTab: String, CaseIterable, Identifiable {
         case matches = "Meccsek"
         case standings = "Tabella"
+        case players = "Játékosok"
         case teams = "Csapatok"
         case seasons = "Szezonok"
         var id: String { rawValue }
@@ -31,7 +32,7 @@ struct CompetitionSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text(name.uppercased())
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.appLabel(11))
                     .tracking(2)
                     .foregroundStyle(AppTheme.secondaryText)
                     .accessibilityIdentifier("competition.detail")
@@ -41,7 +42,7 @@ struct CompetitionSheet: View {
                     .buttonStyle(.plain)
                     .foregroundStyle(AppTheme.secondaryText)
             }
-            .padding(.horizontal, 24)
+            .padding(.horizontal, AppTheme.Spacing.xl)
             .padding(.vertical, 14)
 
             Rectangle().fill(AppTheme.hairline).frame(height: 1)
@@ -90,7 +91,7 @@ struct CompetitionSheet: View {
                 Text(error)
                     .font(.appText(11))
                     .foregroundStyle(AppTheme.warning)
-                    .padding(.horizontal, 24)
+                    .padding(.horizontal, AppTheme.Spacing.xl)
                     .accessibilityIdentifier("competition.logo.error")
             }
             tabBar(detail)
@@ -108,6 +109,8 @@ struct CompetitionSheet: View {
                 }
             case .standings:
                 standingsList(detail.standings ?? [])
+            case .players:
+                playersList(detail.players ?? [])
             case .teams:
                 teamsList(detail.teams)
             case .seasons:
@@ -125,10 +128,10 @@ struct CompetitionSheet: View {
                     .frame(width: 48, height: 48)
                 VStack(alignment: .leading, spacing: 3) {
                     Text(detail.detail.name)
-                        .font(.system(size: 24, weight: .bold))
+                        .font(.appText(24, weight: .bold))
                         .foregroundStyle(AppTheme.primaryText)
                     Text(subtitle(detail))
-                        .font(.system(size: 10, weight: .semibold))
+                        .font(.appLabel(10))
                         .tracking(1.2)
                         .foregroundStyle(AppTheme.secondaryText)
                 }
@@ -156,8 +159,8 @@ struct CompetitionSheet: View {
                 .foregroundStyle(AppTheme.tertiaryText)
                 .accessibilityIdentifier("competition.metrics.note")
         }
-        .padding(.horizontal, 24)
-        .padding(.vertical, 18)
+        .padding(.horizontal, AppTheme.Spacing.xl)
+        .padding(.vertical, AppTheme.Spacing.l)
     }
 
     private func subtitle(_ detail: CompetitionDetail) -> String {
@@ -179,10 +182,10 @@ struct CompetitionSheet: View {
     private func aggregate(_ label: String, _ value: String) -> some View {
         VStack(spacing: 3) {
             Text(value)
-                .font(.system(size: 17, weight: .semibold).monospacedDigit())
+                .font(.appText(17, weight: .semibold).monospacedDigit())
                 .foregroundStyle(AppTheme.primaryText)
             Text(label.uppercased())
-                .font(.system(size: 8.5, weight: .semibold))
+                .font(.appLabel(8.5))
                 .tracking(0.9)
                 .foregroundStyle(AppTheme.secondaryText)
         }
@@ -192,37 +195,39 @@ struct CompetitionSheet: View {
     }
 
     private func tabBar(_ detail: CompetitionDetail) -> some View {
-        HStack(spacing: 6) {
-            ForEach(CompetitionTab.allCases) { candidate in
-                let active = tab == candidate
-                Button {
-                    tab = candidate
-                } label: {
-                    HStack(spacing: 5) {
-                        Text(candidate.rawValue)
-                            .font(.system(size: 12.5, weight: .medium))
-                        Text("\(count(candidate, detail))")
-                            .font(.system(size: 10).monospacedDigit())
-                            .foregroundStyle(AppTheme.secondaryText)
-                    }
-                    .foregroundStyle(active ? AppTheme.primaryText : AppTheme.secondaryText.opacity(0.6))
-                    .padding(.horizontal, 12)
-                    .padding(.vertical, 6)
-                    .background(active ? AppTheme.surface : Color.clear, in: Capsule())
-                }
-                .buttonStyle(.plain)
-                .accessibilityIdentifier("competition.tab.\(candidate.rawValue)")
+        DetailTabStrip(
+            items: CompetitionTab.allCases.map { candidate in
+                DetailTabItem(id: candidate.rawValue,
+                              title: candidate.rawValue,
+                              symbol: symbol(candidate),
+                              count: count(candidate, detail))
+            },
+            selectedID: tab.rawValue,
+            containerIdentifier: "competition.tabs",
+            containerLabel: "Verseny szekciók",
+            identifier: { item in "competition.tab.\(item.id)" },
+            onSelect: { item in
+                guard let candidate = CompetitionTab(rawValue: item.id) else { return }
+                tab = candidate
             }
-            Spacer()
+        )
+    }
+
+    private func symbol(_ tab: CompetitionTab) -> String {
+        switch tab {
+        case .matches: return "soccerball"
+        case .standings: return "tablecells"
+        case .players: return "trophy.fill"
+        case .teams: return "person.3"
+        case .seasons: return "calendar"
         }
-        .padding(.horizontal, 24)
-        .padding(.bottom, 10)
     }
 
     private func count(_ tab: CompetitionTab, _ detail: CompetitionDetail) -> Int {
         switch tab {
         case .matches: return detail.matches.count
         case .standings: return detail.standings?.count ?? 0
+        case .players: return detail.players?.count ?? 0
         case .teams: return detail.teams.count
         case .seasons: return model.seasons.count
         }
@@ -232,30 +237,90 @@ struct CompetitionSheet: View {
         ScrollView {
             VStack(alignment: .leading, spacing: 0) {
                 if seasons.isEmpty {
-                    Text("Nincs szezonadat.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AppTheme.secondaryText)
-                        .padding(24)
+                    EmptyStateView(state: .competitionSeasons)
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, AppTheme.Spacing.xl)
                 } else {
                     ForEach(seasons) { season in
                         HStack {
                             Text(season.label)
-                                .font(.system(size: 13, weight: .semibold))
+                                .font(.appText(13, weight: .semibold))
                                 .frame(width: 90, alignment: .leading)
                             Text("\(season.matches) meccs")
-                                .font(.system(size: 12))
+                                .font(.appText(12, weight: .regular))
                                 .foregroundStyle(AppTheme.secondaryText)
                             Spacer()
                             Text("eredmény \(season.withResult)")
-                                .font(.system(size: 11))
+                                .font(.appText(11, weight: .regular))
                                 .foregroundStyle(AppTheme.secondaryText)
                             Text("odds \(season.withOdds)")
-                                .font(.system(size: 11))
+                                .font(.appText(11, weight: .regular))
                                 .foregroundStyle(AppTheme.secondaryText)
                         }
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, AppTheme.Spacing.xl)
                         .padding(.vertical, 10)
                         Rectangle().fill(AppTheme.hairline).frame(height: 1)
+                    }
+                }
+            }
+        }
+    }
+
+    private func playersList(_ rows: [CompetitionPlayer]) -> some View {
+        Group {
+            if rows.isEmpty {
+                EmptyStateView(state: .competitionStandings)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
+            } else {
+                ScrollView {
+                    VStack(spacing: 0) {
+                        HStack(spacing: AppTheme.Spacing.s) {
+                            Text("#").frame(width: 28, alignment: .leading)
+                            Text("JÁTÉKOS").frame(maxWidth: .infinity, alignment: .leading)
+                            Text("CSAPAT").frame(width: 130, alignment: .leading)
+                            ForEach(["G", "A", "P", "É"], id: \.self) { label in
+                                Text(label).frame(width: 34, alignment: .trailing)
+                            }
+                        }
+                        .font(.appLabel(9.5))
+                        .tracking(0.8)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .padding(.horizontal, AppTheme.Spacing.xl)
+                        .padding(.vertical, 8)
+                        Rectangle().fill(AppTheme.hairline).frame(height: 1)
+                        ForEach(rows) { row in
+                            HStack(spacing: AppTheme.Spacing.s) {
+                                Text("\(row.rank)")
+                                    .font(.appText(11, weight: .regular).monospacedDigit())
+                                    .foregroundStyle(row.rank <= 3 ? AppTheme.accent : AppTheme.secondaryText)
+                                    .frame(width: 28, alignment: .leading)
+                                Text(row.name)
+                                    .font(.appText(12))
+                                    .foregroundStyle(AppTheme.primaryText)
+                                    .lineLimit(1)
+                                    .frame(maxWidth: .infinity, alignment: .leading)
+                                Text(row.teamName ?? "–")
+                                    .font(.appLabel(10))
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                    .lineLimit(1)
+                                    .frame(width: 130, alignment: .leading)
+                                statValue(row.goals)
+                                statValue(row.assists)
+                                statValue(row.minutes)
+                                if let rating = row.rating {
+                                    Text(String(format: "%.2f", rating))
+                                        .font(.appText(11, weight: .semibold).monospacedDigit())
+                                        .foregroundStyle(AppTheme.primaryText)
+                                        .frame(width: 34, alignment: .trailing)
+                                } else {
+                                    Text("–").frame(width: 34, alignment: .trailing)
+                                }
+                            }
+                            .padding(.horizontal, AppTheme.Spacing.xl)
+                            .padding(.vertical, 7)
+                            .accessibilityIdentifier("competition.player.row.\(row.rank)")
+                            Rectangle().fill(AppTheme.hairline).frame(height: 1)
+                        }
                     }
                 }
             }
@@ -265,43 +330,36 @@ struct CompetitionSheet: View {
     private func standingsList(_ rows: [CompetitionStanding]) -> some View {
         Group {
             if rows.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "tablecells")
-                        .font(.largeTitle)
-                        .foregroundStyle(AppTheme.secondaryText)
-                    Text("Ehhez a versenyhez még nincs tabella.")
-                        .font(.system(size: 12))
-                        .foregroundStyle(AppTheme.secondaryText)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyStateView(state: .competitionStandings)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
-                        HStack(spacing: 8) {
+                        HStack(spacing: AppTheme.Spacing.s) {
                             Text("#").frame(width: 28, alignment: .leading)
                             Text("CSAPAT").frame(maxWidth: .infinity, alignment: .leading)
                             ForEach(["M", "GY", "D", "V", "LG", "KG", "GK", "P"], id: \.self) { label in
                                 Text(label).frame(width: 30, alignment: .trailing)
                             }
                         }
-                        .font(.system(size: 9.5, weight: .semibold))
+                        .font(.appLabel(9.5))
                         .tracking(0.8)
                         .foregroundStyle(AppTheme.secondaryText)
-                        .padding(.horizontal, 24)
+                        .padding(.horizontal, AppTheme.Spacing.xl)
                         .padding(.vertical, 8)
                         Rectangle().fill(AppTheme.hairline).frame(height: 1)
                         ForEach(rows) { row in
                           Button {
                             selectedTeam = EntityTarget(id: row.teamId, name: row.name, kind: "team")
                           } label: {
-                            HStack(spacing: 8) {
+                            HStack(spacing: AppTheme.Spacing.s) {
                                 Text("\(row.position)")
-                                    .font(.system(size: 11).monospacedDigit())
+                                    .font(.appText(11, weight: .regular).monospacedDigit())
                                     .foregroundStyle(row.position <= 4 ? AppTheme.accent : AppTheme.secondaryText)
                                     .frame(width: 28, alignment: .leading)
                                 CrestLogo(name: row.name, path: row.logo, store: model.logos, size: 18)
                                 Text(row.name)
-                                    .font(.system(size: 12, weight: .medium))
+                                    .font(.appText(12))
                                     .foregroundStyle(AppTheme.primaryText)
                                     .lineLimit(1)
                                     .frame(maxWidth: .infinity, alignment: .leading)
@@ -313,11 +371,11 @@ struct CompetitionSheet: View {
                                 statValue(row.goalsAgainst)
                                 statValue(row.goalDiff, signed: true)
                                 Text("\(row.points)")
-                                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                                    .font(.appText(12, weight: .semibold).monospacedDigit())
                                     .foregroundStyle(AppTheme.primaryText)
                                     .frame(width: 30, alignment: .trailing)
                             }
-                            .padding(.horizontal, 24)
+                            .padding(.horizontal, AppTheme.Spacing.xl)
                             .padding(.vertical, 7)
                           }
                           .buttonStyle(.borderless)
@@ -333,7 +391,7 @@ struct CompetitionSheet: View {
 
     private func statValue(_ value: Int, signed: Bool = false) -> some View {
         Text(signed && value > 0 ? "+\(value)" : "\(value)")
-            .font(.system(size: 11).monospacedDigit())
+            .font(.appText(11, weight: .regular).monospacedDigit())
             .foregroundStyle(AppTheme.secondaryText)
             .frame(width: 30, alignment: .trailing)
     }
@@ -341,14 +399,8 @@ struct CompetitionSheet: View {
     private func teamsList(_ teams: [CompetitionTeam]) -> some View {
         Group {
             if teams.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "person.3")
-                        .font(.largeTitle)
-                        .foregroundStyle(AppTheme.secondaryText)
-                    Text("Nincs eredmény a megfigyelt ablakban — a mérleg nem számolható.")
-                        .foregroundStyle(AppTheme.secondaryText)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyStateView(state: .competitionTeams)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 ScrollView {
                     VStack(spacing: 0) {
@@ -365,7 +417,7 @@ struct CompetitionSheet: View {
                     .overlay(RoundedRectangle(cornerRadius: 16, style: .continuous)
                         .strokeBorder(AppTheme.hairline))
                     .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
-                    .padding(24)
+                    .padding(AppTheme.Spacing.xl)
                 }
             }
         }
@@ -375,10 +427,10 @@ struct CompetitionSheet: View {
         Button {
             selectedTeam = EntityTarget(id: team.teamId, name: team.name, kind: "team")
         } label: {
-        HStack(spacing: 12) {
+        HStack(spacing: AppTheme.Spacing.m) {
             TeamMark(path: team.logo, store: model.logos)
             Text(team.name)
-                .font(.system(size: 14, weight: .medium))
+                .font(.appText(14))
                 .foregroundStyle(AppTheme.primaryText)
                 .frame(maxWidth: .infinity, alignment: .leading)
             statColumn("M", "\(team.played)")
@@ -390,7 +442,7 @@ struct CompetitionSheet: View {
                 CompetitionPresentation.teamGoalDiff(team)))
             statColumn("P", "\(CompetitionPresentation.teamPoints(team))")
         }
-        .padding(.horizontal, 18)
+        .padding(.horizontal, AppTheme.Spacing.l)
         .padding(.vertical, 10)
         }
         .buttonStyle(.borderless)
@@ -401,10 +453,10 @@ struct CompetitionSheet: View {
     private func statColumn(_ label: String, _ value: String) -> some View {
         VStack(spacing: 1) {
             Text(value)
-                .font(.system(size: 12.5, weight: .medium).monospacedDigit())
+                .font(.appText(12.5).monospacedDigit())
                 .foregroundStyle(AppTheme.primaryText)
             Text(label)
-                .font(.system(size: 8, weight: .semibold))
+                .font(.appLabel(8))
                 .tracking(0.6)
                 .foregroundStyle(AppTheme.secondaryText)
         }

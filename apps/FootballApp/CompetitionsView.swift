@@ -42,7 +42,7 @@ struct CompetitionsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let rows):
             if rows.isEmpty {
-                EmptyStateView()
+                EmptyStateView(state: .competitions)
                     .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 list

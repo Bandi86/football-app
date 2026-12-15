@@ -284,3 +284,17 @@ import Testing
         #expect(label.contains("forrás: research"))
     }
 }
+
+    @Test func matchDetailContextLabelKeepsRoundAndResultSeparate() {
+        let label = AccessibilityLabels.matchDetailContextLabel(
+            competition: "Serie A", country: "Olaszország", round: "14. forduló",
+            value: "2 – 1", status: "finished"
+        )
+        #expect(label == "Serie A, Olaszország, 14. forduló, 2 – 1, Lezárt")
+        let withoutRound = AccessibilityLabels.matchDetailContextLabel(
+            competition: "Serie A", country: nil, round: nil,
+            value: "18:30", status: "scheduled"
+        )
+        #expect(!withoutRound.contains("forduló"))
+        #expect(withoutRound.contains("18:30"))
+    }

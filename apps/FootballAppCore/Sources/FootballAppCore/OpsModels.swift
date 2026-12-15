@@ -24,8 +24,10 @@ public struct OpsIntegrity: Decodable, Equatable, Sendable {
     public let verdict: String
     public let duplicateKickoffGroups: Int
     public let duplicateFixtureGroups: Int
+    public let unresolvedDuplicateFixtureGroups: Int
     public let orphanProvenance: Int
     public let activeRefsToMerged: Int
+    public let activeMatchRefsWithoutMatch: Int
     public let pendingReviews: Int
     public let withheldGates: Int
     public let failedJobs: Int
@@ -35,8 +37,10 @@ public struct OpsIntegrity: Decodable, Equatable, Sendable {
         case verdict
         case duplicateKickoffGroups = "duplicate_kickoff_groups"
         case duplicateFixtureGroups = "duplicate_fixture_groups"
+        case unresolvedDuplicateFixtureGroups = "unresolved_duplicate_fixture_groups"
         case orphanProvenance = "orphan_provenance"
         case activeRefsToMerged = "active_refs_to_merged"
+        case activeMatchRefsWithoutMatch = "active_match_refs_without_match"
         case pendingReviews = "pending_reviews"
         case withheldGates = "withheld_gates"
         case failedJobs = "failed_jobs"

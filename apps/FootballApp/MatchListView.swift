@@ -19,9 +19,12 @@ enum MatchFilter: String, CaseIterable, Identifiable {
     /// A főoldali szűrősor. A `missingLogo` felesleges (a `missingCompetitionLogo`
     /// már jelzi a hiányzó címereket), a `withheld` pedig üzemeltetési részlet,
     /// nem napi_listázási szűrő — mindkettő kimarad innen (S205).
+    /// S317: a napi feed csak ismert kezdesu meccset ad, ezert az „Ido nelkul"
+    /// chip megszunt. A missingKickoff eset a regi tesztek/ops nezetek
+    /// kompatibilitasara megmarad, de a fooldali savban nem jelenik meg.
     static let homeFilters: [MatchFilter] = [
         .all, .upcoming, .live, .finished, .postponed, .openPast,
-        .missingKickoff, .missingResult, .missingOdds, .missingCompetitionLogo,
+        .missingResult, .missingOdds, .missingCompetitionLogo,
     ]
 
     var title: String {
@@ -58,6 +61,19 @@ enum MatchFilter: String, CaseIterable, Identifiable {
         }
     }
 
+    /// A státusz-/idő-alapú listák (Mind, Következik, Élő, Befejezett,
+    /// Elhalasztott, Lejárt) csak ismert kezdésű meccseket mutatnak. A
+    /// `date_only` sorok kezdése helyőrző, ezért ezekből kimaradnak — a
+    /// dedikált „Idő nélkül" chip (és a hiány-szűrők) alatt maradnak elérhetők.
+    var isStatusView: Bool {
+        switch self {
+        case .all, .upcoming, .live, .finished, .postponed, .openPast:
+            return true
+        default:
+            return false
+        }
+    }
+
     func matches(status: String) -> Bool {
         switch self {
         case .all:
@@ -79,6 +95,9 @@ enum MatchFilter: String, CaseIterable, Identifiable {
 
     /// A kártya szintű döntés, a hiány-szűrőket is beleértve.
     func matches(_ match: DayMatch, now: Date = Date()) -> Bool {
+        if isStatusView && match.kickoffPrecision == "date_only" {
+            return false
+        }
         switch self {
         case .upcoming:
             // S131: a státusz önmagában nem elég — a 16:15-ös frissítéskor
@@ -115,6 +134,9 @@ enum MatchFilter: String, CaseIterable, Identifiable {
 
     /// Ugyanaz a döntés a megjelenítési modellen (a csoportosítás ezt használja).
     func matches(_ card: MatchCardModel, now: Date = Date()) -> Bool {
+        if isStatusView && card.kickoffPrecision == "date_only" {
+            return false
+        }
         switch self {
         case .upcoming:
             guard matches(status: card.status) else { return false }

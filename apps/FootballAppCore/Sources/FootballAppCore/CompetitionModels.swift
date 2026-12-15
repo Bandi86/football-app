@@ -81,6 +81,27 @@ public struct CompetitionDetail: Decodable, Equatable, Sendable {
     public let matches: [DayMatch]
     public let teams: [CompetitionTeam]
     public let standings: [CompetitionStanding]?
+    public let players: [CompetitionPlayer]?
+}
+
+/// Szezon-szintű játékosstatisztika a verseny legfrissebb szezonjából.
+public struct CompetitionPlayer: Decodable, Equatable, Sendable, Identifiable {
+    public let rank: Int
+    public let playerId: UUID
+    public let name: String
+    public let teamName: String?
+    public let goals: Int
+    public let assists: Int
+    public let minutes: Int
+    public let rating: Double?
+
+    public var id: UUID { playerId }
+
+    enum CodingKeys: String, CodingKey {
+        case rank, name, goals, assists, minutes, rating
+        case playerId = "player_id"
+        case teamName = "team_name"
+    }
 }
 
 /// Tabella-sor: a verseny aktuális szezonjának lejátszott meccseiből számolva.

@@ -27,12 +27,16 @@ struct OpsModelsTests {
         {"pending_jobs":0,"leased_jobs":0,"quarantined":0,"pending_reviews":0,
          "sources":[],
          "integrity":{"verdict":"OK","duplicate_kickoff_groups":0,
-          "duplicate_fixture_groups":0,"orphan_provenance":0,"active_refs_to_merged":0,
+          "duplicate_fixture_groups":0,"unresolved_duplicate_fixture_groups":0,
+          "orphan_provenance":0,"active_refs_to_merged":0,
+          "active_match_refs_without_match":0,
           "pending_reviews":0,"withheld_gates":0,"failed_jobs":2,"open_breakers":0}}
         """.data(using: .utf8)!
         let status = try APIDecoding.makeDecoder().decode(OpsStatus.self, from: json)
         #expect(status.integrity?.verdict == "OK")
         #expect(status.integrity?.failedJobs == 2)
         #expect(status.integrity?.duplicateFixtureGroups == 0)
+        #expect(status.integrity?.unresolvedDuplicateFixtureGroups == 0)
+        #expect(status.integrity?.activeMatchRefsWithoutMatch == 0)
     }
 }

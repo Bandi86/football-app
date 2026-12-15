@@ -366,15 +366,16 @@ struct OperationsView: View {
             ErrorStateView(message: error.userMessage, retry: { Task { await model.loadIssues() } })
         case .loaded(let response):
             if response.issues.isEmpty {
-                VStack(spacing: 8) {
-                    Image(systemName: "checkmark.circle").foregroundStyle(.secondary)
+                VStack(spacing: AppTheme.Spacing.s) {
+                    Image(systemName: "checkmark.circle").foregroundStyle(AppTheme.tertiaryText)
                     Text(AccessibilityLabels.issuesEmptyTitle)
+                        .font(.appText(13, weight: .semibold))
                         .foregroundStyle(AppTheme.secondaryText)
                     Text(AccessibilityLabels.issuesEmptySubtitle)
                         .font(.appLabel())
                         .foregroundStyle(AppTheme.tertiaryText)
                 }
-                .padding(24)
+                .padding(AppTheme.Spacing.xl)
                 .accessibilityLabel(AccessibilityLabels.issuesEmptyLabel())
                 .accessibilityIdentifier(AccessibilityLabels.issuesEmptyIdentifier)
             } else {
@@ -588,8 +589,10 @@ struct OperationsView: View {
     private func integritySection(_ integrity: OpsIntegrity) -> some View {
         let ok = integrity.verdict == "OK"
         let metrics: [(String, Int)] = [
-            ("Duplikátum", integrity.duplicateFixtureGroups + integrity.duplicateKickoffGroups),
+            ("Duplikátum", integrity.duplicateFixtureGroups + integrity.duplicateKickoffGroups
+                + integrity.unresolvedDuplicateFixtureGroups),
             ("Árva bizonyíték", integrity.orphanProvenance),
+            ("Árva match-ref", integrity.activeMatchRefsWithoutMatch),
             ("Withheld", integrity.withheldGates),
             ("Failed job", integrity.failedJobs),
         ]

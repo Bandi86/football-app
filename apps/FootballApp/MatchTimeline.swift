@@ -156,7 +156,7 @@ struct MatchTimeline: View {
         }
         if let player = incident.playerName, !player.isEmpty { return player }
         if let related = incident.relatedPlayerName, !related.isEmpty { return related }
-        if let detail = incident.detail, !detail.isEmpty { return detail }
+        if let detail = DetailPresentation.incidentDetailText(incident.detail) { return detail }
         return incident.incidentType.isEmpty ? "Esemény" : incident.incidentType
     }
 

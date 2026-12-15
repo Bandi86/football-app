@@ -41,7 +41,7 @@ struct TeamsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let rows):
             if rows.isEmpty {
-                EmptyStateView().frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyStateView(state: .teams).frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 list
             }

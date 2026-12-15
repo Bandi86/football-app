@@ -23,7 +23,7 @@ struct TeamSheet: View {
         VStack(spacing: 0) {
             HStack {
                 Text(name.uppercased())
-                    .font(.system(size: 11, weight: .semibold))
+                    .font(.appLabel(11))
                     .tracking(2)
                     .foregroundStyle(AppTheme.secondaryText)
                     .accessibilityIdentifier("team.detail")
@@ -143,14 +143,8 @@ struct TeamSheet: View {
                 Rectangle().fill(AppTheme.hairline).frame(height: 1)
             }
             if detail.matches.isEmpty {
-                VStack(spacing: 10) {
-                    Image(systemName: "calendar.badge.exclamationmark")
-                        .font(.largeTitle)
-                        .foregroundStyle(AppTheme.secondaryText)
-                    Text("Nincs ellenőrzött meccs a megfigyelt ablakban.")
-                        .foregroundStyle(AppTheme.secondaryText)
-                }
-                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                EmptyStateView(state: .teamMatches)
+                    .frame(maxWidth: .infinity, maxHeight: .infinity)
             } else {
                 MatchListView(
                     leagues: LeagueGroup.fromDay(detail.matches),
@@ -174,10 +168,10 @@ struct TeamSheet: View {
                     .padding(.leading, 6)
                 VStack(alignment: .leading, spacing: 5) {
                     Text(detail.detail.name)
-                        .font(.system(size: 26, weight: .bold))
+                        .font(.appText(26, weight: .bold))
                         .foregroundStyle(AppTheme.primaryText)
                     HStack(spacing: 8) {
-                        Text(country(detail)).font(.system(size: 12))
+                        Text(country(detail)).font(.appText(12, weight: .regular))
                             .foregroundStyle(AppTheme.secondaryText)
                         if detail.detail.gender == "female" {
                             badge("NŐI")
@@ -233,7 +227,7 @@ struct TeamSheet: View {
 
     private func badge(_ text: String) -> some View {
         Text(text)
-            .font(.system(size: 8.5, weight: .bold))
+            .font(.appText(8.5, weight: .bold))
             .tracking(0.8)
             .foregroundStyle(AppTheme.accent)
             .padding(.horizontal, 7)
@@ -244,10 +238,10 @@ struct TeamSheet: View {
     private func formChip(_ label: String, _ value: String) -> some View {
         VStack(spacing: 1) {
             Text(value)
-                .font(.system(size: 13.5, weight: .semibold).monospacedDigit())
+                .font(.appText(13.5, weight: .semibold).monospacedDigit())
                 .foregroundStyle(AppTheme.primaryText)
             Text(label)
-                .font(.system(size: 8, weight: .semibold))
+                .font(.appLabel(8))
                 .tracking(0.7)
                 .foregroundStyle(AppTheme.secondaryText)
         }

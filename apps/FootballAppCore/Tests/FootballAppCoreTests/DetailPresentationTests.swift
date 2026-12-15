@@ -148,6 +148,21 @@ final class DetailPresentationTests: XCTestCase {
         XCTAssertNil(DetailPresentation.sourceLabel("   "))
     }
 
+    /// S279: a nyers esemény-leírás magyarul jelenik meg, az ismeretlen
+    /// forrás-szöveg pedig változatlan marad.
+    func testIncidentDetailTextTranslatesKnownSourceStrings() {
+        XCTAssertEqual(DetailPresentation.incidentDetailText("Goal"), "Gól")
+        XCTAssertEqual(DetailPresentation.incidentDetailText("Own Goal"), "Öngól")
+        XCTAssertEqual(DetailPresentation.incidentDetailText("Yellow Card"), "Sárga lap")
+        XCTAssertEqual(DetailPresentation.incidentDetailText("yellow card"), "Sárga lap")
+        XCTAssertEqual(DetailPresentation.incidentDetailText("Red card"), "Piros lap")
+        XCTAssertEqual(DetailPresentation.incidentDetailText("Substitution"), "Csere")
+        XCTAssertEqual(DetailPresentation.incidentDetailText("Penalty - Missed"), "Kihagyott büntető")
+        XCTAssertEqual(DetailPresentation.incidentDetailText("valami uj"), "valami uj")
+        XCTAssertNil(DetailPresentation.incidentDetailText("  "))
+        XCTAssertNil(DetailPresentation.incidentDetailText(nil))
+    }
+
     /// Törölt meccs góllal: a részletező nem mutathat érvényes pontszámot.
     func testVoidResultStatusesAreNotFinal() {
         XCTAssertTrue(DetailPresentation.resultIsFinal(status: "finished"))

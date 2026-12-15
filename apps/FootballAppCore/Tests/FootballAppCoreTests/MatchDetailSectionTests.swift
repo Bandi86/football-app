@@ -1,0 +1,87 @@
+import XCTest
+@testable import FootballAppCore
+
+final class MatchDetailSectionTests: XCTestCase {
+    func testEverySectionHasStableIdentityAndHungarianEmptyState() {
+        XCTAssertEqual(MatchDetailSection.allCases.count, 9)
+        XCTAssertEqual(MatchDetailSection.allCases.map(\.rawValue), [
+            "overview", "prematch", "events", "h2h", "stats",
+            "lineups", "shots", "odds", "research"
+        ])
+        for section in MatchDetailSection.allCases {
+            XCTAssertFalse(section.title.isEmpty)
+            XCTAssertFalse(section.symbol.isEmpty)
+            XCTAssertFalse(section.emptyStateText.isEmpty)
+            XCTAssertEqual(section.anchorID(prefix: "match.detail"),
+                           "match.detail.anchor.\(section.rawValue)")
+            XCTAssertEqual(section.controlID(prefix: "match.detail"),
+                           "match.detail.section.\(section.rawValue)")
+        }
+        XCTAssertEqual(MatchDetailSection.events.emptyStateText,
+                       AccessibilityLabels.timelineEmptySubtitle)
+    }
+
+    func testSectionIdentitiesAreUnique() {
+        let anchors = Set(MatchDetailSection.allCases.map { $0.anchorID(prefix: "p") })
+        let controls = Set(MatchDetailSection.allCases.map { $0.controlID(prefix: "p") })
+        XCTAssertEqual(anchors.count, MatchDetailSection.allCases.count)
+        XCTAssertEqual(controls.count, MatchDetailSection.allCases.count)
+    }
+
+    // MARK: - Sorrend (S285)
+
+    func testEveryPhaseListsEverySectionExactlyOnce() {
+        for phase in MatchDetailSection.Phase.allCases {
+            let order = MatchDetailSection.ordered(for: phase)
+            XCTAssertEqual(order.count, MatchDetailSection.allCases.count, "\(phase)")
+            XCTAssertEqual(Set(order), Set(MatchDetailSection.allCases), "\(phase)")
+        }
+    }
+
+    func testUpcomingLeadsWithPrematchContext() {
+        let order = MatchDetailSection.ordered(for: .upcoming)
+        XCTAssertEqual(Array(order.prefix(4)), [.overview, .prematch, .h2h, .odds])
+        XCTAssertEqual(order.last, .shots)
+    }
+
+    func testAfterKickoffLeadsWithEventsAndPrematchIsLast() {
+        for phase in [MatchDetailSection.Phase.live, .finished] {
+            let order = MatchDetailSection.ordered(for: phase)
+            XCTAssertEqual(Array(order.prefix(3)), [.overview, .events, .stats], "\(phase)")
+            XCTAssertEqual(order.last, .prematch, "\(phase)")
+        }
+    }
+
+    func testLiveAndFinishedShareTheSameOrder() {
+        XCTAssertEqual(MatchDetailSection.ordered(for: .live),
+                       MatchDetailSection.ordered(for: .finished))
+        XCTAssertNotEqual(MatchDetailSection.ordered(for: .live),
+                          MatchDetailSection.ordered(for: .upcoming))
+    }
+
+    // MARK: - Aktív szekció görgetésnél (S286)
+
+    func testNoMeasurementKeepsTheFirstSection() {
+        XCTAssertEqual(MatchDetailSection.active(in: MatchDetailSection.ordered(for: .finished), tops: [:]), .overview)
+    }
+
+    func testLastSectionPastTheThresholdWins() {
+        let order = MatchDetailSection.ordered(for: .finished)
+        let tops: [MatchDetailSection: CGFloat] = [
+            .overview: -400, .events: -120, .stats: 8, .lineups: 200,
+        ]
+        XCTAssertEqual(MatchDetailSection.active(in: order, tops: tops), .stats)
+    }
+
+    func testMissingMeasurementDoesNotWin() {
+        let order = MatchDetailSection.ordered(for: .finished)
+        let tops: [MatchDetailSection: CGFloat] = [.overview: -50, .stats: 300]
+        XCTAssertEqual(MatchDetailSection.active(in: order, tops: tops), .overview)
+    }
+
+    func testThresholdIsInclusive() {
+        let order = MatchDetailSection.ordered(for: .finished)
+        XCTAssertEqual(MatchDetailSection.active(in: order, tops: [.events: 12]), .events)
+        XCTAssertEqual(MatchDetailSection.active(in: order, tops: [.events: 12.5]), .overview)
+    }
+}

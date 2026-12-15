@@ -48,7 +48,8 @@ struct CompetitionModelsTests {
             "goals_for":3,"goals_against":2,"goal_diff":1,"points":4},
            {"position":2,"team_id":"00000000-0000-0000-0000-0000000000d2","name":"FTC",
             "logo":null,"played":2,"wins":0,"draws":1,"losses":1,
-            "goals_for":2,"goals_against":3,"goal_diff":-1,"points":1}]}
+            "goals_for":2,"goals_against":3,"goal_diff":-1,"points":1}],
+         "players":[]}
         """.data(using: .utf8)!
         let detail = try APIDecoding.makeDecoder().decode(CompetitionDetail.self, from: json)
         #expect(detail.standings?.count == 2)

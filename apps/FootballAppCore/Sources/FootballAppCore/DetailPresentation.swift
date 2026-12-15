@@ -142,6 +142,30 @@ public enum DetailPresentation {
         }
     }
 
+    /// Az esemény forrás-szövegének magyar felirata. A nyers érték az adatban
+    /// változatlan marad; a fordítás csak a megjelenítésben történik, és az
+    /// ismeretlen szöveget változatlanul hagyja (nincs kitalált fordítás).
+    public static func incidentDetailText(_ raw: String?) -> String? {
+        guard let raw = raw?.trimmingCharacters(in: .whitespacesAndNewlines),
+              !raw.isEmpty else { return nil }
+        switch raw.lowercased() {
+        case "goal", "goal - scored": return "Gól"
+        case "own goal": return "Öngól"
+        case "header", "goal - header": return "Fejes"
+        case "goal - volley", "overhead kick": return "Volley"
+        case "direct freekick", "goal - free-kick": return "Szabadrúgás"
+        case "penalty", "penalty - scored": return "Büntető"
+        case "penalty - missed": return "Kihagyott büntető"
+        case "penalty - saved": return "Kivédett büntető"
+        case "penalty - hit woodwork": return "Büntető a kapufán"
+        case "yellow card": return "Sárga lap"
+        case "red card": return "Piros lap"
+        case "substitution": return "Csere"
+        case "var": return "VAR-ellenőrzés"
+        default: return raw
+        }
+    }
+
     /// A kezdés megjelenítése. `date_only` esetén a tárolt idő csak
     /// helyőrző: nem mutatunk hamis órápárt, csak a naptári napot és a
     /// „időpont egyeztetés alatt” jelzést.

@@ -104,10 +104,13 @@ struct LeagueGroup: Identifiable {
                            flag: flag, logo: logo, tier: tier, priority: priority, matches: kept)
     }
 
-    /// Kiemelt kör: a top-5 + NB I/II (priority ≤ 10) versenyei.
+    /// Kiemelt kör: a `priority ≤ 10` versenyek (öt topliga, NB I és a három
+    /// UEFA klubverseny: BL 5, EL 8, UECL 9), valamint a magyar versenyek
+    /// országtól függetlenül (NB I / NB II).
     static func featured(_ groups: [LeagueGroup]) -> [LeagueGroup] {
-        // Kiemelt kör: az öt topliga (prioritás ≤ 10) és a magyar bajnokságok,
-        // utóbbiak prioritástól függetlenül (NB I / NB II).
+        // Kiemelt kör: prioritás ≤ 10 (top-5, NB I, UEFA BL/EL/UECL — a
+        // verseny-szótár adja az 5/8/9-et) és a magyar versenyek prioritástól
+        // függetlenül (NB I / NB II).
         groups.filter { $0.priority <= 10 || $0.countryCode == "HU" }
     }
 

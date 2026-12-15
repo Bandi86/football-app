@@ -50,6 +50,23 @@ public enum AccessibilityLabels {
         }
     }
 
+    /// A részletező fül-sor alatti kompakt kontextus-sáv felolvasása.
+    /// A forduló és az eredmény/idő csak akkor szerepel, ha a sávon is látszik.
+    public static func matchDetailContextLabel(
+        competition: String,
+        country: String?,
+        round: String?,
+        value: String,
+        status: String
+    ) -> String {
+        var parts: [String] = [competition]
+        if let country, !country.isEmpty { parts.append(country) }
+        if let round, !round.isEmpty { parts.append(round) }
+        parts.append(value)
+        parts.append(statusLabel(for: status))
+        return parts.joined(separator: ", ")
+    }
+
     /// Egy meccssor teljes, felolvasható tartalma. A hiányzó eredményt kimondja,
     /// soha nem olvasja fel 0–0-ként.
     public static func matchRowLabel(
@@ -248,7 +265,7 @@ public enum AccessibilityLabels {
             parts.append("másik játékos: \(relatedPlayerName)")
         }
         if let detail, !detail.isEmpty {
-            parts.append(detail)
+            parts.append(DetailPresentation.incidentDetailText(detail) ?? detail)
         }
         if kind == .goal, let scoreAfterHome, let scoreAfterAway {
             parts.append("\(scoreAfterHome) – \(scoreAfterAway)")
