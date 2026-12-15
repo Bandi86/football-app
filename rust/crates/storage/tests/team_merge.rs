@@ -149,6 +149,53 @@ async fn seed(pool: &PgPool) -> Seed {
     .await
     .unwrap();
 
+    // Játékos-spellek: az egyik játékosnál konfliktus a túlélővel, a másiknál
+    // csak az áldozaton lévő egyedi spell (átmozgatandó).
+    let player_conflict = Uuid::now_v7();
+    let player_unique = Uuid::now_v7();
+    for (player, name) in [
+        (player_conflict, "Player Conflict"),
+        (player_unique, "Player Unique"),
+    ] {
+        sqlx::query("INSERT INTO core.entity (id, kind, canonical_name) VALUES ($1,'player',$2)")
+            .bind(player)
+            .bind(name)
+            .execute(pool)
+            .await
+            .unwrap();
+    }
+    for (player, team, valid_from) in [
+        (
+            player_conflict,
+            twins[0],
+            chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+        ),
+        (
+            player_conflict,
+            twins[1],
+            chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+        ),
+        (
+            player_unique,
+            twins[1],
+            chrono::NaiveDate::from_ymd_opt(2026, 7, 1).unwrap(),
+        ),
+    ] {
+        sqlx::query(
+            "INSERT INTO core.player_team_spell
+             (id, player_entity_id, team_entity_id, source_id, valid_from)
+             VALUES ($1,$2,$3,$4,$5)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(player)
+        .bind(team)
+        .bind(source)
+        .bind(valid_from)
+        .execute(pool)
+        .await
+        .unwrap();
+    }
+
     // Tabella: ugyanarra a szezonra mindkettőnél (konfliktus → eldobás).
     for (team, position) in [(survivor_team, 1i16), (duplicate_team, 2i16)] {
         sqlx::query(
@@ -189,6 +236,7 @@ async fn merge_team_moves_children_and_archives_duplicate() {
     assert_eq!(preview.potential_duplicate_matches, 1);
     assert_eq!(preview.aliases, 2);
     assert_eq!(preview.refs, 1);
+    assert_eq!(preview.player_spells, 2);
 
     let report = merge_team(
         &pool,
@@ -204,6 +252,8 @@ async fn merge_team_moves_children_and_archives_duplicate() {
     assert_eq!(report.refs_moved, 1);
     assert_eq!(report.standings_moved, 0);
     assert_eq!(report.standings_dropped, 1);
+    assert_eq!(report.player_spells_moved, 1);
+    assert_eq!(report.player_spells_dropped, 1);
     assert_eq!(report.duplicate_matches, 1);
 
     // A meccsek a túlélő team-re mutatnak; az áldozat team-sor törölve.
@@ -213,6 +263,23 @@ async fn merge_team_moves_children_and_archives_duplicate() {
             .fetch_one(&pool)
             .await
             .unwrap();
+    let spans_on_duplicate: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.player_team_spell WHERE team_entity_id = $1")
+            .bind(seed.duplicate_entity)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(spans_on_duplicate, 0, "az áldozat spellek átkerültek");
+    let spans_on_survivor: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM core.player_team_spell WHERE team_entity_id = $1")
+            .bind(seed.survivor_entity)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        spans_on_survivor, 2,
+        "konfliktus eldobva, egyedi spell átmozgatva"
+    );
     assert_eq!(on_survivor, 2);
     let dup_team_rows: i64 = sqlx::query_scalar("SELECT count(*) FROM core.team WHERE id = $1")
         .bind(seed.duplicate_team)

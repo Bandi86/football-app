@@ -317,3 +317,22 @@
 - [ ] Maradék 49 túlnyomórészt forrás-hibás vagy nemi eltérésű, szándékosan
   nem mozgatott névpár; a spanyol Segunda Federación/Tercera és a forrás
   team-ID nemi konfliktusok továbbra is nyitottak.
+
+
+## Kiegészítés — S13 csapat-merge és játékos-spellek (2026-12-15)
+
+- [x] **Kódjavítás:** az identity_merge::merge_team_impl most a
+  core.player_team_spell sorokat is kezeli (archív payload, konfliktusos
+  spellek eldobása, egyediek átmozgatása a túlélő csapat-entitásra);
+  preview/report + footballctl merge-team kimenet új mutatókkal bővült;
+  team_merge teszt seed és assertions frissítve.
+- [x] **Adatjavítás:** ops.audit_20261215_merged_team_player_spell_fix:
+  30 966 merged-away csapatra mutató spell feldolgozva; 30 887 átmozgatva
+  élő túlélőre; 79 konfliktus eldobva; 0 merged csapatra mutató spell maradt.
+- [x] **Ellenőrzés:** scripts/check.sh exit 0 (db-reset, fmt, clippy -D warnings,
+  teljes workspace teszt --test-threads=1, köztük a frissített team_merge
+  teszt).
+- [x] Dokumentáció: docs/decisions/2026-12-15-csapat-merge-player-spell.md.
+- [ ] Következő döntési pont: a spanyol Segunda Federación forrás-ref
+  szintű csapat-szétválasztása, a forrás team-ID nemi konfliktusok kezelése,
+  valamint a LaLiga 2 / League One / Primera Federación fixture-adathiány.

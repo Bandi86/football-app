@@ -120,6 +120,7 @@ pub struct TeamMergePreview {
     pub refs: i64,
     pub standings: i64,
     pub season_stats: i64,
+    pub player_spells: i64,
     pub assets: i64,
 }
 
@@ -194,6 +195,11 @@ pub async fn merge_team_preview(
         dup_team,
     )
     .await?;
+    let player_spells = count1(
+        "SELECT count(*) FROM core.player_team_spell WHERE team_entity_id = $1",
+        duplicate_entity,
+    )
+    .await?;
     let assets = count1(
         "SELECT count(*) FROM ops.asset WHERE entity_kind = 'team' AND entity_id = $1",
         dup_team,
@@ -209,6 +215,7 @@ pub async fn merge_team_preview(
         refs,
         standings,
         season_stats,
+        player_spells,
         assets,
     })
 }
@@ -223,6 +230,8 @@ pub struct TeamMergeReport {
     pub standings_dropped: u64,
     pub season_stats_moved: u64,
     pub season_stats_dropped: u64,
+    pub player_spells_moved: u64,
+    pub player_spells_dropped: u64,
     pub assets_moved: u64,
     pub assets_dropped: u64,
     pub duplicate_matches: i64,
@@ -324,6 +333,9 @@ async fn merge_team_impl(
             'season_stats',  (SELECT COALESCE(jsonb_agg(to_jsonb(x)), '[]'::jsonb)
                                 FROM fact.season_team_stats x
                                WHERE x.team_id = (SELECT id FROM core.team WHERE entity_id = $3)),
+            'player_spells', (SELECT COALESCE(jsonb_agg(to_jsonb(p)), '[]'::jsonb)
+                                FROM core.player_team_spell p
+                               WHERE p.team_entity_id = $3),
             'assets',        (SELECT COALESCE(jsonb_agg(to_jsonb(a)), '[]'::jsonb)
                                 FROM ops.asset a
                                WHERE a.entity_kind = 'team'
@@ -393,6 +405,35 @@ async fn merge_team_impl(
             .execute(&mut *tx)
             .await?
             .rows_affected();
+
+    // 4b. Játékos-csapat spell-ek: az áldozat entitás azonos (player, source,
+    //     valid_from) kulcsú spelljei eldobandók, ha a túlélőnél már léteznek;
+    //     a többiek a túlélő entitásra kerülnek. (A spell team_entity_id-je
+    //     entitás-ID, nem team-sor ID.)
+    let player_spells_dropped = sqlx::query(
+        "DELETE FROM core.player_team_spell d
+          WHERE d.team_entity_id = $2
+            AND EXISTS (SELECT 1 FROM core.player_team_spell s
+                         WHERE s.team_entity_id = $1
+                           AND s.player_entity_id = d.player_entity_id
+                           AND s.source_id = d.source_id
+                           AND s.valid_from = d.valid_from)",
+    )
+    .bind(survivor_entity)
+    .bind(duplicate_entity)
+    .execute(&mut *tx)
+    .await
+    .context("játékos-spell konfliktusok eldobása")
+    .map(|r| r.rows_affected())?;
+    let player_spells_moved = sqlx::query(
+        "UPDATE core.player_team_spell SET team_entity_id = $1 WHERE team_entity_id = $2",
+    )
+    .bind(survivor_entity)
+    .bind(duplicate_entity)
+    .execute(&mut *tx)
+    .await
+    .context("játékos-spelletek átmozgatása")?
+    .rows_affected();
 
     // 5. Assetek (entity_id itt a team id): azonos (kind,url) párok eldobása.
     let assets_dropped = sqlx::query(
@@ -502,6 +543,8 @@ async fn merge_team_impl(
         standings_dropped,
         season_stats_moved,
         season_stats_dropped,
+        player_spells_moved,
+        player_spells_dropped,
         assets_moved,
         assets_dropped,
         duplicate_matches,

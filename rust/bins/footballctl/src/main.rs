@@ -2839,7 +2839,7 @@ async fn identity_command(pool: &sqlx::PgPool, action: IdentityAction) -> Result
             let preview =
                 identity_merge::merge_team_preview(pool, to, from, via_alias.is_none()).await?;
             println!(
-                "merge: {} ← {} | meccsek: {} | lehetséges duplikált meccs: {} | alias: {} | ref: {} | tabella: {} | szezon-stat: {} | asset: {}",
+                "merge: {} ← {} | meccsek: {} | lehetséges duplikált meccs: {} | alias: {} | ref: {} | tabella: {} | szezon-stat: {} | játékos-spell: {} | asset: {}",
                 preview.survivor_name,
                 preview.duplicate_name,
                 preview.matches_moved,
@@ -2848,6 +2848,7 @@ async fn identity_command(pool: &sqlx::PgPool, action: IdentityAction) -> Result
                 preview.refs,
                 preview.standings,
                 preview.season_stats,
+                preview.player_spells,
                 preview.assets
             );
             if !apply {
@@ -2861,7 +2862,7 @@ async fn identity_command(pool: &sqlx::PgPool, action: IdentityAction) -> Result
                 None => identity_merge::merge_team(pool, to, from, &note).await?,
             };
             println!(
-                "merge kész: meccsek {} | alias {} (eldobva {}) | ref {} | tabella {} (eldobva {}) | szezon-stat {} (eldobva {}) | asset {} (eldobva {}) | merge utáni duplikált meccsek: {}",
+                "merge kész: meccsek {} | alias {} (eldobva {}) | ref {} | tabella {} (eldobva {}) | szezon-stat {} (eldobva {}) | játékos-spell {} (eldobva {}) | asset {} (eldobva {}) | merge utáni duplikált meccsek: {}",
                 report.matches_moved,
                 report.aliases_moved,
                 report.aliases_dropped,
@@ -2870,6 +2871,8 @@ async fn identity_command(pool: &sqlx::PgPool, action: IdentityAction) -> Result
                 report.standings_dropped,
                 report.season_stats_moved,
                 report.season_stats_dropped,
+                report.player_spells_moved,
+                report.player_spells_dropped,
                 report.assets_moved,
                 report.assets_dropped,
                 report.duplicate_matches
