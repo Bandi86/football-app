@@ -87,3 +87,23 @@
 - **Futtatott ellenőrzések:** `check-foundation.sh` exit 0; `check.sh` exit 0;
   `check-swift.sh` 199/199; app unit 136/136; temp daemon: `/v1/day/2026-12-15`
   → `next_refresh_at=2026-12-15T12:00:00Z`, 69 meccs; `/openapi.json` → 41 path.
+
+## Kiegészítés — S5 adatrendezés (2026-12-15)
+
+- [x] **36 feloldatlan cross-source duplikátum (2015-08-21…2015-09-20).**
+  - Dry-run: `footballctl duplicates-resolve --from 2015-08-01 --to 2015-09-30`
+    → 36 jelölt, mind a 2015-ös ablakban.
+  - Apply: ugyanaz `--apply`-val → **36 csoport, 36 sor canceledre állítva**
+    (`duplicate_placeholder=true`, `ops.audit_event` action
+    `duplicate_fixture_cancel`).
+- [x] **Ellenőrzés:** UTC-nap szerinti cross-source duplikátum-csoportok száma
+  **36 → 0**; `footballctl integrity` → **OK — de ADATHIÁNY**, 0 cross-source
+  duplikátum, 0 duplikált kickoff/fixture, 249 lejárt scheduled, 3 572 S317
+  hold, 12 függő review, 2 749 withheld gate, 971 azonos-napos jelzés
+  (a korábbi 1 007-ből a canceled helyőrzők kikerültek).
+  A teljes riport debug binárissal 42,5 s volt; a lassúság már csak a
+  teljes történeti fuzzy same-day kereséséé (az ops státusz nem futtatja).
+- Megjegyzés: a 2015-ös soroknál a vesztesek között 32 már
+  `duplicate_placeholder=true` volt, 4 nem; mind a determinisztikus
+  eredmény > ország > UUID szabály szerint veszített, az audit események
+  tartalmazzák a győztest és a szabályt.

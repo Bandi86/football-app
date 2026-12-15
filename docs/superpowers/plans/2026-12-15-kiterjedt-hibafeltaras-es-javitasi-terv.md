@@ -393,3 +393,8 @@ tisztázni kell.
 - **S4 részben kész:** OpenAPI 41 path (model + kittibot végpontok), belső
   hibaüzenet-szivárgás megszüntetése a model/kittibot handlerekben. Az issues
   lapozása és a SWIFT hibaállapotok még nyitottak.
+
+- **S5 kész (36 duplikátum):** a 2015-08-21…09-20 közötti 36 cross-source
+  csoport auditáltan canceledre került; az integritás hard hibái 0-k, a
+  verdikt **OK — de ADATHIÁNY**. Az S6 (249 lejárt scheduled/elavult live),
+  S7 (742 canceled+result / 1007→971 same-day triage) adatdöntéseket igényel.
