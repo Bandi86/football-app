@@ -128,3 +128,75 @@ nem hasonlítható); a 27 kiválasztott lábon a záró oddsot csak 1/23 érte e
 `no_bet` státusza helyes, és a következő lépés nem küszöb- vagy tét-hangolás, hanem a
 modell adat-/jellemzőminősége (a Dixon–Coles paraméterezés és a hiányzó pre-match jelek).
 
+
+## 7. További mérések és javítások (2026-12-15, folytatás)
+
+### 7.1 Mérés: a modell kalibráltsága és a piac alatti helyzete
+Záró fair p-hoz mérve (1X2 n=5502, OU n=3128, `dixon-coles-eb-v1`):
+- 1X2: nyers modell Brier **0.2143**, a bot kalibrálása (**0.2135**) alig javít,
+  a piac fair **0.1919**.
+- OU: nyers **0.2456**, kalibrált **0.2419**, piac fair **0.2334**.
+- A kalibrációs tábla szerint a modell a magas p-sávban (0.5<) túlbecsül
+  (0.5–0.6: 46.8% tény vs 54.3% modell), az alacsonyban alulbecsül.
+  A blend-keresés (w_model 0…1, 0.1 lépés) 1X2-nél ~0.1-es modellsúlyt
+  hozna ki jónak — azaz a piac majdnem mindent visz.
+
+### 7.2 Mérés: fair-edge backtest minden sávban negatív
+`MIN_EDGE` mellett a tan/valid split (fair p-hoz mérve) minden sávban
+negatív ROI-t ad (valid −23.8% … −35.6%), a kiválasztott 27 lábon a záró
+fair-t csak 1/23 érte el. A `no_bet` tehát nem a küszöb hibája.
+
+### 7.3 Mérés: nyitó oddsok, mint időben használható ár
+Opening quote-okkal (a napkorai döntéshez ez az egyetlen időben elérhető ár):
+1X2 + OU, 430 láb, flat **ROI −14.6%**; odds-sávok szerint −10% … −31%.
+A nyitó ár a záróhoz képest gyengébb, nem javítja a döntést.
+
+### 7.4 Mérés: bajnokság-scoped bázis (verseny-ligaátlag)
+Heti cutoffos, súlyozott újraszámolás; a verseny saját bázisa + K=4 shrunk
+csapat-erő. Brier 1X2: globális **0.2075** vs scoped **0.2081** (n≈3600),
+OU-ban sem jobb. **Nem épül be** — a ligánkénti bontás nem javít.
+
+### 7.5 Mérés: xG-alapú illesztés
+Ugyanaz az empirical-Bayes képlet xG-vel (nem góllal), 2026-11-01..11-30,
+n=579 meccs, 1X2:
+- gól-modell **Brier 0.2106**
+- xG-modell **0.2069** (javulás −0.0037)
+- piac **0.1966**
+A javulás valós de kis minta és az xG-lefedettség 40% alatti. **Nem épül
+be addig**, amíg az xG-betöltés nincs napi szinten lefedve.
+
+### 7.6 Az xG-lefedettség állapota (blokk)
+- `understat` forrás: utolsó meccs **2026-05-24**, nincs jelen.
+- `research` forrás: xG-os sorok 5610 (nov), 608 (dec), de a **kickoff**
+  szerint az utolsó xG-os meccs **2026-11-30** — decemberben 985 sor, 0 xG.
+- `footballdata` xG: 0 sor (a `home_xg: null` van a kódban).
+- A research-envelope-ban nincs xG mező (`xg`, `xG`, `expected_goals`
+  keresésre 0 találat), tehát a forrás nem is szállítja.
+Teendő: xG-szállító (Understat/FootyStats/API-Football) bekötése vagy a
+napi gyűjtő bővítése; addig az xG-javítás nem él.
+
+### 7.7 Javítás: a napi jelöltpool csak jövőbeli meccs
+`fetch_candidates` nem szűrt `kickoff_at > now()`-ra: 12-15-én 131 jelöltből
+10 már elkezdődött (Adelaide 09:30, Chanmari 11:30), 12-03-án egy láb
+(Gornik Leczna 12:00) a 16:22-es generate előtt indult.
+`only_future` paraméter: napi `generate` true, `replay` false.
+12-15: 131 → 121 jelölt, `no_bet` maradt.
+
+### 7.8 Javítás: replay a valós drawdownnal
+A `replay` `config_for(portfolio, 0, 0)`-t hívott, ezért a csökkentő ágak
+sosem léptek be. Most a ledgerből olvas (előző napi closing, drawdown).
+Mérés 12-04..12-09: 12-07 `stored=1/0` → `replay=1/836.84`, többi nap
+változatlan.
+
+### 7.9 Nyitott megfigyelés: záró oddsok időbélyege
+A `fact.odds_snapshot` **egy sor** (match, source) — a záró quote-ok
+snapshotja tipikusan kickoff **után** íródik (12-13-i meccs closing ára
+12-14 07:37-kor). A 12-15-ös mérésig nincs rá bizonyíték, hogy ez az árat
+is megváltoztatja (Sarıyer 2.24 és Reggiana 2.05 ugyanaz, mint a tárolt
+láb-odds), de a `captured_at` kickoff előtti ellenőrzése a closing mérésnél
+indokolt. Ez nyitott kérdés, **nem javított**.
+
+### 7.10 Nyitott megfigyelés: `ledger` szakadás
+12-09: 3857.96 → 12-13: **10000.00**, `kittybot-2026-12-13.reset-v2`
+szabállyal — ez szándékos reset (a régi kísérlet lezárása, új 10 000-ról),
+nem hiba; a napi riportban a reset jelölendő.
