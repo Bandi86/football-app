@@ -31,7 +31,7 @@ final class ModelModelsTests: XCTestCase {
           "top1_hits":162,"wilson_low":0.470,"wilson_high":0.573,"log_loss":0.488,
           "verdict":"beats_baseline_and_market"},
          {"market":"btts","sample_size":280,"brier":0.199,"brier_baseline":0.198,
-          "brier_market":0.197,"difference":0.001,"ci_low":-0.012,"ci_high":0.014,
+          "brier_market":null,"difference":0.001,"ci_low":-0.012,"ci_high":0.014,
           "top1_hits":140,"wilson_low":0.445,"wilson_high":0.554,"log_loss":0.560,
           "verdict":"no_skill"},
          {"market":"htft","sample_size":90,"brier":0.244,"brier_baseline":0.210,
@@ -51,6 +51,8 @@ final class ModelModelsTests: XCTestCase {
         XCTAssertEqual(rows[0].verdict, "beats_baseline_loses_to_market")
         XCTAssertEqual(rows[1].verdict, "beats_baseline_and_market")
         XCTAssertEqual(rows[2].verdict, "no_skill")
+        XCTAssertNil(rows[2].brierMarket)
+        XCTAssertEqual(rows[0].brierMarket ?? 0, 0.192, accuracy: 1e-9)
         XCTAssertEqual(rows[3].verdict, "worse_than_baseline")
     }
 

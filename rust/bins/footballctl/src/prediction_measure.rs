@@ -103,10 +103,13 @@ async fn report_and_store(
     let n = acc.paired.len();
     let brier = acc.brier_sum / n as f64;
     let baseline = acc.baseline_sum / n as f64;
+    // A piac-Brier csak akkor értelmes, ha van piaci minta. Ha nincs (OU/BTTS
+    // záró odds hiányában), NULL marad — a modell saját Brier-jével kitölteni
+    // hamis một (2026-12-15: 157/235 sor bitre azonos volt).
     let market_brier = if acc.market_count > 0 {
-        acc.market_sum / acc.market_count as f64
+        Some(acc.market_sum / acc.market_count as f64)
     } else {
-        brier
+        None
     };
     let log_loss = acc.log_loss_sum / n as f64;
     let bootstrap = metrics::cluster_bootstrap_difference(&acc.paired, 2000, 42)
@@ -126,10 +129,13 @@ async fn report_and_store(
     let inputs_hash = hex::encode(Sha256::digest(serde_json::to_vec(&report)?));
     println!(
         "Mérés [{from} – {to}] modell={model_version} piac={market}\n\
-         minta={n} (kiszűrve: {})  Brier={brier:.4}  bázis={baseline:.4}  piac={market_brier:.4}\n\
+         minta={n} (kiszűrve: {})  Brier={brier:.4}  bázis={baseline:.4}  piac={}\n\
          különbség={:.4}  bootstrap CI=[{:.4}, {:.4}]  log-loss={log_loss:.4}\n\
          top-1={}/{n}  Wilson CI=[{wilson_low:.4}, {wilson_high:.4}]  hash={inputs_hash}",
         acc.excluded,
+        market_brier
+            .map(|m| format!("{m:.4}"))
+            .unwrap_or_else(|| "nincs piaci minta".into()),
         brier - baseline,
         bootstrap.ci_low,
         bootstrap.ci_high,

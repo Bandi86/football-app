@@ -21,6 +21,7 @@ struct CandidateRow {
     line: f64,
     odds: f64,
     probability: f64,
+    fair_probability: Option<f64>,
     model_version: String,
     source_code: String,
     source_record_key: String,
@@ -70,6 +71,14 @@ pub async fn fetch_candidates(
                m.id AS match_id, ht.name AS home, aw.name AS away,
                p.market, p.outcome, p.line::double precision AS line,
                q.price::double precision AS odds, p.probability,
+               (SELECT (1.0 / q.price) / NULLIF(sum(1.0 / qq.price), 0)
+                  FROM fact.odds_quote qq
+                 WHERE qq.match_id = q.match_id AND qq.market = q.market
+                   AND qq.line = q.line AND qq.source_id = q.source_id
+                   AND qq.bookmaker = q.bookmaker AND qq.phase = q.phase
+                HAVING count(DISTINCT qq.outcome) >=
+                       CASE WHEN q.market = '1x2' THEN 3 ELSE 2 END
+               )::double precision AS fair_probability,
                p.model_version, s.code AS source_code, o.source_record_key,
                o.observed_at,
                (SELECT count(DISTINCT q2.source_id) FROM fact.odds_quote q2
@@ -118,6 +127,7 @@ pub async fn fetch_candidates(
             line: r.line,
             odds: r.odds,
             probability: r.probability,
+            fair_probability: r.fair_probability.unwrap_or(0.0),
             model_version: r.model_version,
             source_url: source_url(&r.source_code, &r.source_record_key),
             source_code: r.source_code,

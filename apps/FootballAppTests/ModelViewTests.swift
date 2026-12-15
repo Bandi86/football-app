@@ -10,6 +10,7 @@ final class ModelViewTests: XCTestCase {
         XCTAssertEqual(ModelView.verdictLabel("beats_baseline_loses_to_market"), "Jobb bázisnál, gyengébb piacnál")
         XCTAssertEqual(ModelView.verdictLabel("no_skill"), "Nincs kimutatható előny")
         XCTAssertEqual(ModelView.verdictLabel("worse_than_baseline"), "Rosszabb a bázisnál")
+        XCTAssertEqual(ModelView.verdictLabel("no_market_baseline"), "Nincs piaci minta")
         XCTAssertEqual(ModelView.verdictLabel("custom"), "custom")
     }
 

@@ -221,7 +221,7 @@ struct ModelView: View {
                             .foregroundStyle(Self.verdictTint(row.verdict))
                             .accessibilityIdentifier("\(ModelAX.marketVerdict).\(index)")
                     }
-                    Text("Brier \(Self.num(row.brier)) · bázis \(Self.num(row.brierBaseline)) · piac \(Self.num(row.brierMarket)) · minták \(row.sampleSize)")
+                    Text("Brier \(Self.num(row.brier)) · bázis \(Self.num(row.brierBaseline)) · piac \(row.brierMarket.map { Self.num($0) } ?? "nincs minta") · minták \(row.sampleSize)")
                         .font(.system(size: 11))
                         .foregroundStyle(AppTheme.secondaryText)
                     Text("Különbség \(Self.signed(row.difference)) (CI \(Self.num(row.ciLow)) … \(Self.num(row.ciHigh))) · log loss \(Self.num(row.logLoss))")
@@ -234,7 +234,7 @@ struct ModelView: View {
                 .padding(10)
                 .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 8))
                 .accessibilityElement(children: .combine)
-                .accessibilityLabel("\(row.market), Brier \(Self.num(row.brier)), bázis \(Self.num(row.brierBaseline)), piac \(Self.num(row.brierMarket)), különbség \(Self.signed(row.difference)), megbízhatósági intervallum \(Self.num(row.ciLow))-tól \(Self.num(row.ciHigh))-ig, top-1 találat \(row.top1Hits), Wilson \(Self.percent(row.wilsonLow))-tól \(Self.percent(row.wilsonHigh))-ig, \(Self.verdictLabel(row.verdict))")
+                .accessibilityLabel("\(row.market), Brier \(Self.num(row.brier)), bázis \(Self.num(row.brierBaseline)), piac \(row.brierMarket.map { Self.num($0) } ?? "nincs minta"), különbség \(Self.signed(row.difference)), megbízhatósági intervallum \(Self.num(row.ciLow))-tól \(Self.num(row.ciHigh))-ig, top-1 találat \(row.top1Hits), Wilson \(Self.percent(row.wilsonLow))-tól \(Self.percent(row.wilsonHigh))-ig, \(Self.verdictLabel(row.verdict))")
                 .accessibilityIdentifier("\(ModelAX.marketRow).\(index)")
             }
         }
@@ -385,6 +385,7 @@ struct ModelView: View {
         case "beats_baseline_loses_to_market": return "Jobb bázisnál, gyengébb piacnál"
         case "no_skill": return "Nincs kimutatható előny"
         case "worse_than_baseline": return "Rosszabb a bázisnál"
+        case "no_market_baseline": return "Nincs piaci minta"
         default: return verdict
         }
     }

@@ -23,7 +23,7 @@ public struct ModelMarketDTO: Codable, Equatable, Sendable {
     public let sampleSize: Int
     public let brier: Double
     public let brierBaseline: Double
-    public let brierMarket: Double
+    public let brierMarket: Double?
     public let difference: Double
     public let ciLow: Double
     public let ciHigh: Double

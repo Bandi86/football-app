@@ -33,7 +33,7 @@ pub struct ModelMarket {
     pub sample_size: i32,
     pub brier: f64,
     pub brier_baseline: f64,
-    pub brier_market: f64,
+    pub brier_market: Option<f64>,
     pub difference: f64,
     pub ci_low: f64,
     pub ci_high: f64,
@@ -254,15 +254,20 @@ pub async fn markets(
     let mut out = Vec::new();
     for r in rows {
         let base_beaten = r.difference < 0.0 && r.ci_high < 0.0;
-        let market_beaten = r.brier_market.map(|m| r.brier < m).unwrap_or(false);
         let verdict = if r.difference >= 0.0 {
             "worse_than_baseline"
         } else if !base_beaten {
             "no_skill"
-        } else if market_beaten {
-            "beats_baseline_and_market"
+        } else if let Some(m) = r.brier_market {
+            if r.brier < m {
+                "beats_baseline_and_market"
+            } else {
+                "beats_baseline_loses_to_market"
+            }
         } else {
-            "beats_baseline_loses_to_market"
+            // Nincs piaci minta erre a piacra (OU/BTTS záró odds hiányában):
+            // a modellt nem önmagával hasonlítjuk össze — nincs verdikt.
+            "no_market_baseline"
         }
         .to_string();
         out.push(ModelMarket {
@@ -270,7 +275,7 @@ pub async fn markets(
             sample_size: r.sample_size,
             brier: r.brier,
             brier_baseline: r.brier_baseline,
-            brier_market: r.brier_market.unwrap_or(r.brier),
+            brier_market: r.brier_market,
             difference: r.difference,
             ci_low: r.ci_low,
             ci_high: r.ci_high,

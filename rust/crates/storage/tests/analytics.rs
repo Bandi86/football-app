@@ -13,7 +13,7 @@ fn measurement(hash: &str) -> NewMeasurement {
         sample_size: 10,
         brier: 0.20,
         brier_baseline: 0.22,
-        brier_market: 0.20,
+        brier_market: Some(0.20),
         difference: -0.02,
         ci_low: -0.04,
         ci_high: 0.01,

@@ -14,6 +14,10 @@ pub struct Candidate {
     pub line: f64,
     pub odds: f64,
     pub probability: f64,
+    /// A piac devigolt (margin nélküli) valószínűsége erre a kimenetelre.
+    /// A záró/legfrissebb quote-okból számolva; hiányában a `1/odds` a
+    /// visszaesés, mert akkor nincs jobb piaci becslés.
+    pub fair_probability: f64,
     pub model_version: String,
     pub source_code: String,
     pub source_record_key: String,
@@ -29,14 +33,21 @@ impl Candidate {
         crate::math::calibrated_probability(&self.market, self.probability)
     }
 
-    /// `p_kalibrált - 1/odds`: a kalibrált modell-érték a piaci implicit felett.
-    /// A Kelly-tét és a láb-kiválasztás kalibrált p-t használ; a
-    /// piaci-egyetértés önmagában NEM kapu (mért ROI -0,0858).
+    /// `p_kalibrált - piaci fair p`: a kalibrált modell-érték a devigolt
+    /// (margin nélküli) piaci valószínűség felett. A nyers `1/odds` a
+    /// bukméker marginját is tartalmazza (1X2 ≈ 9–11%), ezért a fair p-hoz
+    /// kell mérni; ha a fair p nem ismert, `1/odds` a visszaesés.
+    /// A Kelly-tét a kalibrált p-t használja, az edge csak a küszöb/rangsor.
     pub fn edge(&self) -> f64 {
         if self.odds <= 1.0 {
             return f64::NEG_INFINITY;
         }
-        self.calibrated_probability() - 1.0 / self.odds
+        let fair = if (0.0..=1.0).contains(&self.fair_probability) && self.fair_probability > 0.0 {
+            self.fair_probability
+        } else {
+            1.0 / self.odds
+        };
+        self.calibrated_probability() - fair
     }
 }
 

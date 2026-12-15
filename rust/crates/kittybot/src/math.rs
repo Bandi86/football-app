@@ -1,12 +1,17 @@
 use crate::model::{Candidate, PickLeg, PickSlip, SettlementLeg};
 
-pub const RULE_VERSION: &str = "kittybot-2026-12-03.2";
+pub const RULE_VERSION: &str = "kittybot-2026-12-15.1";
 /// Kalibrált edge küszöb. 2026-12-03: 0.05 mellett a 34 lábból egyetlen
 /// 2-lábas kombináció sem fért az 3.00–5.00 odds-sávba (0 szelvény), míg
 /// 0.03 mellett 4 kombináció jön létre (legjobb edge 0.126, odds 4.35).
-/// A mérési biztonsági kapu (Brier) és a kombinált 0.5×MIN_EDGE küszöb
-/// változatlan — ez csak a lábszintű engedélyt állítja vissza a mért szintre.
-pub const MIN_EDGE: f64 = 0.03;
+/// 2026-12-15: az edge mostantól a devigolt fair p-hoz mérődik (a nyers
+/// 1/odds a bukméker marginját is tartalmazza, 1X2 ≈ 9–11%). A régi 0.03
+/// nyers küszöb mellett a fair edge ~4.5 százalékponttal több jelet engedett
+/// (12-15: 49 vs 32 meccs) — a küszöböt ezért 0.06-ra emeltük, ami a mért
+/// countsot visszaadja a régi szintre (12-13: 163 vs 158, 12-14: 36 vs 36,
+/// 12-15: 32 vs 32). Nem lazább szabály, hanem ugyanaz a szigor a fair
+/// mértékegységben.
+pub const MIN_EDGE: f64 = 0.06;
 pub const MIN_ODDS: f64 = 1.30;
 pub const MAX_ODDS: f64 = 5.00;
 pub const MIN_COMBINED_ODDS: f64 = 3.00;
@@ -806,6 +811,10 @@ mod tests {
             line: 0.0,
             odds,
             probability: p,
+            // A teszt-helper visszaesése a `1/odds`-ra: a régi tesztek így
+            // a nyers implied-hez mért edge-et várják. A fair-edge külön
+            // tesztben (fair_edge_uses_de_vig_probability_and_falls_back_to_implied).
+            fair_probability: 0.0,
             model_version: "test".into(),
             source_code: "research".into(),
             source_record_key: format!("fm:{m}"),
@@ -1123,6 +1132,25 @@ mod tests {
         let ok = apply_measurement_safety_gate(base, 0.19, 0.21);
         assert_eq!(ok.max_slips, base.max_slips);
         assert!((ok.stake_multiplier - base.stake_multiplier).abs() < 1e-9);
+    }
+
+    #[test]
+    fn fair_edge_uses_de_vig_probability_and_falls_back_to_implied() {
+        // 2026-12-15: az edge eddig a nyers 1/odds-hoz volt mérve, ami a
+        // bukméker marginját is tartalmazza. A fair p a devigolt érték.
+        let mut c = cand(90, "1x2", "home", 2.00, 0.60);
+        c.fair_probability = 0.45;
+        let with_fair = c.edge();
+        let raw = c.calibrated_probability() - 0.5;
+        assert!(with_fair > raw + 0.049, "fair={with_fair}, raw={raw}");
+        // Ha nincs fair p (0.0), a visszaesés a nyers implied:
+        let mut fallback = cand(91, "1x2", "home", 2.00, 0.60);
+        fallback.fair_probability = 0.0;
+        assert!((fallback.edge() - raw).abs() < 1e-9);
+        // Kétszámjegyű margin nélkül a fair edge nem ugorhat:
+        let mut fair_eq = cand(92, "1x2", "home", 2.00, 0.60);
+        fair_eq.fair_probability = 1.0 / 2.0;
+        assert!((fair_eq.edge() - raw).abs() < 1e-9);
     }
 
     #[test]
