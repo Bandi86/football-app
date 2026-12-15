@@ -918,3 +918,117 @@ async fn null_country_alias_does_not_cross_country_when_country_is_known() {
     assert_eq!(resolved.matched_by, CompetitionMatch::Alias);
     assert_ne!(resolved.competition_id, serie_a.competition_id);
 }
+
+/// 2026-12-15: több versenyre mutató azonos reviewed alias nem választhat
+/// találomra a legtöbb meccses versenyt; a kanonikus név pontos egyezése nyer.
+#[tokio::test]
+async fn ambiguous_alias_does_not_shadow_canonical_competition() {
+    let pool = test_pool().await;
+    let country = seed_country(&pool, "ES", "Spain").await;
+    let source = seed_source(&pool, "test-comp-ambiguous").await;
+    let make = |name: &'static str| {
+        let pool = pool.clone();
+        async move {
+            let entity = Uuid::now_v7();
+            let comp = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO core.entity (id, kind, canonical_name) VALUES ($1,'competition',$2)",
+            )
+            .bind(entity)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query("INSERT INTO core.competition (id, entity_id, country_id, name) VALUES ($1,$2,$3,$4)")
+                .bind(comp)
+                .bind(entity)
+                .bind(country)
+                .bind(name)
+                .execute(&pool)
+                .await
+                .unwrap();
+            (comp, entity)
+        }
+    };
+    let (laliga, laliga_entity) = make("La Liga").await;
+    let (primera_fed, primera_entity) = make("Primera Federación").await;
+    // Ugyanaz az alias+ország rosszul ráíródott a La Ligára is, ráadásul a
+    // La Ligának több meccse van — az új lookup már nem választhatja azt.
+    for (entity, alias) in [
+        (primera_entity, "Primera Federación"),
+        (laliga_entity, "Primera Federación"),
+    ] {
+        sqlx::query(
+            "INSERT INTO identity.alias
+               (id, entity_id, alias, lang, country_code, status, method)
+             VALUES ($1,$2,$3,'und','ES','reviewed','import')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(entity)
+        .bind(alias)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO core.season (id, competition_id, label) VALUES ($1,$2,'2026/27'),
+                ($3,$4,'2026/27')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(laliga)
+    .bind(Uuid::now_v7())
+    .bind(primera_fed)
+    .execute(&pool)
+    .await
+    .unwrap();
+    // Adjunk a La Ligának egy meccset, hogy nagyobb legyen a meccsszáma.
+    let season: Uuid = sqlx::query_scalar("SELECT id FROM core.season WHERE competition_id=$1")
+        .bind(laliga)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let (team_a, team_b) = (Uuid::now_v7(), Uuid::now_v7());
+    for (team, name) in [(team_a, "Team A"), (team_b, "Team B")] {
+        sqlx::query("INSERT INTO core.entity (id, kind, canonical_name) VALUES ($1,'team',$2)")
+            .bind(team)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+        sqlx::query(
+            "INSERT INTO core.team (id, entity_id, country_id, name, gender, age_group, branch)
+             VALUES ($1,$1,$2,$3,'male','senior','senior')",
+        )
+        .bind(team)
+        .bind(country)
+        .bind(name)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    sqlx::query(
+        "INSERT INTO core.match
+           (id, competition_id, season_id, home_team_id, away_team_id, kickoff_at,
+            competition_timezone, status, kickoff_precision)
+         VALUES ($1,$2,$3,$4,$5,now(),'UTC','finished','exact')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(laliga)
+    .bind(season)
+    .bind(team_a)
+    .bind(team_b)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let mut conn = pool.acquire().await.unwrap();
+    let resolved = find_or_create_competition(
+        &mut conn,
+        &input("Primera Federación", Some(country), Some(source), None),
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.competition_id, primera_fed);
+    assert_eq!(resolved.matched_by, CompetitionMatch::CanonicalName);
+    assert!(!resolved.created);
+}

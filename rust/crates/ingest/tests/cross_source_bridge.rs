@@ -1016,3 +1016,115 @@ async fn different_espn_id_does_not_bridge() {
     );
     assert_eq!(count(&pool, "SELECT count(*) FROM core.match").await, 2);
 }
+
+/// S331 regresszió (2026-12-10-es mérés): ha egy nap egy már létező verseny
+/// meccsét híd révén egy másik verseny meccséhez köti, a híd versenye nem
+/// szivároghat át a nap többi, új meccsére. Korábban a cikluson kívüli
+/// competition_id/season_id mutálódott, ezért egy Liga 3 import új meccsei
+/// Primeira Liga / más csoportok alá íródtak.
+#[tokio::test]
+async fn bridge_does_not_bleed_competition_into_following_new_matches() {
+    let pool = test_pool().await;
+    seed_source(&pool, "sa").await;
+    seed_source(&pool, "sb").await;
+
+    let t0 = Utc.with_ymd_and_hms(2026, 12, 10, 18, 0, 0).unwrap();
+
+    // A verseny: létező, saját meccsel a t0 időpontban.
+    let day_a = sv_day(
+        "sa",
+        "Liga A",
+        Some("sa:compA"),
+        &[("h1", "Equipo Uno"), ("a1", "Equipo Dos")],
+        "h1",
+        "a1",
+        t0,
+    );
+    let first = Canonicalizer::materialize(&pool, &day_a).await.unwrap();
+    let match_a = first.matches[0].match_id;
+    let comp_a: Uuid = sqlx::query_scalar("SELECT competition_id FROM core.match WHERE id=$1")
+        .bind(match_a)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // B verseny: előbb létrejön egy saját, távoli meccsel, hogy a következő
+    // napon már létező versenyként oldódjon fel (ne lehessen beolvasztani).
+    let day_b1 = sv_day(
+        "sb",
+        "Liga B",
+        Some("sb:compB"),
+        &[("hb1", "Equipo Tres"), ("ab1", "Equipo Cuatro")],
+        "hb1",
+        "ab1",
+        t0 + chrono::Duration::days(3),
+    );
+    let second = Canonicalizer::materialize(&pool, &day_b1).await.unwrap();
+    let comp_b: Uuid = sqlx::query_scalar("SELECT competition_id FROM core.match WHERE id=$1")
+        .bind(second.matches[0].match_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_ne!(comp_a, comp_b);
+
+    // B verseny következő napja: az első meccs A verseny egyik meccsére hidal
+    // (azonos csapat + azonos kickoff), a második meccs viszont új fixture.
+    let mut day_b2 = sv_day(
+        "sb",
+        "Liga B",
+        Some("sb:compB"),
+        &[
+            ("h1", "Equipo Uno"),
+            ("a1", "Equipo Dos"),
+            ("h2", "Equipo Cinco"),
+            ("a2", "Equipo Seis"),
+        ],
+        "h1",
+        "a1",
+        t0,
+    );
+    let mut new_match = day_b2.matches[0].clone();
+    new_match.source_match_id = "sb-m-2".into();
+    new_match.home_source_entity_id = "h2".into();
+    new_match.away_source_entity_id = "a2".into();
+    new_match.kickoff_at = t0 + chrono::Duration::days(1);
+    day_b2.matches.push(new_match);
+
+    let third = Canonicalizer::materialize(&pool, &day_b2).await.unwrap();
+    assert_eq!(
+        third.matches[0].match_id, match_a,
+        "az első meccs a hídon keresztül A verseny meccsére mutat"
+    );
+    let bridged_comp: Uuid =
+        sqlx::query_scalar("SELECT competition_id FROM core.match WHERE id=$1")
+            .bind(third.matches[0].match_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(bridged_comp, comp_a);
+
+    let new_match_id = third.matches[1].match_id;
+    assert_ne!(new_match_id, match_a);
+    let new_match_comp: Uuid =
+        sqlx::query_scalar("SELECT competition_id FROM core.match WHERE id=$1")
+            .bind(new_match_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(
+        new_match_comp, comp_b,
+        "az új meccs a nap saját versenyében (B) marad, nem szivárog át A-ba"
+    );
+    let new_match_season: Uuid = sqlx::query_scalar("SELECT season_id FROM core.match WHERE id=$1")
+        .bind(new_match_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let comp_b_season: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.season WHERE competition_id=$1")
+            .bind(comp_b)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(new_match_season, comp_b_season);
+}

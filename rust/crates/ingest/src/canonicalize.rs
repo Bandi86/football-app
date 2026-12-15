@@ -390,6 +390,15 @@ impl Canonicalizer {
             .collect();
 
         for fixture_match in &day.matches {
+            // S331: a verseny-név/szezon csak az aktuális fixture-re köthető,
+            // nem szivároghat a nap többi meccsére. Csak akkor vesszük át a híd
+            // versenyét a nap további meccseihez, ha a nap újonnan létrehozott
+            // versenyét a híd ténylegesen beolvasztotta (különben egy létező
+            // verseny cross-source hídja miatt a többi új meccs rossz
+            // versenybe/szezonba íródna — 2026-12-10-es mérés: Liga 3 import
+            // szétszóródott Primeira Liga / Liga 3 Group B / Zona A alá).
+            let mut fixture_competition_id = competition_id;
+            let mut fixture_season_id = season_id;
             let (Some(&home), Some(&away)) = (
                 team_ids.get(&fixture_match.home_source_entity_id),
                 team_ids.get(&fixture_match.away_source_entity_id),
@@ -519,7 +528,7 @@ impl Canonicalizer {
             // létrehozott 0 meccses versenyt beolvasztjuk, hogy ne maradjon
             // ghost verseny.
             if let MatchLink::Bridge(bridge) = link {
-                apply_cross_source_bridge(
+                let day_competition_merged = apply_cross_source_bridge(
                     &mut tx,
                     &BridgeResolution {
                         bridge,
@@ -534,11 +543,18 @@ impl Canonicalizer {
                     },
                 )
                 .await?;
-                if bridge.competition_id != competition_id {
-                    competition_id = bridge.competition_id;
-                    season_id = bridge.season_id;
-                } else if bridge.season_id != season_id {
-                    season_id = bridge.season_id;
+                if bridge.competition_id != fixture_competition_id {
+                    fixture_competition_id = bridge.competition_id;
+                    fixture_season_id = bridge.season_id;
+                    if day_competition_merged {
+                        competition_id = bridge.competition_id;
+                        season_id = bridge.season_id;
+                    }
+                } else if bridge.season_id != fixture_season_id {
+                    fixture_season_id = bridge.season_id;
+                    if day_competition_merged {
+                        season_id = bridge.season_id;
+                    }
                 }
             }
 
@@ -725,8 +741,8 @@ impl Canonicalizer {
                    updated_at = now()",
                 )
                 .bind(match_id)
-                .bind(competition_id)
-                .bind(season_id)
+                .bind(fixture_competition_id)
+                .bind(fixture_season_id)
                 .bind(&fixture_match.round_label)
                 .bind(home)
                 .bind(away)
@@ -1075,7 +1091,7 @@ impl Canonicalizer {
                             source_id,
                             source_code: &day.source_code,
                             match_id,
-                            competition_id,
+                            competition_id: fixture_competition_id,
                             name,
                             country_code: fixture_match.referee_country.as_deref(),
                             captured_at: day.captured_at,
@@ -2036,7 +2052,7 @@ async fn find_cross_source_fixture(
 async fn apply_cross_source_bridge(
     tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
     resolution: &BridgeResolution<'_>,
-) -> Result<()> {
+) -> Result<bool> {
     let bridge = resolution.bridge;
 
     // 1) A híd által feloldott MÁSIK csapatnév: név-alias a túlélő csapat
@@ -2058,24 +2074,19 @@ async fn apply_cross_source_bridge(
     }
 
     if bridge.competition_id == resolution.resolved_competition_id {
-        return Ok(());
+        return Ok(false);
     }
 
-    // 2) A megfigyelt verseny-név a túlélő verseny entitására (reviewed).
-    write_bridge_competition_alias(
-        tx,
-        bridge.competition_id,
-        resolution.observed_competition_name,
-    )
-    .await?;
-
-    // 3) Az ebben a tranzakcióban létrehozott, 0 meccses verseny beolvasztása.
-    // Csak az eredeti feloldás olvasztható be: egy későbbi híd már a túlélő
-    // versenyt látja feloldottként, azt nem szabad törölni.
+    // 2) Csak az ebben a tranzakcióban létrehozott, 0 meccses verseny
+    // olvasztható be a túlélőbe. Létező, másik verseny meccsére mutató híd
+    // esetén SOHA nem írunk verseny-alias a túlélőre: korábban ez a lépés
+    // minden hídnál megtette (pl. "Liga 3" / "Campeonato de Portugal Prio"
+    // reviewed aliasa lett a Primeira Ligán), és későbbi importokat is oda
+    // terelt. Csak tényleges beolvasztásnál kerül át a megfigyelt név.
     if !resolution.competition_created
         || resolution.resolved_competition_id != resolution.original_competition_id
     {
-        return Ok(());
+        return Ok(false);
     }
     let match_count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM core.match WHERE competition_id = $1")
@@ -2089,14 +2100,21 @@ async fn apply_cross_source_bridge(
             bridge.competition_id,
         )
         .await?;
+        write_bridge_competition_alias(
+            tx,
+            bridge.competition_id,
+            resolution.observed_competition_name,
+        )
+        .await?;
+        Ok(true)
     } else {
         tracing::warn!(
             competition_id = %resolution.resolved_competition_id,
             matches = match_count,
             "a híd miatt nem törölhető az új verseny: már van meccse (S86)"
         );
+        Ok(false)
     }
-    Ok(())
 }
 
 /// Pending név-alias a híd által feloldott csapat kanonikus entitására (S86).

@@ -323,8 +323,16 @@ async fn competition_by_alias(
     // van. Enélkül a „Liga 1"/„National League"/„Super Liga" típusú generikus
     // nevek bármely ország névrokon versenyére rátapadtak (pl. román meccsek a
     // perui Liga 1-re), mert az alias ország-kontextusa NULL volt.
+    // S328: több ezer reviewed alias sor között előfordult, hogy ugyanaz az
+    // alias+ország több versenyhez is beíródott (pl. "Primera Federación" →
+    // La Liga, LaLiga 2, Primera Federación; "Liga 3" → Primeira Liga is).
+    // Korábban a legtöbb meccses versenyt választotta találomra, ami a
+    // forrás lower-league meccseit a top-ligába sorolta. Most csak akkor
+    // fogadunk el alias-találatot, ha pontosan egy versenyre mutat; többes
+    // találatnál a hívó a kanonikus név / természetes kulcs alapján dönt
+    // (vagy új versenyt nyit), nem választ vakon.
     sqlx::query_scalar(
-        "SELECT c.id
+        "SELECT (array_agg(DISTINCT c.id))[1]
          FROM identity.alias a
          JOIN core.entity e ON e.id = a.entity_id
          JOIN core.competition c ON c.entity_id = e.id
@@ -333,22 +341,11 @@ async fn competition_by_alias(
            AND a.status = 'reviewed'
            AND identity.fold_name(a.alias) = $1
            AND (
-                 -- S317: ha a forrás országa ismert, az alias országának
-                 -- egyeznie kell. Ha csak a verseny országa ismert, a
-                 -- verseny országához kell illeszkedni. Korábban a $2 IS NULL
-                 -- ág az egész ország-szűrést kikapcsolta, ezért a semleges
-                 -- INT/XX forrásországú általános nevek (Première Ligue,
-                 -- Serie C) a legtöbb meccses, más országú/szintű versenyre
-                 -- oldódtak.
                  ($2::text IS NOT NULL AND a.country_code = $2)
-                 -- Nincs ország-kontextus: a régi semleges wildcard marad.
                  OR ($2::text IS NULL AND $3::uuid IS NULL)
                  OR ($3::uuid IS NOT NULL AND (c.country_id = $3 OR c.country_id IS NULL))
                )
-         ORDER BY (a.country_code = $2) DESC NULLS LAST,
-                  (SELECT count(*) FROM core.match m WHERE m.competition_id = c.id) DESC,
-                  c.id
-         LIMIT 1",
+         HAVING count(DISTINCT c.id) = 1",
     )
     .bind(folded_name)
     .bind(alias_country)
