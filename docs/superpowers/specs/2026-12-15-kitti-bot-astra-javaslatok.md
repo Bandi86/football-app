@@ -200,3 +200,42 @@ indokolt. Ez nyitott kérdés, **nem javított**.
 12-09: 3857.96 → 12-13: **10000.00**, `kittybot-2026-12-13.reset-v2`
 szabállyal — ez szándékos reset (a régi kísérlet lezárása, új 10 000-ról),
 nem hiba; a napi riportban a reset jelölendő.
+
+## 8. Modell-hangolási kísérletek (mind negatív, 2026-12-15)
+
+Célmeccsek: 2026-11-20..12-14 záró 1X2 piaccal; cutoff 11-20; history 400 nap.
+Metrika: 1X2 multiclass Brier (három kimenet négyzetes hibájának összege).
+
+| kísérlet | brier | megjegyzés |
+|---|---|---|
+| alap (K=4, HL=180, s=1.0) | 0.6238 | n=3350 |
+| hőmérséklet s=1.1..2.0 | 0.6256…0.6598 | **romlik** — a lambdák szórása nem hiányzik |
+| K=1 / 2 / 3 / 4 / 6 / 8 / 12 / 16 | 0.6350 / 0.6289 / 0.6257 / 0.6238 / 0.6222 / **0.6219** / 0.6228 / 0.6243 | K=8 a legjobb, +0.0019 |
+| HL=60 / 120 / 180 / 240 / 365 (K=4) | 0.6224 / 0.6225 / 0.6238 / 0.6250 / 0.6265 | 60–120 nap kicsit jobb |
+| K=8 + HL=120 | **0.6214** | a legjobb kombináció, +0.0024 |
+| piac fair (ugyanazon sorok) | **0.5861** | a piac még 0.035-tel előrébb |
+
+Következtetés: a paraméter-hangolás mindössze ~0.002–0.004 Brier-t ad, a piaccal
+szembeni rés viszont ~0.037. A modell nem hangolási, hanem **információs** hiányban
+szenved. Ezért a K/HL értékeket **nem** állítottuk át (a nyereség a bizonytalanság
+alatt van, és szabályváltozás lenne), hanem a következő lépés az új jellemző/adat.
+
+### 8.1 Amit kipróbáltunk és elvetettünk (mind mérve)
+- **Shots-on-target és shots mint xG-proxy**: 1X2 Brier 0.2143 / 0.2189 vs gól-modell
+  0.2113 (n=2682) — rosszabb, elvetve.
+- **PPG (forma) jel**: a magas ppg-különbségű sávokban a ROI a záró áron −14%…+2%
+  között szór (n=60–280 sávonként) — nincs stabil edge, elvetve.
+- **Nyitó ár mint korai döntési ár**: ugyanazon meccseken open vs close fair drift
+  ±0.3 százalékpont sávonként, a nyitó áron mért ROI −16%…+3% (n=2164) — elvetve.
+- **Bajnokság-scoped bázis**: 0.2075 vs 0.2081 — elvetve.
+- **xG-alapú illesztés**: 0.2106 → 0.2069 (n=579), de xG napi betöltés nincs
+  (lásd 7.6) — blokkolt, nem él.
+
+### 8.2 Apró, tényleges javítások ebben a körben
+- `prediction-measure` minta: `as_of <= kickoff_at` szűrés + dedupe (21 lookahead
+  sor volt: 1x2 9, ou 6, btts 6). Újramérve 512 → 509 sor; 1x2 0.2145 / piac 0.1945.
+- `fetch_candidates`: `only_future` (napi generate), `replay` false.
+- `replay`: valós ledger drawdown + előző napi profit a `config_for`-hoz.
+- OU/BTTS záró piaci quote **van** (1617 OU / 1429 BTTS kulcs); a `market_odds_samples`
+  SQL csak 1X2-t olvas — a következő lépés a piac-minta kiterjesztése, hogy a
+  verdikt OU/BTTS-re se legyen NULL.
