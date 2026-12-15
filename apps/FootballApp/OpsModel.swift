@@ -121,6 +121,37 @@ final class OpsModel {
         }
     }
 
+    /// A következő lap hozzáfűzése a már betöltött hiánylistához.
+    func loadMoreIssues() async {
+        guard case .loaded(let current) = issuesState else { return }
+        let total = current.total ?? current.count
+        guard current.issues.count < total else { return }
+        var nextQuery = query
+        nextQuery.offset = current.issues.count
+        nextQuery.limit = query.limit ?? 500
+        let generationAtStart = issuesGeneration
+        do {
+            let service = try makeServiceFromRuntime()
+            let more = try await service.issues(query: nextQuery)
+            guard generationAtStart == issuesGeneration,
+                  case .loaded(let latest) = issuesState else { return }
+            let merged = IssuesResponseDTO(
+                issues: latest.issues + more.issues,
+                count: latest.issues.count + more.issues.count,
+                total: more.total ?? latest.total
+            )
+            issuesState = .loaded(merged)
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            guard generationAtStart == issuesGeneration else { return }
+            issuesState = .error(error)
+        } catch {
+            guard generationAtStart == issuesGeneration else { return }
+            issuesState = .error(.network)
+        }
+    }
+
     /// Egy jel kiválasztása; a régi idővonal-eredmény nem írja felül az újat.
     func selectIssue(_ issue: IssueRowDTO) {
         selectedIssue = issue

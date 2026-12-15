@@ -456,7 +456,7 @@ impl Canonicalizer {
                         SELECT 1 FROM ops.audit_event e
                          WHERE e.action = 'match_ref_rejected_skip'
                            AND e.subject_id = $2
-                           AND e.created_at::date = now()::date)",
+                           AND (e.created_at AT TIME ZONE 'UTC')::date = (now() AT TIME ZONE 'UTC')::date)",
                 )
                 .bind(Uuid::now_v7())
                 .bind(ref_id)
@@ -784,7 +784,7 @@ impl Canonicalizer {
                      SET kickoff_at = $2, kickoff_precision = 'exact', updated_at = now()
                      WHERE id = $1
                        AND kickoff_precision = 'date_only'
-                       AND kickoff_at::date = $2::date",
+                       AND (kickoff_at AT TIME ZONE 'UTC')::date = $2::date",
                 )
                 .bind(match_id)
                 .bind(fixture_match.kickoff_at)
@@ -1603,7 +1603,7 @@ async fn find_or_insert_match_id(
             "SELECT id FROM core.match
              WHERE competition_id=$1 AND season_id=$2
                AND home_team_id=$3 AND away_team_id=$4
-               AND (($6 = 'date_only' AND kickoff_at::date = $5::date)
+               AND (($6 = 'date_only' AND (kickoff_at AT TIME ZONE 'UTC')::date = $5::date)
                  OR ($6 = 'exact' AND kickoff_at = $5))
              LIMIT 1",
         )

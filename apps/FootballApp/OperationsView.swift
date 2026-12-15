@@ -385,6 +385,14 @@ struct OperationsView: View {
                         Rectangle().fill(AppTheme.hairline).frame(height: 1).padding(.leading, 18)
                     }
                 }
+                if (response.total ?? response.count) > response.issues.count {
+                    Button("Továbbiak betöltése") {
+                        Task { await model.loadMoreIssues() }
+                    }
+                    .buttonStyle(.bordered)
+                    .padding(14)
+                    .accessibilityIdentifier("ops.issues.loadMore")
+                }
             }
         }
     }
