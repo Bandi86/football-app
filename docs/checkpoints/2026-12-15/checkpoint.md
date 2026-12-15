@@ -1,0 +1,89 @@
+# Checkpoint — 2026-12-15
+
+## Induló állapot
+
+- A 2026-12-15-i kiterjedt hibafeltárás
+  (`docs/superpowers/plans/2026-12-15-kiterjedt-hibafeltaras-es-javitasi-terv.md`)
+  szerint a helyi alapkapu piros volt (dev DB 67 tábla a várt 66 helyett),
+  a `footballctl integrity` 232 s-ig futott, az `/v1/ops/status` 30 s után
+  timeoutolt, és a FAIL oka nem látszott az ops válaszban.
+- Kiinduló üzleti adat nem változott (1 236 262 meccs, 36 feloldatlan
+  cross-source duplikátum, 249 lejárt scheduled, 12 függő review, 2 749 withheld).
+
+## Tervezett apró szeletek
+
+- [x] **S1 — Zöld alapkapu.**
+  - A `scripts/db-check.sh` a migrációs táblaszámból kizárja a nem migrációs
+    `ops.backup_*` és `ops.audit_YYYYMMDD_*` táblákat; a megjegyzés a
+    0001–0045 láncra frissült. Az `ops.backup_20261212_s317` nem lett törölve.
+  - Új `scripts/check-swift.sh`: ha a `xcode-select` CLT-re mutat, a
+    `DEVELOPER_DIR`-t állítja be a meglévő Xcode-ra, és úgy futtatja a Core
+    teszteket; a `docs/operations/ci.md` helyi parancsa ezt használja.
+- [x] **S2 — Integritás-riport és ops státusz.**
+  - A `same_day_pair_groups` S328 előszűrést kapott: naponkénti blokkoló
+    kulcsok (fold/token/prefix/initials + csapat-azonosító), a teljes
+    `DuplicateMatchRow` csak a ténylegesen jelölt csoportokra töltődik be.
+    A találati szám változatlan (1007), a kimenet ugyanaz.
+  - Az integritás-lekérdezések `tokio::try_join!`-nal párhuzamosan futnak.
+  - Új `integrity::report_fast`: az ops státusz nem futtatja a teljes
+    történeti fuzzy review-kereséseket; a kemény verdikt változatlan.
+  - Az `OpsIntegrity` válasz és a Swift modell megkapta az
+    `unresolved_duplicate_fixture_groups` mezőt, a Swift modell az
+    `active_match_refs_without_match` mezőt is; az Üzemeltetés kártya
+    megmutatja őket, és a duplikátum-összeg tartalmazza a feloldatlan
+    cross-source csoportokat.
+  - Az `/v1/ops/status` forrásonkénti kísérlet/breaker lekérdezése nem nyeli
+    el többé a DB-hibát (`unwrap_or(0)` / `.ok().flatten()` helyett 500).
+  - A footballd pool `max_connections` 8 → 16 a párhuzamos riport miatt.
+
+## Záró eredmény
+
+- `./scripts/check-foundation.sh`: exit 0 (a dev DB 67 táblájából a
+  `ops.backup_*` kizárt, így 66 migrációs tábla; teszt-DB üresen indul).
+- `./scripts/check.sh`: exit 0 (fmt, teljes clippy `-D warnings`, teljes
+  workspace teszt; a teszt-DB a script elején resetelve).
+- `./scripts/check-swift.sh`: exit 0, **199 teszt / 32 suite zöld**.
+- `xcodebuild test -only-testing:FootballAppTests`: exit 0, **136 teszt zöld**.
+- Futó teszt-daemon temp `HOME`-mal: `/v1/ops/status` → 200,
+  kb. **2,9 s** (a korábbi 30 s timeout helyett), `verdict=FAIL`,
+  `unresolved_duplicate_fixture_groups=36`, `active_match_refs_without_match=0`.
+  (A valós daemon még a régi binárissal fut; újraindítás külön üzemeltetési
+  lépés.)
+- `footballctl integrity --from 2026-09-05 --to 2026-09-05`: ugyanaz a
+  kimenet (38 same-day jelzés), a teljes riport továbbra is FAIL a 36
+  cross-source duplikátum miatt (ez adatjavítási szelet, S5).
+- Fejlesztői megjegyzés: a teljes `core.match` statisztika elavult volt
+  (`n_live_tup=297`); egyszeri `ANALYZE core.match` történt a dev DB-n
+  (nem adatváltozás). A rendszerlemez-kapacitás miatt a `rust/target/release`
+  és a `rust/target/debug/incremental` build-cache törlődött; a nagyobb
+  adatbázis- vagy migrációs lépések előtt helyet kell biztosítani.
+
+## Következő döntési pont
+
+1. Az S1–S2 szeletek commitolása (a munkakönyvtárban korábbi, még nem
+   commitolt szeletek és nyers dokumentumok is vannak — csak a saját fájlokat
+   javasolt stagingelni).
+2. Az S3 (időzóna-/ütemezés-szerződés) vagy az S4 (OpenAPI/hibakezelés)
+   következik-e; az S3 a `kickoff_at::date` és a `next_refresh_at`
+   ellentmondást zárja le.
+
+## Kiegészítés — S3–S4 (2026-12-15)
+
+- [x] **S3 — időzóna és ütemezés.**
+  - A `kickoff_at::date` típusú naptári összehasonlítások az integritásban,
+    dedupe-ban és match_detail-ben explicit `AT TIME ZONE 'UTC'`-t kaptak.
+  - A nap-végpont `next_refresh_at` értéke már a research policy
+    `interval_minutes`-éből (360) számolt UTC-éjfélhez igazított slot
+    (01:00/07:00/13:00/19:00 Budapest), nem a régi hardcode-olt 14:15… lista.
+  - A team/summary végpontok alapértelmezett „ma” napja budapesti naptár
+    szerint számol (`today_budapest`).
+  - A `footballd` SIGTERM-re is graceful shutdownot végez (launchd leállítás).
+- [x] **S4 — API-szerződés és hibakezelés.**
+  - Az OpenAPI path-lefedettség **30 → 41**: bekerült a `/v1/model/*` (5) és
+    `/v1/kittibot/*` (6) végpont, a model sémákkal; a route- és OpenAPI-tesztek
+    frissítve.
+  - A model/kittibot handlerek nem szivárogtatják a belső DB-hibát
+    (`model_internal`: log + általános magyar üzenet).
+- **Futtatott ellenőrzések:** `check-foundation.sh` exit 0; `check.sh` exit 0;
+  `check-swift.sh` 199/199; app unit 136/136; temp daemon: `/v1/day/2026-12-15`
+  → `next_refresh_at=2026-12-15T12:00:00Z`, 69 meccs; `/openapi.json` → 41 path.

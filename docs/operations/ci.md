@@ -24,7 +24,7 @@ futásokat megszakítja.
 | Adatbázisok | `CREATE DATABASE football_v2_dev;` és `..._test;` a service `postgres` alap DB-jéből | a két fejlesztői DB a `.env.example` mintájára létrejön |
 | Migrációk (dev) | `sqlx migrate run --source db/migrations` | a `football_v2_dev` a 0001–0022 láncon van |
 | Migrációk (test) | `./scripts/db-reset.sh` (repo-script) | a `football_v2_test` üres, migrált állapotban |
-| Alapkapu | `./scripts/check-foundation.sh` | `db-check` (49 tábla, 6 szabály), fmt, domain/storage teszt, clippy |
+| Alapkapu | `./scripts/check-foundation.sh` | `db-check` (66 migrációs tábla, 7 szabály; a nem migrációs `ops.audit_*`/`ops.backup_*` kizárva), fmt, domain/storage teszt, clippy |
 | Teljes teszt | `cd rust && cargo test --workspace -- --test-threads=1` | minden crate tesztje; a közös teszt-DB miatt egy szálon |
 | Clippy | `cd rust && cargo clippy --workspace --all-targets -- -D warnings` | nulla figyelmeztetés |
 | Formázás | `cd rust && cargo fmt --all --check` | a kód formázott |
@@ -99,7 +99,7 @@ Swift oldal (a CI Swift jobja, Xcode szükséges):
 
 ```bash
 cd apps && xcodegen generate && cd ..
-swift test --package-path apps/FootballAppCore
+./scripts/check-swift.sh
 xcodebuild build -project apps/FootballApp.xcodeproj -scheme FootballApp \
     -destination 'platform=macOS' CODE_SIGNING_ALLOWED=NO
 xcodebuild test -project apps/FootballApp.xcodeproj -scheme FootballApp \
@@ -119,7 +119,7 @@ Különbségek a CI-hez képest, amiket tudni kell:
 
 Akkor zöld, ha mindkét job `success`:
 
-- **Rust**: a két DB létrejön, a migrációk lefutnak, a `db-check` 49 táblát és 6 validációs
+- **Rust**: a két DB létrejön, a migrációk lefutnak, a `db-check` 66 migrációs táblát és 7 validációs
   szabályt lát, a teszt-DB üres; a `check-foundation`, a teljes teszt, a clippy `-D warnings`,
   a `fmt --check`, a workspace build és az obscura bináris build mind exit 0.
 - **Swift**: a Core tesztek zöldek, az XcodeGen generál, az app aláírás nélkül buildel, az app
@@ -162,7 +162,7 @@ viselkedés, a futó daemon és a valódi macOS UI továbbra is külön ellenőr
 - **`cargo install sqlx-cli` verzióhiba**: a `--version 0.8` alakot a cargo elutasítja; `^0.8`
   kell (ezt a S32b javította). A workspace sqlx 0.8-hoz illeszkedő CLI-t használj. Ha a gépeden
   már újabb (pl. 0.9) sqlx-cli van, a `migrate` azzal is fut; a CI szándékosan 0.8-at telepít.
-- **`db-check` piros**: a várt táblaszám 49; ha új migráció jött, a `scripts/db-check.sh`
+- **`db-check` piros**: a várt táblaszám 66; ha új migráció jött, a `scripts/db-check.sh`
   `expected_tables` értékét a migrációval együtt kell emelni (nem a CI-ban, hanem a scriptben).
 - **Teszt-DB nem üres**: a `db-reset.sh` a teszt-DB-t üríti; ha egy teszt a dev DB-re ír, a
   `db-check`/teszt elhasal — a tesztet kell javítani, nem a scriptet lazítani.

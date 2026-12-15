@@ -250,9 +250,10 @@ lett, kifejezett túlélővel (a helyes verseny-entitásnál marad a sor):
 - [!] A `dedupe pair` **közvetlenül ír**, nincs `--apply` kapcsolója; a dry-run
   szerepét a `dedupe variants` scan töltötte be. Ezt a felhasználói „dry-run
   után apply” kéréshez képest jelezni kell.
-- [!] A Zrinjski–Borac sornál a két forrás eltérő kezdést adott (17:00 vs 20:30);
-  a merge a túlélő 17:00-ját tartotta meg. A kezdés helyessége forrás nélkül nem
-  eldönthető — nyitott adatkérdés.
+- [x] ~~A Zrinjski–Borac sornál a két forrás eltérő kezdést adott (17:00 vs 20:30);
+  a merge a túlélő 17:00-ját tartotta meg.~~ **Megoldva 2026-12-09:** 9/13
+  megfigyelés a 20:30 helyit igazolta, a sor 19:30Z-ra javítva — lásd a
+  „S275 kiegészítés” szakaszt.
 
 ### Záró integritás (2026-12-01…12-15)
 
@@ -618,6 +619,75 @@ képernyőkép a 2026-12-07-i napot mutatta (Sevilla–Málaga 20:00, Venezia–
   megfigyeléstől (30/60/120 perc és napi váltások), de ezeknek nincs
   hibás revízió-auditjuk; forrásonként külön eldöntendők, nem lettek írva.
 
+### S275 kiegészítés: Zrinjski–Borac kezdés (2026-12-09)
+
+A 2026-12-08-i merge-ek után ennél a sornál a v1-import 17:00 helyi ideje maradt
+kiválasztva, a finished research megfigyelés viszont 20:30 helyit mond.
+
+- [x] **Érintett sor:** `01a250fe-cf45-7311-aa76-502b03980c16`, Premijer Liga,
+  Zrinjski – Borac Banja Luka, 2026-12-02, `finished`.
+- [x] **Mért arány:** 13 kickoff-megfigyelés — **9/13 a 20:30 helyi (19:30Z)**
+  mellett (openfoot 2 + research 7, ebből 1 `finished`, a 2026-12-03-i),
+  **4/13 a 17:00 helyi (16:00Z)** mellett (mind `v1-import`, `scheduled`).
+- [x] **Régi → új idő:** `2026-12-02T16:00:00Z` (17:00 helyi) →
+  `2026-12-02T19:30:00Z` (20:30 helyi); a `kickoff_precision` `exact` →
+  `exact` (nem változott).
+- [x] **Audit-esemény:** `kickoff_selection`,
+  id `01a25a44-8883-7472-b741-e9b6aa610611`, actor `cli`, 2026-12-09 11:06:10,
+  policy `manual-kickoff-1.0`, győztes megfigyelés
+  `01a23ac7-f3fa-74e3-9fc1-b62200dacc3b` (research); a `detail` tartalmazza a
+  `old_kickoff_at` / `new_kickoff_at` / `old_precision` / `new_precision` /
+  `reason` mezőket.
+- [x] **Ellenőrzés:** a DB-sor `2026-12-02 20:30+01`, `exact`, `finished`, a
+  kiválasztott kickoff-provenance forrása `research`.
+- [x] **Visszaállítási út:** ugyanazzal az auditált paranccsal a régi értékre,
+  például
+  `footballctl kickoff-select --match-id 01a250fe-cf45-7311-aa76-502b03980c16
+  --observation-id 01a254cf-0ae6-76ca-8d26-b8fdc3578f16 --reason "visszaállítás"`
+  (a 16:00Z-s v1-import megfigyelés, 2026-12-08); az új `kickoff_selection`
+  esemény rögzíti a visszaállítást, a régi érték pedig az előző esemény
+  `detail.old_kickoff_at` mezőjében is megmarad.
+
+## Szelet 12b: azonos-napos duplikátum-detektor és integrity-kapu (S275)
+
+A 12. szelet (S275) kezdési-idő javítása közben derült ki, hogy az integrity
+nem látja a két verseny-entitás alatt futó azonos-napos duplikátumokat (a négy
+BL-eset). Ez a szelet ezt a hiányt zárja le; a kezdési-idő javítását nem
+érinti.
+
+- [x] **Detektor:** `storage::dedupe::same_day_pair_groups` — azonos napon,
+  verseny-entitástól függetlenül jelöl csapatpár-egyezést foldolt név, név-előtag
+  és város-token alapján. Az `integrity::report` ezt a
+  `same_pair_same_day_groups` mezőn keresztül adja ki. **Nem** hoz létre merge-t,
+  és nem FAIL: a `has_hard_failures` nem számol vele, review-jelzés marad.
+- [x] **Teszt:** `rust/crates/storage/tests/same_day_integrity.rs`, 2 tokio-teszt
+  a `football_v2_test` sémán:
+  - `integrity_sees_prefix_and_flipped_city_name_duplicates_without_merge` —
+    a prefix (`Viking` / `Viking FK`) és a fordított városnevű
+    („Slavia Praha” / „Slavia Prague”) pár megjelenik a mutatóban
+    (`PairConfidence::Strong`), a két entitás id-je viszont **külön marad**
+    (`assert_ne!`) — a detektor nem olvaszt.
+  - `integrity_does_not_merge_across_days_or_contexts` — más nap vagy más
+    kontextus nem ad találatot (nincs túljelölés).
+- [x] **Kapuk mérése (2026-12-09):** `cargo fmt --all --check` → exit 0;
+  `cargo clippy --workspace --all-targets -- -D warnings` → exit 0;
+  `cargo test -p football-storage -- --test-threads=1` → **236 passed, 0 failed,
+  0 ignored**, exit 0, 45 teszt-bináris. A 2 detektor-teszt
+  (`same_day_integrity`) mindkét futás-szálon zöld.
+- [!] **Mérési módszer:** az első futás (párhuzamos szálakkal) a
+  `assets_import` binárisban megakadt: két kapcsolat ugyanarra a tanácsadó
+  zárra várt (`pg_advisory_lock`), és 24 percig nem haladt. A zár a teszt-DB
+  folyamat-szintû sorosítására való (`test_support::serialize_test_db`); a
+  megakadt kapcsolatokat leállítottam, majd `--test-threads=1` kapcsolóval
+  futtattam újra — így minden zöld. A soros futás lassabb.
+- [!] **Nem ellenőrzött:** teljes `cargo test --workspace` ebben a szeletben
+  nem futott (a kérés a storage-kapura szólt); a 236-os szám csak a storage
+  crate-re igaz.
+- [!] A teszt és az `integrity.rs` módosítása **még nincs verziózva**:
+  `?? rust/crates/storage/tests/same_day_integrity.rs`,
+  `M rust/crates/storage/src/repositories/integrity.rs`. Commit csak külön
+  kérésre.
+
 ## Szelet 13: timeline / gólszerzők visszatöltése (S276)
 
 - [x] Gyökér: a research `matches/**/*.json` régi ESPN-exportja a gólokhoz
@@ -850,6 +920,175 @@ kötéssel, hogy a már jó részeket nem szabad elrontani vagy törölni.
   (prematch → h2h → odds → research → events → stats → lineups → shots);
   a 21 timeline-esemény és a meglévő AX-azonosítók változatlanok.
 
+## Szelet 23: a fül-sáv követi a görgetést (S286)
+
+- [x] A szekciók felső élét `PreferenceKey` + `GeometryReader` méri a görgető
+  koordináta-terében; a fül-sáv kijelölése a legutóbbi elért szekcióra vált,
+  így görgetés közben is látszik, hol jár a felhasználó. Koppintásra továbbra
+  is a kiválasztott szekcióra ugrik.
+- [x] A tiszta logika a Core-ban: `MatchDetailSection.active(in:tops:threshold:)`
+  + 4 teszt (nincs mérés → első; küszöb feletti utolsó nyer; hiányzó mérés
+  nem nyer; a küszöb pontosan elérve számít).
+- [x] Ellenőrzés: Core 199/199 (MatchDetailSection suite 10/10), app unit
+  135/135, install BUILD SUCCEEDED; élő AX: valódi görgő-esemény után a fül
+  `h2h`-ra váltott (a görgetősáv értéke 0 → 0,646), koppintásra az
+  `Események` fül lesz kiválasztott (`AXSelected = true`).
+- [!] A görgő-esemény küldése a harnessből nem determinisztikus (egyes
+  futásoknál nem érkezik meg az apphoz); a sikeres görgetéses ellenőrzés
+  egyszer lefutott, a logika viszont unit-tesztekkel determinisztikusan
+  lefedett. A scrollbar AX-értékének állítása mozgatja a képet, de nem
+  váltja ki a SwiftUI preference-frissítését, ezért az nem alkalmas kapu.
+
+## Szelet 24: a MatchDetailSheet monolit szétbontása (S287)
+
+- [x] A 1443 soros `MatchDetailSheet.swift` négy felelős fájlra bomlott,
+  kódváltoztatás nélkül: `MatchDetailSheet.swift` (161 sor: MatchDetailPane,
+  MatchDetailSheet, DetailOverlay), `MatchDetailContent.swift` (665: a
+  szekciózott tartalom, üres állapot, kontextus-sáv), `ManualResultSheet.swift`
+  (356: manuális eredmény-szerkesztő; a `ManualEditTarget` láthatósága
+  private → internal), `MatchDetailWidgets.swift` (261: StandingsSlice,
+  FormStrip, NextMatchesStrip).
+- [x] Ellenőrzés: Core 199/199, app unit 135/135, install BUILD SUCCEEDED;
+  élő AX: 9 szekció-fül, 21 timeline-esemény és minden blokk-azonosító
+  (`block.intro`, `block.h2h`, `block.prematch`, …) változatlan.
+
+## Szelet 25: közös üres állapotok és design-tokenek a Verseny/Csapat adatlapokon (S288)
+
+- [x] A `ListEmptyState` három új esettel bővült (tabella, csapatok, szezonok,
+  valamint a csapat-meccslista), a meglévő magyar szövegek megtartásával;
+  a teszt 6 helyett 7 esetre bővült.
+- [x] A CompetitionSheet három egyedi stílusú, AX-azonosító nélküli üres
+  állapota helyett a közös `EmptyStateView` jelenik meg (stabil
+  `empty.state.*` azonosítókkal); a TeamSheet meccslistája szintén.
+- [x] Nyers `.system(size:)` betűméretek és azonos padding-értékek helyett
+  a közös `AppTheme`/`Font` tokenek (21 cserecsoport a CompetitionSheetben,
+  6 a TeamSheetben), pontos méret- és súlymegfeleléssel.
+- [x] Ellenőrzés: Core 199/199, app unit 135/135, install BUILD SUCCEEDED;
+  valódi képernyőképek: Verseny-adatlap (LaLiga 2) és Csapat-adatlap (Eibar)
+  változatlan megjelenéssel.
+- [!] Az új üres állapotok valós adattal nem triggerelhetők (a versenyhez van
+  tabella és csapat, a csapathoz van meccs), ezért ott csak a Core-teszt és a
+  fordítás igazolt; a keresési találat szövegei korábban is csak tesztből voltak
+  ellenőrizhetők.
+
+## Szelet 26: duplikátumok és hiányok gyökér-oka + teljes adatrendezés (S289)
+
+Két gyökér-okot azonosítottam a kódban, mindkettőt javítottam és teszteltem.
+
+- [x] **Gyökér-ok 1: forrás-rekord nem volt folytonos.** A forrás ugyanazt a
+  rekordot napokon át frissíti (kickoff-eltolás); az identitás-keresés csak
+  azonos pillanatra/napra keresett, ezért második kanonikus meccs keletkezett.
+  Javítás a `canonicalize.rs`-ben: a `source_record_key` korábbi kanonikus
+  párja elsőbbséget kap (`MatchLink::Continuation`), csapatpár-egyezéssel
+  védve, a kanonikus adatok felülírása nélkül.
+- [x] **Gyökér-ok 2: date_only helyőrző vs exact sor.** A research napi
+  placeholdere (13:00) más napra esett, mint a valódi exact sor, ezért a
+  natural-key nem talált. Javítás: ±2 napos exact↔date_only összekapcsolás,
+  egyértelműségi guardokkal (több exact jelöltnél nem linkel; exact↔exact
+  párt ez a szabály nem olvaszt össze). A korábban dokumentált S261-es terv.
+- [x] Új regressziós tesztek: `dual_date_placeholder.rs` (átírva szigorúra) és
+  új `source_record_continuity.rs` (forrás-rekord folytonosság, 24h eltolt
+  kickoff, a valódi idő nem mozdul). Külön tesztbinárisba kerültek, mert a
+  teszt-harness tanácsadói zárat tart a teszt-DB-n, így egy binárison belül
+  két DB-teszt holtpontra fut (ezt mértem: advisory lock wait).
+- [x] **Adatrendezés auditált merge-ekkel** (`dedupe pair`, minden áldozat
+  teljes tartalma az `ops.dedupe_archive`-ban maradt): 39 pár azonos
+  forrás-rekorddal, 12 date_only helyőrző a pontos párja mellett, 9 további
+  pár dokumentált bizonyítékkal (közös forrás-kulcs vagy azonos csapatpár
+  egymást követő napokon, ellentmondó eredmény nélkül).
+- [x] `reverify --from 2026-11-25 --to 2026-12-09`: 4929 meccs, 0 hiba.
+- [x] Mért állapot: a 2026-11-20 utáni duplikátum-párok száma **60 → 0**
+  (bármely pontossággal, 26 órás ablakban), a dec. 7–9 közötti párok is 0-ra
+  csökkentek.
+- [x] Kapuk: `cargo fmt --all --check` EXIT 0; `cargo clippy --workspace
+  --all-targets -- -D warnings` EXIT 0; `cargo test --workspace --
+  --test-threads=1` **864/864 zöld** (138 tesztbináris).
+- [x] További auditált rendezés a detektorokkal: `dedupe aliases --apply`
+  7 csoport (2+1 kör, azonos pillanatú ikerpár azonos eredménnyel, csapat-
+  entitás merge is), `duplicates-resolve --apply` 1 helyőrző, `dedupe pair`
+  32 date_only helyőrző a pontos párja mellett, `dedupe variants --apply`
+  40 névvariáns-csoport. A same-day jelöltek száma 67 → 36 (a maradékok
+  eredményt hordozó párok, ezek emberi döntést kérnek).
+- [!] Friss `footballctl integrity` (a 60 páros merge után, a későbbi
+  alias/variáns rendezés előtt): duplikált kickoff-csoport 0, duplikált
+  fixture-csoport 5, feloldatlan cross-source duplikátum 168, lejárt scheduled
+  eredmény nélkül 1005, lezárt eredmény nélkül 1901, azonos csapatpár azonos
+  pillanatban 142, azonos napon 1002, árva provenance 0, függő review 4643,
+  withheld gate 2473, failed job 3, nyitott breaker 0 → **verdict: FAIL**.
+  Ezek túlnyomórészt történelmi, teljes-adatbázisos hátralékok (a teljes
+  archívum), nem a mai napok; a közelmúlt ablakát a fenti eszközök rendezték.
+- [!] **Gyökér-ok 3 (részben rendezve): csapatnév-variánsok külön entitást
+  kapnak** (pl. Sparta Praha / Sparta Prague), ezért a helyőrző nem linkel a
+  valódi sorra. Az alias/variáns merge-ek ezt a közelmúltban rendezték, de a
+  review-queue 4643 elemű hátraléka és a történelmi duplikátumok maradnak.
+- [!] A nyitott, elmúlt meccsek (601; ebből 436 date_only) nagy része valódi
+  forrás-hiány, nem duplikátum: a dec. 1 utáni 242 helyőrző közül csak 61-nek
+  van ±2 napon belül hasonló nevű exact jelöltje; a többire nincs se idő, se
+  eredmény a forrásokban (nem találunk ki adatot).
+- [!] Egy lezárt meccs eredmény nélkül (I League, Chanmari–Mohammedan): a
+  kanonikus státusz `awarded`, a legfrissebb forrás-megfigyelés viszont
+  `canceled`. A monoton státusz-merge terminálisból terminálisba nem lép vissza;
+  a feloldás termékdöntés.
+- [!] A futó daemon még a régi binárist futtatja: a gyökér-ok javítása csak
+  a daemon újratelepítése után él (launchd-telepítés = külön döntés).
+
+- [x] A daemon újratelepítve (`scripts/install-footballd-agent.sh`, launchctl
+  bootstrap + kickstart, PID 83251): a javítás élesben fut. A daemon-logban
+  közvetlenül látszanak a „forrás-rekord folytonosság: a meglévő kanonikus
+  meccshez linkelve (S289)” bejegyzések valós ingestnél.
+- [x] További 10 pár merge-elve, ahol mindkét sor azonos eredményt hordozott
+  (azonos napi csapatpár, több bizonyítékú sor maradt). A same-day jelöltek
+  száma ezzel 36 → 26; a maradék 15 párnál az eredmény eltér, 9-nél vegyes
+  (emberi döntés), ezekhez nem nyúltam.
+- [x] A Chanmari–Mohammedan eset megmagyarázva: a `manual-ui` emberi döntés
+  állította `awarded`-re 2026-12-03-án, később a forrás `canceled`-et mond;
+  a monoton merge szándékosan nem írja felül az emberi döntést. Nem hiba,
+  a feloldás a felhasználói felületen lehetséges.
+
+- [x] További 9 azonos pillanatú ikerpár merge-elve (azonos kickoff, csak az
+  egyik oldalon eredmény) — a same-day jelöltek száma ezzel **67 → 20**
+  (18 erős, 2 gyenge). A maradék 20 mind ütköző kezdésű vagy eredményű pár
+  (főleg UEFA Youth League U19 és egy ukrán pár), ezek emberi döntést kérnek.
+
+- [x] A maradék 20 jelölt egyenkénti átnézése több forrással: 15 pár
+  ifjúsági (U19) és felnőtt meccs **különböző verseny** alatt — ezek NEM
+  duplikátumok, csak a verseny-független detektor jelölte őket. 5 valódi
+  duplikátum merge-elve: 2 azonos kickoff+eredménnyel verseny-entitások között
+  (Bournemouth–Brighton, Colón–Tristán Suárez, Atlético Nacional–Santa Fe),
+  1 ifjúsági csapat-entitás (Milano U19), 1 kezdés-egyeztetés (Dynamo Kyiv:
+  manual-ui + research 11:00 UTC nyert a v1 16:00 ellenében).
+- [x] Végső állapot: a detektor 16 jelöltje mind különböző versenyű pár
+  (hamis pozitív), valódi duplikátum a 2026-11-20 utáni ablakban 0.
+- [x] Lemez: 711 MB szabad → 13 GiB (`cargo clean` 13 GiB, Xcode DerivedData
+  és a Core .build törlése után; a footballctl újraépült).
+
+- [x] Egyenkénti ellenőrzés után a 20 jelöltből 15 ifjúsági/felnőtt hamis
+  pozitív (különböző verseny), 5 valódi duplikátum merge-elve. Maradék valódi
+  duplikátum a 2026-11-20 utáni ablakban: **0**.
+- [x] Eredmény-pótlás: 550 nyitott elmúlt meccsből csak 12-nek volt tárolt
+  eredmény-megfigyelése; ebből 8 auditáltan pótolva (`result-fill`), 1 elutasítva
+  (0:0 nem írható: „a hiány maradjon hiány”), 3 ellentmondó forrás-eredmény
+  miatt kihagyva. A többi 538 valódi forrás-hiány (401 date_only).
+- [x] Globális `duplicates-resolve --apply`: 179 helyőrző duplikátum leállítva
+  audit eventtel; ismételt dry-run: 0.
+
+- [x] **Záró `footballctl integrity`: verdict OK — de ADATHIÁNY (exit 0).**
+  duplikált kickoff-csoport 0, duplikált fixture-csoport 5 → **0**,
+  feloldatlan cross-source duplikátum 168 → **0**, azonos csapatpár azonos
+  pillanatban 142 → 18, azonos napon 1002 → 816, árva provenance 0, aktív ref
+  összevont entitásra 0. Adathiányként marad: lejárt scheduled eredmény nélkül
+  952, lezárt eredmény nélkül 1953 (történelmi archívum), függő review 4435,
+  withheld gate 2547, failed job 3, nyitott breaker 0.
+
+- [x] Történelmi duplikátum-hátralék átvizsgálása: 24 ifjúsági BL-ikerből 19
+  merge-elve (5 kihagyva: eltérő ESPN esemény-azonosító, más-más eredmény),
+  45 azonos versenyű azonos-napos csoport mind merge-elve (éjféli helyőrző a
+  valódi kezdés mellett), 25 különböző versenyű csoport merge-elve egyező
+  eredménnyel; 27 pár eredmény-ütközés miatt emberi döntésre vár.
+- [x] A globális same-day detektor teljes történetre futtatva 27 perc után sem
+  végzett (naponkénti lekérdezés 138 évre), ezért leállítva; ugyanez az
+  osztályozás közvetlen SQL-ből készült (foldolt nevek, verseny-egyenlőség).
+
 ## Nem ellenőrzött
 
 - A tördelt (stacked) sorok csak 640/760/900 pt-os mintán látszanak; a részletező
@@ -869,3 +1108,722 @@ visszaállítja a 2026-12-07-i állapotot, az app újratelepítése
 - A jobb oldali részletező panel és a tördelt elrendezés vizuális ellenőrzése —
   ehhez a felhasználó ablakmérete/klikkje kell.
 - Commit az engedélyezett szelet-végi kapu után.
+
+## Szelet 26: 197 azonos-napi duplikátum-merge és 87 kickoff-javítás (2026-12-09, S281-köteg)
+
+Ez a szakasz a 2026-12-09-i nagyszabású adatváltozást rögzíti. A futás a
+`football_v2_dev` DB-n történt, `actor = cli`, a köteg jelölője a note/reason
+előtag: `S281:`. A bejegyzés azért ebben a fájlban van, mert a 12-09-i munka
+aktív checkpointja ez; külön `2026-12-09/` mappa nem készült.
+
+### Duplikátum-merge (197 pár)
+
+- [x] **197 azonos-napi duplikátum** összeolvasztva: azonos csapatpár + nap +
+  eredmény, a jelölt a 2026-08-01..11-30 ablakból. Idő: 11:26:43–11:34:08 UTC,
+  egy actor, 197 különböző túlélő (páronként 1 túlélő + 1 áldozat).
+- [x] Megoszlás a note szerint: `jleague` 90, `conf` 77, `division` 23,
+  `clausura` 5, `Conference League / Qualification` 1, `Lyn–Sogndal`
+  (00:00Z helyőrző sor) 1.
+- [x] Minden áldozat teljes előtte-állapota az `ops.dedupe_archive`-ban van
+  (197 sor, ugyanabban az időablakban, `note LIKE 'S281:%'`). Az áldozat
+  `core.match` sora törlődött: ellenőrizve, `core.match`-ben **0** olyan sor van,
+  amelynek id-je szerepel a köteg `duplicate_id`-jai között.
+- [x] A payload kulcsai és a forrás-táblák (mind a 197 sorban mind a 9 kulcs
+  megvan): `match`→`core.match`, `result`→`core.match_result`,
+  `gate`→`ops.publish_gate`, `provenance`→`fact.provenance`,
+  `odds_snapshot`→`fact.odds_snapshot`, `odds_quote`→`fact.odds_quote`,
+  `stats`→`fact.match_stats`, `match_insight`→`fact.match_insight`,
+  `source_ref`→`identity.source_entity_ref`.
+- [x] Audit: `ops.audit_event` `match_dedupe_merge` **197** esemény, a detail
+  `{"note": "S281: …", "duplicate_id": "<áldozat>"}`, a `subject_id` a túlélő.
+  Példa: archive `01a25a57-5685-74b7-aefe-8bc70eb5edcd` (túlélő
+  `01a25141-702b-700b-bd8f-43e42db7eb86`, áldozat `01a21319-2c43-740e-b5d2-ef081125f3df`).
+- [x] A merge a gyerek-sorokat (provenance, gate, eredmény, stat, insight, odds,
+  source_ref) a túlélőre mozgatja; az összevont pároknál a kickoff-ot a következő
+  pont javította.
+
+### Kickoff-javítás (87 esemény a kampányablakban)
+
+- [x] A merge-ek után 86 soron a helyőrző idő maradt (a merge a rosszabb
+  pontosságú kickoffot tartotta meg), ezért `footballctl kickoff-select` futott
+  `reason LIKE 'S281:%'` indoklással. Ebből **82** a `date_only` (12:00Z)
+  helyőrző eset, **4** az `exact` helyőrző eset.
+- [x] A 87. javítás a kampányablakon belüli kézi eset: Zrinjski–Borac
+  (11:06:11, `S275`: 16:00Z → 19:30Z), ezt a „S275 kiegészítés” szakasz
+  részletezi.
+- [x] Két további kickoff-esemény 12:29:03-kor, `S266:` indoklással, a kötegen
+  kívül van (a mai összes `kickoff_selection` 89).
+- [x] Minden esemény detail-je visszaállítható: `old_kickoff_at`,
+  `new_kickoff_at`, `old_precision`, `new_precision`,
+  `winner_observation_id`, `policy = manual-kickoff-1.0`. Példa: 2026-08-06
+  12:00Z → 17:00Z, `date_only` → `exact`.
+
+### Visszaállítási út
+
+- **Merge**: nincs CLI undo. Páronként, egy tranzakcióban:
+  1. az áldozat sora visszaírva a payloadból
+     (`jsonb_populate_record(NULL::core.match, payload->'match')`), majd
+  2. a gyerek-sorok visszaírva a fenti kulcs→tábla megfeleltetés szerint
+     (a `payload->'…'` tömbök elemei), végül
+  3. a merge által a **túlélőre másolt** gyerek-sorok törlése (a
+     `merge_duplicate` logikája:
+     `rust/crates/storage/src/repositories/dedupe.rs`, ~878–1100. sor), hogy ne
+     maradjon duplikált provenance/eredmény.
+  Új `ops.audit_event` (`match_dedupe_merge` visszafordítás) kötelező hozzá.
+- **Kickoff**: `UPDATE core.match SET kickoff_at = detail->>'old_kickoff_at',
+  kickoff_precision = detail->>'old_precision' WHERE id = subject_id`, majd új
+  `kickoff_selection` audit-esemény a visszaállítás indokával. A
+  `kickoff-select` nem állítja vissza a régi értéket, mert mindig egy megfigyelést
+  választ ki.
+- **Kockázat**: a 197 áldozat visszaírása a túlélő gyerek-sorainak kézi
+  tisztítását igényli; a sorrend (áldozat vissza, túlélőről a másolat törlése)
+  nem cserélhető fel, különben a provenance/eredmény duplikálódik.
+
+### Nem ellenőrzött
+
+- Az app napi listáit nem néztem meg a merge-ek után (nincs UI-ellenőrzés),
+  és az ingest következő futása nem futott le, így azt sem láttam, hogy a
+  törölt áldozatok helyett a túlélő jelenik meg minden listában.
+- A 197 pár egyedi tartalmi helyességét nem ellenőriztem pártonként; a köteg
+  feltétele (azonos csapatpár + nap + eredmény) és a 0 visszamaradt áldozat-sor
+  az igazolt rész.
+
+### 2026-12-09: 8 azonos-napi duplikátum (Serie A, Eerste Divisie, NIFL, Challenge League)
+
+A felhasználó „5 duplikált fixture-csoportot” nevezett meg ezekben a
+versenyekben. A mérés **8 csoportot** adott ugyanebben a körben (Serie A ×3,
+Eerste Divisie ×1, NIFL Premiership ×1, Challenge League ×3), és mind a 8
+valódi duplikátum volt, ezért mind a 8 lezárva.
+
+Bizonyíték pártonként: a `research` forrás (`9e6c3677…`) pontos, `exact`
+kezdést ad (pl. 18:15Z), a `v1-import` forrás (`01a1e9cc…`) helyőrző időt
+(00:00 helyi = 22:00Z előző nap, vagy 12:00Z `date_only`), eredmény mindkét
+oldalon azonos, insight/stat csak a research soron. Túlélő = research sor.
+
+| verseny | nap (helyi) | pár | túlélő | áldozat |
+|---|---|---|---|---|
+| Serie A | 08-18 | Internacional–Remo | `01a212d7…` | `01a24591…` |
+| Serie A | 09-08 | Vitoria–Gremio | `01a2125b…` | `01a24592-01c8…` |
+| Serie A | 09-15 | Bahia–Remo | `01a21237…` | `01a24592-0377…` |
+| Eerste Divisie | 08-07 | Vitesse–Waalwijk | `01a21317-6a3f…` | `01a24577…` |
+| NIFL Premiership | 08-07 | Cliftonville–Crusaders | `01a21317-8ea4…` | `01a2501a…` |
+| Challenge League | 08-07 | Aarau–Stade Nyonnais | `01a21317-6846…` | `01a245af-9ac7…` |
+| Challenge League | 08-07 | Etoile Carouge–Xamax | `01a21317-6877…` | `01a245af-9af0…` |
+| Challenge League | 08-07 | Wil–Winterthur | `01a21317-6810…` | `01a245af-9ab2…` |
+
+- [x] Merge: `footballctl dedupe pair` × 8, note
+  `2026-12-09: azonos-napi duplikátum; a v1-import helyőrző időpontú sora az
+  áldozat, a football-data pontos idejű sora a túlélő.`
+  Audit-id: `01a25aad-5482…`, `-5525…`, `-55c5…`, `-566c…`, `-571d…`,
+  `-57b9…`, `-5856…`, `-58f8…`.
+- [x] Ellenőrzés: áldozat-sor `core.match`-ben **0**; `ops.dedupe_archive` **8**
+  új sor (8 különböző áldozat), `match_dedupe_merge` audit **8**; a túlélők
+  kickoffja változatlan (`exact`), provenance összevonva (5+10=15, illetve
+  5+50=55), eredmény 1, insight 1, aktív ref 2, gate 1; maradék csoport a négy
+  versenyben **0**; árva provenance **0**, törölt meccsre mutató aktív ref a
+  kötegből **0**.
+- [x] Visszaállítás: ugyanaz, mint a Szelet 26 merge-nél (`ops.dedupe_archive`
+  payload + `ops.audit_event`); kickoff-visszaállítás nem kell, mert a túlélő
+  ideje nem változott.
+- [!] Miért nem látta eddig a napi integritás: a `duplicate_fixture_groups`
+  **UTC-nap** szerint csoportosít, a v1 helyőrző sor viszont 00:00 helyi idő =
+  22:00Z előző nap, ezért más UTC-napra esett, mint a valódi sor.
+- [!] A mai integritás-riport szerint **5** további hard-fail csoport maradt
+  (nem ezekben a versenyekben): I Liga ×4 (Pogoń Grodzisk Mazowiecki négy
+  meccse) + Second Division (Al Mesaimeer–Umm Salal). Ezek javítása külön
+  döntés.
+- [!] Őrült, de nem a szeletből való: **11** aktív forrás-ref mutat nem létező
+  meccsre (soccerway ×10, espn ×1, `01a1fb…`/`01a20d…` id-k). Ez a merge-ek
+  előtt is fennállt, a mai köteg nem érintette.
+
+### Nem ellenőrzött (duplikátum-kör)
+
+- Az app napi listáit nem néztem meg a 8 merge után; azt sem ellenőriztem, hogy
+  a törölt áldozatok helyett a túlélő jelenik-e meg a felületen.
+
+### 2026-12-09: UEFA klubversenyek prioritása a DB-ben (BL 5, EL 8, UECL 9)
+
+A szótár-javítás (`competitions.rs` ENTRIES) megvolt, de a DB-ben a régi
+forrás-érték maradt, mert a futó daemon a régi binárison írja a prioritást.
+
+- [x] `core.competition.priority`: Champions League **30 → 5**, Europa League
+  **60 → 8**. Conference League már **9** volt, nem kellett írni.
+- [x] Audit: 2 `competition_priority_revision` esemény (subject: a verseny
+  entitása), detail: `competition`, `old_priority`, `new_priority`, `matches`
+  (7814 / 12036), `reason`, `evidence` (a szótár ENTRIES sora).
+- [x] Ellenőrzés olvasással: CL 5 (tier 0), EL 8 (tier 1), UECL 9 (tier 1).
+- [x] Visszaállítás: `UPDATE core.competition SET priority = <old>` a régi
+  értékkel (30 / 60), új `competition_priority_revision` audit mellett.
+- [!] A futó daemon a régi binárison fut, ezért a következő ingest a forrás
+  prioritását (30/60) visszaírhatja. Tartós javításhoz újra kell telepíteni a
+  daemont (`scripts/install-footballd-agent.sh`), és ez külön jóváhagyás kell.
+- Nem ellenőrzött: az app/API lista válasza token nélkül nem kérdezhető le,
+  ezért a felületet nem láttam.
+
+### 2026-12-09: RJ1 reject-sorok szétválasztása (safe / doubtful)
+
+Az RJ1 döntés szövege („a jelölt a(z) <cc> ország versenyeiben szerepel”) akkor
+biztonságos, ha a javasolt név és a jelölt neve **ugyanaz a klub**. Ha a név
+város- vagy klubszóban tér el (Bay FC vs Tampa Bay Sun FC, Lok Leipzig vs Lok
+Stendal), a reject nem bizonyított.
+
+- [x] 172 RJ1 sor; 171 sorhoz van jelölt entitás (1 sor már `approved`:
+  Birmingham City U21, nem érintett).
+- [x] Szabály: normalizált név (ékezet, klubtípus-szavak, évszám, zárójeles
+  ország/év jelölő nélkül) azonos → **safe**; ha plusz szó van, akkor safe csak
+  akkor, ha a közös alapnév az országban egyetlen senior klubra illik; eltérő
+  szó → **doubtful**. Kézi felülbírálat a klubtípus-rövidítésekre (ASD, FKS,
+  MSK, RC, City, BG, Hapoel, Neon, Sportivo).
+- [x] Eredmény: **142 safe** (maradt `rejected`, nem írtam rájuk) és
+  **29 doubtful**. Példa doubtfulra: Lok Leipzig/Stendal, Bay FC/Tampa Bay Sun,
+  Gimnasia Concepción/Chivilcoy, San Martín Formosa/Tucumán, Mumbai FC/Mumbai
+  City, Sarpsborg FK/Sparta Sarpsborg, Rio Branco állami jelölők, Häcken II.
+- [x] A 29 doubtfulból **27 visszanyitva** `pending`-re (`review_reopen` audit,
+  detail: `code=RJ1`, `proposed_name`, `candidate_name`, `difference`).
+- [x] **A 2 blokkolt doubtful sor megoldva** (2026-12-09): a délutáni
+daemon két azonos kulcsú pending ikersort nyitott (`Bengaluru United FC`
+  `01a25aad-9a1f-…`, `San José`  `01a25abc-e58f-…`). Az ikersorok teljes
+  sora `review_superseded` auditba került (`deleted_row`), majd törölve lettek;
+  a két ismert sor (`01a25982-359b-…`, `01a24b16-5456-…`) `review_reopen`-nal
+  `pending` lett, a döntés-irány pedig `review_decision_revision`-nal: Bengaluru
+  → **link** a létező `Bengaluru United` (IN) entitáshoz, San José →
+  **approve-create**. Ellenőrzés: mind a 29 doubtful sor `pending`, 0 hiányzó sor.
+  Visszaállás: az ikersorok visszaszúrása a `review_superseded.deleted_row`
+  JSON-ből, a két sor visszaállítása `rejected`-re új audit mellett.
+
+### 2026-12-09: RJ2/RJ3/RJ4 névkülönbség-vizsgálat
+
+Ugyanaz a szabály, mint az RJ1-nél (klubtípus-szó/évszám nélkül azonos név →
+safe; város- vagy klubszó-eltérés → doubtful).
+
+- [x] 196 RJ2/RJ3/RJ4 sor: **113 safe**, **83 doubtful** (66 csapat, 17 bíró).
+- [x] A 66 kétes csapatsorból **15 újranyitva** `pending`-re (`review_reopen`
+  audit, detail: `code`, `proposed_name`, `candidate_name`, `difference`):
+  pl. `St. Patrick's Athletic` / `… U19`, `New Zealand` / `New Zealand U17`,
+  `Ireland (W)` / `Northern Ireland (W)`, `Medina United FC` / `United FC`,
+  `Shanghai Port FC` / `Port FC`, `AS Bamako` / `AS Réal Bamako`,
+  `Shabab Al Ahli` / `Al Ahli`, `Real Murcia Imperial` / `Real Murcia`,
+  `Cultural Leonesa II` / `Cultural Leonesa`.
+- [x] 1 sor (`New Zealand`) pending ikersora miatt blokkolt volt: az ikersor
+  `review_superseded` audittal (teljes sor JSON) törölve, a régi sor nyílt meg.
+- [x] A többi 51 csapatsor safe (klubtípus-előtag: PFK/MFK/OKS/MKS/SV/US,
+  város-utótag: Pula, Berlin, Varna, Maputo, vagy szórend-csere).
+- [!] **17 bíró-sor** (`Alan Dale` / `A Dale`, `Andrew Kitchen` / `R Madley`,
+  …) nem tartozik a város/klubszó szabályhoz; külön döntés kell (egyesek
+  ugyanaz a személy kezdőbetűvel, mások más bíró). Érintetlenül `rejected`.
+- [x] Ellenőrzés: a 196 sorból 167 `rejected`, 15 `pending` (a visszanyitottak),
+  14 korábban `approved`.
+- [x] Visszaállítás: a 15 sor visszaállítása `rejected`-re új `review_reopen`
+  audit mellett; az ikersor a `review_superseded.deleted_row`-ból visszaszúrható.
+
+### 2026-12-09: RJ1 kétes sorok döntése (29 sor)
+
+Döntés soronként (bizonyíték: meglévő entitások, város/klubszó):
+
+- [x] **16 approve-create** (különböző klub): 1. FC Lok Leipzig, Bay FC (W),
+  FC VSS Košice, Mumbai FC, Häcken II (női), RKSV Nuenen II (W), Roi Et United FC,
+  San José, San Martín de Formosa, Sarpsborg FK (×2), South Carolina State,
+  Texas A&M, Udon United, Unión Mar del Plata, Gimnasia y Esgrima de Concepcion.
+- [x] **5 link** (meglévő entitás): Bengaluru United FC → Bengaluru United;
+  Coton Sport Ouidah → Coton Sport (BJ); Gokulam Kerala FC → Gokulam FC;
+  Juventud Unida Univ. → Juventud Unida Universitario; Santa Cruz RN → Santa Cruz de Natal.
+- [x] **6 sor döntve**: Coton Sport Ouidah (link), Häcken II (női) (approve-create),
+  RKSV Nuenen II (W) (approve-create), St Helens (link), São Raimundo (link),
+  Zielona Góra (link) — bizonyíték: csak egy klub létezik az adott városban/országban.
+- [!] **4 bizonytalan, pending maradt**: Fort Wayne (×2), Nuova Igea Virtus,
+  Universidad San Carlos.
+- [x] **4 sor a klub már létezett entitásként → link/merge**: Bengaluru United FC
+  (már korábban linkelve), Roi Et United FC (új entitás merge-elve a meglévő
+  Roi Et United-ba), San Martín de Formosa (merge-elve San Martín Formosa-ba),
+  St. Thomas (FL) (linkelve a meglévő St. Thomas men's entitásra).
+  Az Roi Et és San Martín merge `--via-alias` audit mellett, `ops.entity_merge_archive`.
+- [x] Ellenőrzés: 21 `approved`, 8 `pending`; 16 `identity_approve_create`-szerű
+  új entitás + 5 link audit.
+- [x] Visszaállítás: az `approved` sorok visszaállítása `pending`-re új audit
+  mellett; az új entitások az `ops.entity_merge_archive`-ból / entity táblából
+  nyomon követhetők.
+- [x] Visszaállítás: a 27 sor visszaállítása `rejected`-re ugyanazzal a
+  döntéssel (`S266` note), új `review_reopen` audit mellett.
+
+### 2026-12-09: Al Ain (Uae) kontextus-bizonyíték
+
+- [x] A review-sor (`01a24f33-5674…`) **nem pending**: 13:13:52-kor `approved`
+  lett, kontextusa `country_code = AE`, a forrásrekord a létező `Al-Ain` (AE)
+  entitáshoz kapcsolódik.
+- [x] A megfigyelés (openfoot `b1d05214`, `team_al_ain_uae_asia`,
+  `01a24f32-ecec…`, 2026-12-07) saját payloadjában a `country_code` **üres**,
+  ezért az ország bizonyítéka más rekordokból jön: ugyanazon forrás
+  `team_al_ain_unit` megfigyelései (AE), a v1-import `v1t-26155` (AE), az
+  openfoot `ls_uae1` (UAE Pro League) meccskulcsok, valamint a cél-entitás
+  `Al-Ain` (AE): 4 aktív ref, 523 meccs UAE versenyekben.
+- [x] Az új `review_context_evidence` audit-esemény rögzíti a fenti
+  bizonyítéklistát (13:29:58).
+- [!] `approve-create` **nem** futott: új `Al Ain (Uae)` entitás duplikálná a
+  létező `Al-Ain` (AE)-t (0 ilyen nevű entitás van most).
+
+### 2026-12-09: RJ1 doubtful sorok → approve-create irány
+
+A 29 doubtful RJ1 sor átvizsgálása után a döntés-irány megváltozott ott, ahol a
+név bizonyíthatóan más klubra utal.
+
+- [x] **19 sor** új döntés-iránya `approve-create` (`review_decision_revision`
+  audit: `old_decision=reject`, `new_decision=approve-create`, `code=RJ1`,
+  `proposed_name`, `candidate_name`, `evidence`). Ebből 18 `pending`,
+  1 (`San José`, `01a24b16-…`) `rejected` maradt, mert van `pending` ikersora
+  (`uq_review_pending`); a döntés auditja ettől függetlenül rögzítve.
+- [x] Bizonyíték típusa: más város/állam a névben (Leipzig/Stendal,
+  Concepción/Chivilcoy, Santa Cruz RN/Santa Cruz), más klubszó
+  (Mumbai FC/Mumbai City, Sarpsborg FK/Sparta Sarpsborg, Unión/Kimberley),
+  klub vs egyetem (Fort Wayne/Purdue Fort Wayne, South Carolina State/South
+  Carolina, Texas A&M/East Texas A&M), régi/új klub (FC VSS Košice/FC Košice,
+  Nuova Igea Virtus/Igea Virtus).
+- [!] **4 sor**: a javasolt klub már létezik entitásként, ezért ezekre nem
+  `approve-create` kell, hanem kapcsolás: `Bengaluru United FC` → `Bengaluru
+  United` (IN, 6 meccs), `Roi Et United FC` → `Roi Et United` (TH, 54),
+  `San Martín de Formosa` → `San Martín Formosa` (AR, 21), `St. Thomas (FL)` →
+  `St. Thomas` (US, 19).
+- [!] **6 sor** maradt nyitott (nem bizonyítható más klub): `Coton Sport Ouidah`
+  (a jelölt is BJ), `Häcken II (női)`, `RKSV Nuenen II (W)` (tartalékcsapat),
+  `São Raimundo`, `Zielona Góra` (valószínűleg ugyanaz a klub), `St Helens`
+  (a forrás-versenyek rögbi ligák).
+- [x] Entitás ebben a lépésben **nem** készült; a létrehozás a következő
+  végrehajtási lépés.
+- [x] Visszaállítás: a 19 sor visszaállítása `reject`-re új
+  `review_decision_revision` audittal (old/new fordítva).
+
+### 2026-12-10: RJ1 maradék sorok külső bizonyítékkal (7 sor)
+
+Minden döntéshez külső forrás (klubtörténet, székhely, bajnokság), nem csak a
+DB-ben látható név. Mind a 7 sor döntve, 0 nyitva.
+
+- [x] **Fort Wayne (×2, US)** → `approve-create`, új entitás
+  `01a25ede-624a-75b2-a070-6f748c23591b` (`Fort Wayne`, US): a Fort Wayne FC
+  2019-ben alakult,
+  2021–2025 USL League Two, 2026-tól USL League One (fortwaynefc.com,
+  Wikipedia). Nem azonos a Purdue Fort Wayne egyetemi csapattal (a jelölt).
+  A két sor ugyanarra az entitásra került (a második `approve-create` újra
+  használta a meglévőt).
+- [x] **Nuova Igea Virtus (IT)** → `link` a meglévő `Igea Virtus`
+  (`01a1f398-e53e…`): ugyanaz a klub (Barcellona Pozzo di Gotto, 1946),
+  2022-ben vette fel az „ASD Nuova Igea Virtus” nevet (nuovaigeavirtus.it,
+  Wikipedia).
+- [x] **São Raimundo RR (BR)** → `approve-create`, új entitás
+  `01a25ede-6429-739c…` (`São Raimundo RR`, BR): São Raimundo EC, Boa Vista,
+  Roraima, 1963.01.02. Külön klub a São Raimundo AM-tól (Manaus, 1918).
+- [x] **Zielona Góra II (PL)** → `approve-create`, új entitás
+  `01a25ede-650b-731e…` (`Zielona Góra II`, PL): a Lechia Zielona Góra II
+  tartalékcsapata (IV liga lubuska / III liga). Külön csapat a Lechia
+  Zielona Góra-tól; ilyen nevű entitás nem volt.
+- [x] **St Helens (GB) HELYESBÍTVE** → nem St Helens Town, hanem
+  **FC St. Helens** (`01a21300-4304…`). A `v1t-14718` forrásrekord FA Kupa-
+  eredményei pontosan az FC St Helens meccsei (Emley 0-1 idegenben 2024.08.04;
+  Glossop North End 1-1 és 3-1, Atherton Laburnum Rovers 0-2 2025-ben).
+  A St Helens Town 2022-ben a Liverpool County Premierbe esett, nem volt FA
+  Kupában. A korábbi jegyzet („nincs külön St Helens FC”) téves volt: az FC
+  St Helens 2014-ben alakult. Változás: `identity.source_entity_ref`
+  `v1t-14718` entity_id átírva, `identity_ref_relink` audit (old/new,
+  bizonyíték-URL-ek), a review-sor jegyzete javítva. A döntés `approved` marad.
+- [x] **Universidad San Carlos** → `approve-create`, új entitás
+  `01a25ee0-393f-74db…` (`Universidad San Carlos`, GT), a kontextus javítása
+  után. Bizonyíték a forrás-versenyből és -meccsekből: a `v1t-24990` 20 meccse
+  a 2017-es guatemalai Primera División (2. osztály) Apertura, Grupo B
+  idénye; mind a 10 ellenfél guatemalai klub (Mictlán, Aurora, Mixco, Carchá,
+  Sansaré, Comunicaciones II, Sacachispas, Quiriguá, Chiantla, Jocotán).
+  A v1 verseny-bucket (`tournaments.id=122`, „Liga Profesional Argentina”)
+  kevert gyűjtő (54 AR, 15 GT, 10 CU, 8 NI csapat), ezért az „AR” címke nem
+  bizonyíték. Meccs-egyezés: a v1 2017-09-16-i `1-0 Jocotán` eredménye pontosan
+  a DCA 2017-09-16-i tudósítása („Universidad de San Carlos superó a Jocotán
+  1-0 en el Revolución”), a 2017-11-13-i liguilla-párosítás (Chiantla–USAC)
+  szintén egyezik. A valódi klub az Universidad de San Carlos (USAC),
+  Guatemalaváros. Nem a costa rica-i AD San Carlos (Ciudad Quesada, 1965),
+  ezért nem link. A `CR → GT` kontextus-javítás `review_context_evidence`
+  auditban (old/new, bizonyíték); ezután futott az `identity_approve_create`.
+  A döntés-jegyzet és egy második `review_context_evidence` audit a
+  verseny-bizonyítékot is rögzíti.
+- [x] Ellenőrzés (2026-12-10 08:35): mind a 4 sor `approved`, 0 `pending`
+  ebből a körből; az új entitás országa GT; a `v1t-24990` ref az új entitásra
+  mutat; a review-sor audit-lánca: `identity_reject` (korábbi) →
+  `review_reopen` → `review_decision_revision` → `review_context_evidence` →
+  `identity_approve_create`.
+- [x] Visszaállítás: a 4 új entitás törlése / a 2 link (Nuova Igea Virtus,
+  St Helens) visszaállítása `review_reopen` + `review_decision_revision`
+  audittal; a St Helens ref
+  visszaírása a `identity_ref_relink` audit `old_entity_id`-jével, új audit
+  mellett; az Universidad San Carlos sor kontextusának visszaírása CR-re a
+  `review_context_evidence` audit `old_value`-jével, új audit mellett.
+
+### 2026-12-10: 11 árva aktív match-forrás-ref lezárása
+
+11 `identity.source_entity_ref` sor (`entity_kind='match'`, `status='active'`)
+olyan meccs-azonosítóra mutatott, amely nem létezik a `core.match`-ben:
+soccerway 10, research/ESPN 1. Ellenőrzés: `not exists (select 1 from core.match …)`
+→ 11 sor, forrásonként 10 + 1.
+
+Honnan maradtak:
+
+- [x] **8 soccerway ref** (2026-11-21 01:01-es ingest): algériai Ligue 1
+  „1. divízió” (DZ) hamis, `postponed`, `date_only` fixture-ökre mutattak.
+  A meccseket ugyanaznap 15:06-kor törölte a `dedupe` (S78: „research hamis
+  fixture, a valós forduló 25/11–01/12”), a teljes meccs-sor az
+  `ops.dedupe_archive.payload`-ban van. A ref-sorok aktívak maradtak.
+- [x] **2 soccerway ref** (2026-11-21 09:42, S68c): a meccs-sor téves
+  csapatokkal (senior a U17 helyett) készült, ezért törölve; a helyes U17
+  fixture megmaradt (`Serbia U17–Honduras U17` 13:30+01,
+  `Tanzania U17–Costa Rica U17` 14:00+01). A két ref a törölt id-n maradt.
+  A megfigyelések kickoffja (12:30Z, 13:00Z) és versenye („U17-es VB”)
+  pontosan a megmaradt meccsekre illik.
+- [x] **1 research/ESPN ref** (2026-11-24 15:25): `espn:401928183`, törölt
+  (`canceled`) U-21 barátságos meccs két `TBD` placeholdercsapattal
+  (2026-10-03). Kanonikus meccs nem készült, és nincs `dedupe_archive` sor sem.
+
+Döntés és végrehajtás (egy tranzakció, 11 audit-esemény):
+
+- [x] **2 relink**: a két S68c-es soccerway ref a megmaradt U17 meccsre került
+  (`match_ref_relink` audit: `old_entity_id`, `new_entity_id`, `old_row`,
+  bizonyíték). Ellenőrzés: mindkét célmeccs létezik, a ref `active`.
+- [x] **9 lezárás**: 8 hamis algériai fixture + 1 canceled TBD meccs refje
+  `rejected` lett (`match_ref_close` audit: `missing_match_id`, `old_status`,
+  `new_status`, teljes `old_row`, ok).
+- [x] **Ellenőrzés**: `entity_kind='match' and status='active' and nincs
+  core.match` → **0**; a 9 lezárt sorból 9 `rejected`, 0 `active`;
+  audit: `match_ref_relink` 2, `match_ref_close` 9.
+- [x] **Visszaállítás**: a 2 relink visszaírása a `match_ref_relink` audit
+  `old_entity_id`-jével, új audit mellett; a 9 lezárás visszaállítása
+  `status='active'`-ra a `match_ref_close` audit `old_row`-jából, új audit
+  mellett. A 8 törölt (hamis) meccs sora az `ops.dedupe_archive.payload`-ból
+  szúrható vissza, ha valaha kellene.
+- [!] Nem ellenőriztem: a jövőbeli ingest viselkedését arra az esetre, ha a
+  forrás újra küldi ugyanezeket a rekordokat. A `rejected` ref a
+  `(source_id, entity_kind, source_entity_id)` egyedi kulcs miatt bent marad,
+  ezért a sor újra nem nyílik meg automatikusan.
+
+### 2026-12-10: Universidad San Carlos — reviewed alias
+
+- [x] Új reviewed alias a `Universidad San Carlos` (GT) entitáson:
+  `Universidad de San Carlos` (`identity.alias` id `30925d45-c12a…`,
+  `lang=und`, `country_code=GT`, `gender=male`, `age_group=senior`,
+  `branch=senior`, `status=reviewed`, `method=manual_review`).
+- [x] Ok: a források a pontos nevet használják (DCA 2017: „Universidad de San
+  Carlos”); a kanonikus név a rövidített forrás-alak. Így a későbbi források
+  pontos néven is illeszkednek.
+- [x] Audit: `identity_alias_add` (teljes sor + ok + bizonyíték).
+- [x] Ellenőrzés: az alias foldja `universidaddesancarlos`, a kanonikusé
+  `universidadsancarlos` — külön kulcs; nincs más entitás ugyanezzel a folddal.
+- [x] Visszaállítás: `DELETE FROM identity.alias WHERE id='30925d45-c12a…'`
+  új audit mellett (a sor az `identity_alias_add` audit `row` mezőjében megvan).
+
+### 2026-12-10: cargo test -p football-ingest (korábban nyitott ellenőrzés)
+
+- [x] `cargo test -p football-ingest -- --test-threads=1` → **EXIT=0**:
+  230 teszt, 0 failed, 0 ignored (33 teszt-bináris + doc-tests).
+- [x] Lemezállapot a futás előtt: 10 Gi szabad, „No space left on device” nem
+  jelentkezett.
+- [x] Megjegyzés: a `--test-threads=1` a storage/identity advisory lock miatt
+  kell; a futás háttérben, naplóval történt (`/tmp/ingest_test.log`).
+
+### 2026-12-10: nem létező entitásra mutató aktív refek (team/player/referee/competition)
+
+- [x] Ellenőrzés: `entity_kind in ('team','player','referee','competition') and
+  status='active' and not exists (core.entity)` → **1 találat** (research,
+  `espn:132938`), 0 player/referee/competition.
+- [x] Ok: a ref `entity_id`-ja a **review-sor azonosítója** volt
+  (`01a1fb68-d4f4-71d3-…`), nem entitás. Ugyanezt a review-sort 2026-11-21
+  12:06-kor `identity_approve_create` hagyta jóvá, és létrehozta az
+  `01a1fdc9-36e5-746a-b041-95196715247d` (`RFC Liege`, BE) entitást. A régi
+  id-hoz nem tartozott entitás, és nincs merge-archív bejegyzés sem.
+- [x] **Javítás relinkkel**: a ref az `RFC Liege` (BE) entitásra mutat;
+  audit `identity_ref_relink` (old/new id, old_row, ok, bizonyíték).
+- [x] Ellenőrzés: a négy típusra a nem létező entitásra mutató aktív ref → **0**;
+  a ref `active`, a cél `RFC Liege`.
+- [x] Visszaállítás: az `entity_id` visszaírása a `identity_ref_relink` audit
+  `old_entity_id`-jével, új audit mellett.
+
+### 2026-12-10: tiszta név-változat párok reviewed aliasként (S287)
+
+- [x] Felmérés (újraépítve, mert a korábbi lekérdezés nem maradt meg): csapat
+  review-sorok (approved + pending), ahol a forrásnév zárójeles ország/jelölő
+  levágása után foldolva egyezik a klub nevével. Jelölős (U17/W/női/Res./II/old)
+  és évszámos zárójeles párok kizárva → **112 pár** (84 döntött + 28 nyitott).
+- [x] Biztonsági szűrők: ország egyezés (XX = ismeretlen, GB-alrégió = GB);
+  női cél férfi névrokonnal (Leverkusen, Hong Kong) és évszámos defunct zárójel
+  (RFC Seraing 1904-1996, Rotor Volgograd 1929-2005) **nem** kapott aliast.
+- [x] Apply: **93 új** reviewed alias (`lang='und'`, ország a kanonikus ISO2,
+  XX → NULL, GB-WLS → GB; gender/age_group/branch a csapatról), 15 párnak már
+  volt aliase. Audit: 93 `identity_alias_add` sor,
+  `detail.batch='alias-backfill-2026-12-10'`, `reviewed_by` ugyanez.
+- [x] Ellenőrzés: a 112 páros felmérésben **109 fedett, 3 alias nélkül**
+  (Leverkusen, RFC Seraing (1904-1996), Rotor Volgograd (1929-2005)).
+  Összevont entitásra mutató új alias: 0; egy entitáson belüli duplikált fold: 0.
+- [x] Visszaállítás: `DELETE FROM identity.alias WHERE
+  reviewed_by='alias-backfill-2026-12-10' AND status='reviewed';` + `identity_alias_remove`
+  audit sorok ugyanazzal a batch-jelöléssel.
+- [!] Nem ellenőrzött: valódi ingest-tel nem futtattam újra a neveket, csak a
+  linker alias-lekérdezését mímeltem SQL-lel (1 entitás találat).
+
+### 2026-12-10: rossz team-refek javítási terve (S288)
+
+- [x] Besorolás (dry-run, olvasás): **647** téves hivatkozás (mind `soccerway`)
+  + **251** metaadat-hiba (főleg `research`). A téves hivatkozás bontása:
+  A 285 / B 229 (1 jelölt) → relink; C 10 + E 11 (több jelölt) → kézi;
+  D 79 (magyar név, senior alias + markerszám) → relink; F 33 (nincs cél) →
+  kézi, alias vagy lezárás.
+- [x] Terv lefektetve: `docs/superpowers/plans/2026-12-10-team-ref-repair.md`
+  (szabályok, idempotencia, audit-nevek, visszaállítás, nyitott kérdések).
+- [!] Végrehajtás **nem** indult; adat nem változott. A tervhez tartozó script
+  még nem készült el.
+
+### 2026-12-10: merge-őr, auditált ref-lezárás, új integritás-mutató (S289)
+
+- [x] `dedupe::merge_duplicate`: új őr `survivor == duplicate` → hiba
+  (`… survivor = duplicate`), tranzakció előtt; nincs írás.
+- [x] Új `dedupe::close_match_refs(tx, match_id, reason)`: az aktív match-refek
+  `rejected`-re zárása, refenként `match_ref_close` audit
+  (`subject_kind='source_entity_ref'`, detail: match_id, source_id,
+  source_entity_id, reason). A `merge_duplicate` a törlés előtt hívja.
+- [x] Új integritás-mutató `active_match_refs_without_match`
+  (`kind='match'`, `status='active'`, nincs `core.match`); része a
+  `has_hard_failures()`-nek, megjelenik a CLI-ben és az API `OpsIntegrity`-ben.
+- [x] Tesztek: `merge_duplicate_rejects_identical_survivor_and_duplicate`,
+  `close_match_refs_rejects_active_refs_and_writes_audit`,
+  `orphan_match_ref_is_hard_failure_until_closed`.
+- [x] FUTOTT: `cargo test -p football-storage --test dedupe_merge --test integrity
+  -- --test-threads=1` → **13 passed, 0 failed** (9 + 4);
+  `cargo clippy -p football-storage -p football-api -p footballctl --all-targets
+  -- -D warnings` → EXIT=0; `cargo fmt --all --check` → EXIT=0;
+  `./scripts/db-check.sh` → OK (dev 66 tábla, teszt 0 üzleti sor).
+- [!] A munkakönyvtárban más, nem ehhez a szelethez tartozó módosítások is
+  vannak (apps/*, identity, ingest); ezekhez nem nyúltam tartalmilag.
+  A `cargo fmt --all` a teljes workspace-t formázta.
+- [x] Visszaállítás: a három fájl érintett hunkjainak visszavétele
+  (`dedupe.rs`, `integrity.rs`, a két tesztfájl, `main.rs`, `ops.rs`).
+
+### 2026-12-10: fail-closed lezárt match-refre az ingestben (S290)
+
+- [x] `canonicalize`: a fixture feldolgozása előtt megnézi a
+  `(source_id,'match',source_match_id)` refet. Ha `rejected`: a fixture
+  **kimarad**, nem jön létre és nem módosul meccs, a ref `rejected` marad.
+  Audit: `match_ref_rejected_skip` (subject: a ref, detail: source_code,
+  source_entity_id, reason), naponta egyszer refenként.
+- [x] A match-ref upsert `DO UPDATE` ága `WHERE source_entity_ref.status='active'`
+  feltételt kapott: a lezárt (rejected) sort újraküldés nem nyitja vissza.
+- [x] Teszt: `rejected_match_ref_skips_fixture_and_stays_rejected`
+  (`tests/canonicalize_fixture.rs`): nincs új meccs, a meccs `round_label`
+  őrszem nem változik, a ref `rejected`, az audit 1 sor két futás után.
+- [x] FUTOTT: `cargo test -p football-ingest -- --test-threads=1` →
+  **231 passed, 0 failed** (EXIT=0, `/tmp/ingest_failclosed.log`);
+  `cargo clippy -p football-ingest --all-targets -- -D warnings` → EXIT=0;
+  `cargo fmt --all --check` → EXIT=0; `./scripts/db-check.sh` → OK
+  (dev 66 tábla, teszt 0 üzleti sor).
+- [x] Visszaállítás: a `canonicalize.rs` két hunkjának és a tesztnek a
+  visszavétele.
+
+### 2026-12-10: rossz team-ref párok klaszter-terve (S291, csak felmérés)
+
+- [x] Friss mérés: 647 rossz (marker-ütköző) team-ref, 84 senior célentitás,
+      234 forrásnév. Ifjúsági jelölő → senior: 645 sor **130 klaszterben**
+      (1–5 sor/klaszter). Egyetlen youth jelölt: 127 klaszter; két jelölt:
+      3 klaszter. „Női" találat csak 2, mindkettő hamazpozitív
+      (`Hà Nội FC`, `Công An Hà Nội` — a `n[oő]i` minta).
+- [x] Terv beírva: `docs/superpowers/plans/2026-12-10-team-ref-repair.md`
+      §10 (F1 relink 127 klaszter, F2 döntés 3 klaszter, F3 entitás-létrehozás
+      csak jóváhagyással, F4 regex-javítás).
+- [x] Adatváltozás **nem** történt; a dry-run és az apply külön jóváhagyást kér.
+
+### 2026-12-10: integritás-mutató a napi kapuba (S292)
+
+- [x] Ellenőrizve, hogy az S289 három eleme a kódban van:
+      `dedupe::merge_duplicate` őr (`survivor == duplicate` → hiba,
+      `dedupe.rs` ~928), `close_match_refs` (~882) hívva a
+      `DELETE FROM core.match` előtt (~1153), és
+      `IntegrityReport.active_match_refs_without_match` (`integrity.rs:48`,
+      `has_hard_failures`-ben, `footballctl integrity`, `OpsIntegrity`).
+- [x] Új: `scripts/check-foundation.sh` a `db-check.sh` után futtatja a
+      mutató célzott lekérdezését (ugyanaz az SQL, mint `integrity.rs:191`).
+      Ha > 0: `HIBA: N aktív match-ref nem létező meccsre mutat`, EXIT=1.
+- [x] FUTOTT: `./scripts/check-foundation.sh` → **EXIT=0**, a naplóban
+      `OK: aktív match-ref meccs nélkül = 0` (`/tmp/gate_s289.log`),
+      `cargo test -p football-storage --test dedupe_merge --test integrity`
+      → 9 + 4 passed; `./scripts/db-check.sh` → OK (dev 66 tábla,
+      50 224 827 sor; teszt 0).
+- [x] A predikátum pozitív ága: szintetikus árva refre a lekérdezés `1`-et ad.
+- [ ] Nem futtatott: a teljes `footballctl integrity` a dev DB-n >10 perc
+      (nagy táblák), ezért a kapu a célzott lekérdezést használja. A két SQL-t
+      együtt kell tartani.
+
+### 2026-12-10: lezárt match-ref védelem — kapu-futtatás (S293)
+
+- [x] A kód ellenőrizve: `canonicalize.rs` ~392–430 a `rejected` refre
+      kihagyja a fixture-t (`match_ref_rejected_skip`, napi egy audit), ~759
+      az upsert `DO UPDATE` ága `WHERE source_entity_ref.status='active'`.
+- [x] Teszt: `rejected_match_ref_skips_fixture_and_stays_rejected` →
+      `cargo test -p football-ingest --test canonicalize_fixture` 11 passed.
+- [x] `./scripts/check-foundation.sh` → **EXIT=0**: dev/teszt db-check OK,
+      `OK: aktív match-ref meccs nélkül = 0`, 51 teszt-binary,
+      **319 passed, 0 failed** (`/tmp/gate_s290.log`).
+- [x] Teszt-DB a futtatás után újraépítve (`db-reset.sh`), `db-check.sh` OK.
+
+### 2026-12-10: rossz team-ref dry-run (S294, csak olvasás)
+
+- [x] Dry-run: 127 egyjelöltes klaszter, **630 ref** relinkelhető 127 youth
+      entitásra; 3 kétjelöltes klaszter (Faroe Islands U19, Lithuania U19,
+      Ukraine U19) 15 sorral — ezek duplikált youth entitások, nem relinkelhetők.
+- [x] 7 klaszternél országkód-hiány (`XX`) az egyik oldalon; a relinket nem
+      blokkolja, külön adatpótlás.
+- [x] Beírva: `docs/superpowers/plans/2026-12-10-team-ref-repair.md` §10.7.
+- [x] Adatváltozás nem történt (csak SELECT).
+
+### 2026-12-10: alias-kör újraellenőrzése + Alashkert duplikátum (S295)
+
+- [x] A 108-as alias-kör változatlan: 93 új reviewed alias, 93 `identity_alias_add`
+      audit sor, batch `alias-backfill-2026-12-10`. Az apply újrafuttatása
+      **nem** írt új sort (batch továbbra is 93).
+- [x] Lefedettség: 112 pár → 109 fedett, 3 szándékos kivétel (Leverkusen,
+      RFC Seraing (1904-1996), Rotor Volgograd (1929-2005)).
+- [x] Új megállapítás: az `Alashkert` / `Alashkert FC` pár nem alias-kérdés,
+      hanem **entitás-duplikátum**: két entitás, két forrás-család
+      (`openfoot`+`v1-import` vs `research fm:`/`livescore:`). Alias nem oldja
+      meg; merge döntés kell (survivor: `Alashkert`, 426 meccs; áldozat:
+      `Alashkert FC`, 17 meccs, országkód ARM vs AM).
+- [x] Adatváltozás: nincs (az apply 0 sort szúrt be).
+
+### 2026-12-10: FOREIGN_TEAMS_DOMESTIC_COMPETITION blokkok csoportosítása (S296, csak olvasás)
+
+- [x] Jelenleg **230** `withheld` publish-gate sor hordozza ezt a blokkolót
+      (`ops.validation_finding`: 42 506 blocker sor, ez a futásonkénti összeg).
+- [x] Csoportosítás (meccs): **V verseny-hozzárendelés 57** (LaLiga 2 [ES] 54,
+      Primera B [CO] 3 — más ország ligájának meccsei a versenyben);
+      **T csapat-ország rossz 132** (11 verseny; pl. Rabat Ajax [NL],
+      Zejtun Corinthians [BR], Penn [GB], Kiyovu Sports [GB]);
+      **L valódi cross-border 40** (1. Liga Classic CH: LI klubok 16,
+      Premier League SG: JP/MY 9, USL: CA tartalékcsapatok 16) — ezeknél az
+      adat helyes, a szabály túl szigorú.
+- [x] Javítás nem történt (csak SELECT-ek).
+
+### 2026-12-10: játékvezető-review csoportosítás (S297, csak olvasás)
+
+- [x] 2 648 `pending` referee-review sor, mind `no_exact_match`, mind a
+      2 648 név egyedi (fold után is). Forrás: research 2 644, footballdata 4.
+- [x] Ország: csak 4 sornál van (`GB-SCT`); a többi 2 644 `context` üres.
+      A 1 195 létező referee-entitásnak **egyiknél sincs ország**.
+- [x] Egyértelmű feloldás: **0 sor** — nincs egyetlen létező referee sem
+      azonos (fold) névvel, és vezetéknév-egyezés sincs (0 sor).
+- [x] Következmény: ezek nem „melyik entitásra mutat" esetek, hanem új
+      játékvezetők. Feloldásuk entitás-létrehozás (audittal), nem alias/relink.
+- [x] Javítás nem történt (csak SELECT-ek).
+
+### 2026-12-10: „19 ref team sor nélkül” ellenőrzés (S298, csak olvasás)
+
+- [x] A mérés helyes kulcsa a `core.team.entity_id`, nem a `core.team.id`.
+      A 21 689 team sorból **17** olyan, ahol `team.id <> team.entity_id`.
+- [x] `team.entity_id` szerint: **0** olyan team-entitás van, amelynek nincs
+      team sora; és **0** aktív team-ref mutat ilyen entitásra.
+- [x] A 16 érintett (hermes/research, `espn:*` és `fm:*`) entitás mind
+      rendelkezik team sorral: `gender='female'`, `branch='women'`,
+      `age_group='senior'`, országgal (AL, AU, BO, CN, CO, DO, SE, GR, LI, MW,
+      GB-NIR, PE, SM, KR, TH, UY). A 16 csapat **56 meccsen** szerepel.
+- [x] Javítás nem történt: nincs mit javítani. Ref lezárása kárt okozna.
+
+### 2026-12-10: „más csapatra mutató" team-ref szabály + lista (S299, csak olvasás)
+
+- [x] Szabály (nem hasonlóság): országkód-eltérés (ISO-2, GB-kezeléssel) **és**
+      név-token diszjunkció (kisbetű, ékezet le, 2+ karakteres tokenek,
+      generikus tokenek nélkül).
+- [x] Mérés: 24 849 aktív team-ref review-sorral. Csak név-token: 815 sor /
+      217 entitás. Csak ország: 128 sor. **Mindkettő: 395 sor, 101 entitás,
+      136 pár.**
+- [x] Lista: `docs/superpowers/plans/2026-12-10-different-team-refs.md`
+      (136 sor, ref-id mintával, a szabály SQL-jével).
+- [x] Adatváltozás nem történt.
+
+### 2026-12-10: team-mezők javítása névjelölő alapján (S300, FUTOTT)
+
+- [x] Hiba: a névben U17/U19/… vagy W/Women jelölő, de a `core.team` sorban
+      `age_group='senior'`, illetve `gender`/`branch` nem illik hozzá.
+      Dry-run: **246 team sor** (253 aktív ref), 4 változás-típus:
+      162 male senior→youth, 72 female senior→youth, 11 female youth branch
+      youth→women, 1 male youth senior→youth.
+- [x] Apply egy tranzakcióban: 246 UPDATE + 246 `team_attribute_correction`
+      audit sor (`batch='team-marker-fix-2026-12-10'`, `detail.old/new`,
+      `entity_name`). Nincs találgatás: csak a név jelölőjét követi.
+- [x] Ellenőrzés: maradt ellentmondás **0**; audit **246**; `age_group`:
+      senior 19 959, youth 1 851 (+234); ismételt futás `0 / INSERT 0 0 /
+      UPDATE 0` (idempotens); `./scripts/db-check.sh` OK.
+- [x] Visszaállítás: az audit `detail.old` mezőiből batch szerint.
+
+### 2026-12-10: G osztály — team-mezők névjelölőből, scriptelve (S301)
+
+- [x] A javítás végleges, újrafuttatható scriptje:
+      `scripts/corrections-2026-12-10-team-markers.sql`.
+      Tartalmazza a dry-run szakaszt, az auditot és a visszaállítási SQL-t.
+- [x] 2026-12-10-i futás (S300): **246 team sor**, 246
+      `team_attribute_correction` audit sor, `batch='team-marker-fix-2026-12-10'`,
+      253 aktív ref érintett.
+- [x] Ismételt futás a scripttel: `javitando_team_sor = 0`, `INSERT 0 0`,
+      `UPDATE 0`, maradt ellentmondás **0** → idempotens.
+- [x] `./scripts/db-check.sh` → OK (dev 66 tábla, 50 285 268 sor; teszt 0).
+
+### 2026-12-10: visszaállított meccsek jelölése az archívumban (S302, FUTOTT)
+
+- [x] Dry-run: **4 archív sor** jelöl olyan meccset töröltnek, ami ma él:
+      2 `S37c` (01a1fa06-8279…, 01a1fc04-fab1…) és 2 `S78`
+      (01a1fe6d-c1de-7b68…, 01a1fe6d-c1de-7c18…).
+- [x] Apply: `note` végére „[visszaállítva 2026-12-10: a meccs él, ez a sor
+      csak történet]”, soronként `dedupe_archive_mark_restored` audit
+      (`batch='archive-restored-2026-12-10'`, `old_note`).
+- [x] Ellenőrzés: jelöletlen élő archív sor **0**; ismételt futás
+      `0 / INSERT 0 0 / UPDATE 0`; `db-check.sh` OK.
+- [x] Script: `scripts/corrections-2026-12-10-archive-restored.sql`.
+- [ ] Külön megállapítás: további **6** archív sor (`S96` 4, `S97` 2)
+      `duplicate_id`-je ma is él — ezek automatikus dedupe sorok, nem kézi
+      visszaállítások. Nincs jelölve, külön döntés kell.
+
+### 2026-12-10: kézi törlések auditjának id-pótlása (S303, FUTOTT)
+
+- [x] Meglévő események kiegészítve `match_ids` listával: S72 (2 id),
+      S78 algériai (21 id), S78 TBD (1 id). S68c: a meglévő `removed` tömb
+      `match_ids` néven is elérhető (2 id).
+- [x] Hiányzó események pótolva: **S73** (2 id) és **S74** (5 id),
+      `match_wrong_fixture_removed`, `detail.batch`, `backfilled='2026-12-10'`.
+- [x] 5 `audit_detail_backfill` sor (ki mit kapott).
+- [x] Ellenőrzés: audit id-szám = archív id-szám minden batch-nél
+      (S68c 2/2, S72 2/2, S73 2/2, S74 5/5, S78 22/22). Ismételt futás
+      `UPDATE 0 / INSERT 0 0`. `db-check.sh` OK.
+- [x] Script: `scripts/corrections-2026-12-10-audit-backfill.sql`.
+
+### 2026-12-10: A/B relink dry-run (S304, csak olvasás)
+
+- [x] Szabály: markeres forrásnév senior/férfi célon, egy jelölt markeres
+      entitás. Ref-re összevonva (nem sorra) mérve.
+- [x] Eredmény: 649 markeres sor → **161 ref**; ebből **149 relinkelhető**
+      (146 A, 3 B), **12 kétjelöltes** (kézi). 129 különböző új entitás.
+      89 sornál a mostani és az új entitás országa eltér.
+- [x] A terv 285/229-es számai sorokra vonatkoznak; ref-re összevonva 149.
+- [x] Lista: `docs/superpowers/plans/2026-12-10-ab-relink-dryrun.md`.
+- [x] Adatváltozás nem történt.
+
+### 2026-12-10: három kimaradt alias-pár döntése (S305, FUTOTT)
+
+- [x] **Leverkusen** → `Leverkusen N`: reviewed alias, női hatókörrel
+      (`gender='female'`, `branch='women'`, `country_code='DE'`), mert a
+      forrás-sor női kontextusú, és a férfi alias külön hatókörben van.
+      Beszúrva: 1 alias + 1 `identity_alias_add` audit
+      (`batch='alias-review-2026-12-10'`).
+- [x] **RFC Seraing (1904-1996)**: nincs alias, a review-sor `pending` marad
+      (más korszak, az alias összemosná).
+- [x] **Rotor Volgograd (1929-2005)**: nincs alias, `pending` marad (ua.).
+- [x] Ismételt futás: `INSERT 0 0` — idempotens. `db-check.sh` OK.
+- [x] Script: `scripts/corrections-2026-12-10-alias-three-pairs.sql`.
+
+### 2026-12-10: női jelölő szóhatárra szűkítése (S306, kód)
+
+- [x] `domain::identity::name_markers`: a magyar `női` jelölőt **nyers,
+      ékezetes** alakban keresi. A foldolt `noi` megszűnt, mert ütközött a
+      vietnámi `Nội` szóval (`Hà Nội`, `Công An Hà Nội`).
+- [x] `W`/`Women`/`Womens`/`Female` változatlan (foldolva is egyedi).
+- [x] Teszt bővítve: `Hà Nội FC`, `Công An Hà Nội` → nincs jelölő.
+- [x] Eredmény a review-neveken: 1407 → **1405** találat; a 2 eltérés
+      `Ha Noi FC` és `Cong An Ha Noi`.
+- [x] Adat nem sérült: a két entitás `gender=male`, `branch=senior`, a
+      review-sorok kontextusa is `male/senior`.
+- [x] `cargo test -p football-domain --lib` 53 passed; `clippy -D warnings`
+      domain/identity/ingest tiszta; `fmt` tiszta.

@@ -101,8 +101,8 @@ Ellenőrzések és hibaüzenetek (magyar, cselekvő):
   kézi döntés nem lehetséges.` (fail-closed: kézi ref kulcsához kell a forrás)
 
 A következő resolve a kézi ref alapján `Exact(ManualReview)`-t ad, a gate
-újranyit. Dokumentált korlát: az approve `source_entity_ref`-et ír, nem
-aliast — az alias-import külön szeletben érkezik.
+újranyit. Az approve a jóváhagyott nevet reviewed aliasként is rögzíti
+(`identity.alias`); ha ugyanaz a sor már létezik, nem ír újat (idempotens).
 
 ### `footballctl identity reject <queue-id> --note <szöveg>`
 
@@ -131,7 +131,11 @@ entitás | alias | nyelv | ország | státusz
 - Minden döntés az `ops.audit_event` táblába kerül: actor (`cli`),
   action (`identity_approve` / `identity_reject`), detail (queue_id,
   entity_id, ok, note); az `ok` a queue-sor reason-je (spec §3.2), rejectnél
-  entity_id nincs. A napló **append-only**: törlés és módosítás nélkül.
+  entity_id nincs. Az `identity_approve` detail az approve által írt alias
+  tényét is rögzíti: `alias_id` (a tényleges `identity.alias` sor id-ja),
+  `alias`, `alias_status` (`reviewed`), `alias_inserted` (új sor vagy
+  meglévő ütközés), `alias_context` (country_code, gender, age_group,
+  branch). A napló **append-only**: törlés és módosítás nélkül.
 - A `review_queue` sor státusza változik (pending → approved/rejected),
   a döntési napló megmarad.
 - **Visszavonás csak új döntéssel:** rossz jóváhagyás esetén a kézi ref
@@ -213,3 +217,12 @@ review után a gate újranyit. A parse-karantén (S2a) érintetlen.
   rollbackje: `DROP TABLE ops.entity_merge_archive;`.
 - **Őrök:** ismeretlen entitás, nem-team kind, már merge-ölt entitás,
   eltérő név vagy kontextus → hiba, nincs írás.
+- **Játékvezető-merge (2026-12-15):**
+  `footballctl identity merge-referee --from <áldozat> --to <túlélő>
+  [--via-alias "<bizonyíték>"] [--note "..."] [--apply]` — alapból dry-run.
+  Ugyanaz a minta (archívum + `ops.audit_event` `referee_merge` +
+  `merged_into_id`), de a gyermekek: aliasok, `identity.source_entity_ref`
+  és `core.match.referee_entity_id`. A már a túlélőbe merge-ölt áldozat
+  idempotens „már merge-elve” (nincs írás). Visszaállítás:
+  `scripts/rollback-2026-12-15-referee-entity-merge.sql` az archívum id-jával.
+  Részletek: `docs/superpowers/plans/2026-12-15-referee-entity-merge.md`.
