@@ -273,3 +273,27 @@
   Archív: ops.audit_20261215_logo_import_luukhopman.
 - [ ] Következő döntési pont: forrás team-ID nemi konfliktusok (research 282,
   tipplap 77, soccerway 1) és spanyol alsóbb osztályú csoportkonszolidáció.
+
+
+## Kiegészítés — S11 Primera Federación 2026/27 tisztítás (2026-12-15)
+
+- [x] 7 csapat-entitás merge (Leonesa → Cultural Leonesa, Real Avilés CF és
+  Real Aviles Industrial → Real Avilés, Real Madrid B → Real Madrid Castilla,
+  Ath Madrid B → Atlético Madrileño, CE Europa → Europa, Gimnàstic →
+  Gimnàstic Tarragona).
+- [x] 98 meccs csapat-átkötése (ops.audit_20261215_primera_fed_team_relink):
+  La Coruna → RC Deportivo Fabril, Real Madrid → Real Madrid Castilla,
+  Villarreal → Villarreal B, Águilas Doradas (CO) → CDA Aguilas FC,
+  Unión (AR) → Real Unión, Extremadura UD → CD Extremadura 1924,
+  Murcia → Real Murcia.
+- [x] Primera Division RFEF Group 1/2 (56+48 meccs) beolvasztva a
+  Primera Federación fő versenybe; duplicates-resolve 31 placeholder
+  duplikátum; azonos hazai-vendég pár szezon-duplikátumokból 35 további
+  leállítás (ops.audit_20261215_primera_fed_dup_pair).
+- [x] Eredmény: Primera Federación 2026/27 40 csapat (53 → 40), 707 aktív
+  meccs (319 finished, 387 scheduled, 1 postponed), 3+ találkozós pár nincs;
+  43 pár egyszeri, 332 pár kétszeri. Globális duplicates-resolve dry-run 0.
+- [ ] Maradék: 53 fixture adathiány a 760-as teljes szezonhoz; Murcia →
+  Real Murcia történelmi merge elhalasztva (158 lehetséges duplikátum);
+  spanyol Segunda Federación/Tercera és a többi név-ütközés külön szelet.
+- [x] Dokumentáció: docs/decisions/2026-12-15-primera-federacion-csapat-es-duplikatum-tisztitas.md.
