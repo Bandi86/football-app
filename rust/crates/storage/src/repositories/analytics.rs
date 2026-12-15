@@ -275,7 +275,8 @@ pub async fn prediction_market_samples(
     to: NaiveDate,
 ) -> Result<Vec<PredictionMarketSampleRow>> {
     sqlx::query_as::<_, PredictionMarketSampleRow>(
-        "SELECT p.match_id, m.competition_id, p.market, p.outcome,
+        "SELECT DISTINCT ON (p.match_id, p.market, p.outcome)
+                p.match_id, m.competition_id, p.market, p.outcome,
                 p.probability, r.home_ft, r.away_ft
            FROM analytics.prediction p
            JOIN core.match m ON m.id = p.match_id
@@ -283,7 +284,8 @@ pub async fn prediction_market_samples(
           WHERE p.model_version = $1
             AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $2 AND $3
             AND p.market IN ('1x2', 'ou', 'btts')
-          ORDER BY p.match_id, p.market, p.outcome",
+            AND p.as_of <= m.kickoff_at
+          ORDER BY p.match_id, p.market, p.outcome, p.as_of DESC",
     )
     .bind(model_version)
     .bind(from)
