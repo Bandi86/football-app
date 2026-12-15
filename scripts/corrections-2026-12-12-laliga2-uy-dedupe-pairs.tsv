@@ -1,0 +1,73 @@
+# duplicate_match_id	survivor_match_id	kickoff_date	home	away
+# 2026-12-13 — újrapárosítás (a DB ellen mérve).
+#   21 pár változatlan: a survivor már `finished` (a korábbi LaLiga 2-sor
+#      duplikátuma egy kész Segunda División-sornak).
+#   20 pár újrapárosítva: a régi survivor egy `canceled`, `date_only` 14:00-s
+#      sor volt, és van ugyanarra a csapatpárra egy későbbi `finished` sor.
+#      Mostantól a finished sor a survivor, a canceled sor a duplikátum.
+#      Ebből 13 azonos napi (same-day), 7 naphatáros (a finished sor a
+#      következő nap 00:00–01:30-kor kezdődik helyi időben).
+#   A 07-11-i (Huracán Ingeniero White – Colón, Primera Nacional [AR]) sor
+#      nincs ebben a listában: kézi döntés, nem merge.
+#   Megjegyzés: ebben a fájlban nincs olyan pár, amelynél a forduló hiányzik
+#      és a finished ellenpár is forduló nélküli. Mind a 20 canceled sornak
+#      NULL a fordulója, a finished ellenpároknak 12–22 a fordulója.
+# 2026-12-14 — 4 hiányzó pár felvétele (a 41-es listából kimaradt duplikált
+#      csoportok a Segunda División [UY]-ban, survivor-szabály: a finished sor
+#      marad, a canceled/date_only sor a duplikátum).
+# 2026-12-15 — a maradék 2 pár felvétele, döntés után (6-ból 6 lefedve):
+#        - Oriental–Miramar Misiones 2026-09-12: a finished sor a survivor
+#          (01a1e9e9-2da5-…, forduló nélküli), a canceled sor a duplikátum
+#          (01a2124c-…, forduló 18, eredmény 1-3). A forduló a duplikátumban
+#          maradt; a törlés után az archívumból pótolható (külön szelet).
+#        - Colon–Rentistas 2026-09-13: survivor a finished sor (01a21243-…,
+#          forduló 18, eredmény 0-1), duplikátum a canceled sor (01a1e9e9-2dae-…).
+01a24afd-8f01-77b1-9e43-446fc19c698a	01a1e9e9-2d42-75a4-b9d2-2d86373f97e2	2026-05-22	Plaza Colonia	Oriental Lisboa
+01a24afd-931b-71b4-a00a-f4b77871f691	01a1e9e9-2d43-712b-befb-6c174999f057	2026-05-24	Cerrito	Huracán Ingeniero White
+01a24afd-95f0-7522-8676-489c3e18043d	01a1e9e9-2d45-721a-99d1-5c4741a0f4bb	2026-05-31	Huracán Ingeniero White	La Luz
+01a24afd-95f2-76b3-92cf-8e918d9bbbfc	01a1e9e9-2d45-721a-99d1-5c4825985aeb	2026-06-01	Oriental Lisboa	Tacuarembó
+01a24afd-95f5-7421-8b38-787b2c7a0d4c	01a1e9e9-2d46-7683-af16-12c7adbce51b	2026-06-05	Plaza Colonia	Huracán Ingeniero White
+01a24afd-961a-753a-9c8e-74abe5ce1ad9	01a1e9e9-2d47-7648-b5ab-416e5ba0e7e6	2026-06-08	Miramar Misiones	Oriental Lisboa
+01a24afd-961c-7540-a2f4-d60649fe2706	01a1e9e9-2d48-757e-a3b9-ea22749a9161	2026-06-13	Huracán Ingeniero White	Tacuarembó
+01a24afd-9679-7628-aade-8b9b78126a8c	01a1e9e9-2d49-7384-a91c-5efbe297c813	2026-06-13	Oriental Lisboa	Rentistas
+01a24afd-967f-7700-9038-8582af3790a4	01a1e9e9-2d4a-73bb-89bc-2e3d241ed273	2026-06-19	Miramar Misiones	Huracán Ingeniero White
+01a24afd-96a1-74db-8eab-9f9736dd3454	01a1e9e9-2d4a-73bb-89bc-2e3ee6a46ec1	2026-06-20	Fénix	Oriental Lisboa
+01a24afd-96a6-70e5-b64c-2df99564f262	01a1e9e9-2d4c-7447-b573-58384a814fb7	2026-06-27	Huracán Ingeniero White	Rentistas
+01a24afd-96c7-705e-90e7-7eb89309de02	01a1e9e9-2d4c-7447-b573-583935835b03	2026-06-28	Oriental Lisboa	Colón
+01a24afd-96ca-766a-8b68-e60e2e4fda0b	01a1e9e9-2d4d-73c7-a687-443140237514	2026-07-04	Oriental Lisboa	River Plate
+01a24afd-96ec-7746-8c83-3e4b91e16644	01a1e9e9-2d4e-77b6-a63c-609e0012f910	2026-07-05	Fénix	Huracán Ingeniero White
+01a24afd-9711-72ad-adad-fb0156307b8e	01a1e9e9-2d50-7547-b4f5-95d7b71fdbf6	2026-07-12	Uruguay	Oriental Lisboa
+01a24afd-9713-75ee-ac62-88879db1e937	01a1e9e9-2d50-7547-b4f5-95d95326807c	2026-07-18	Oriental Lisboa	Huracán Ingeniero White
+01a24afd-aa9f-76e4-afd8-87bf4cd169f3	01a1e9e9-2da5-75cb-9bc8-5bcd6e782d5e	2026-09-12	Oriental Lisboa	Miramar Misiones
+01a24afd-acb5-7773-9c3e-a59c3a45b8a8	01a1e9e9-2dac-77a0-8ccf-aa8db227594a	2026-09-12	Huracán Ingeniero White	Plaza Colonia
+01a24afd-b35e-70c9-bfae-f8dc127649b3	01a1e9e9-2dc4-764b-b6a5-3a254553282a	2026-09-20	Tacuarembó	Huracán Ingeniero White
+01a24afd-bb30-713d-aa86-0524209a16ae	01a1e9e9-2de6-765d-9cd9-93a19c5eab0b	2026-10-03	Rentistas	Huracán Ingeniero White
+01a24afd-c348-71e8-a312-1a454ff53ca3	01a1e9e9-2e01-7045-83e6-cebbdb5b3e89	2026-10-12	Huracán Ingeniero White	Fénix
+# --- 20 újrapárosított tétel: duplikátum = canceled sor, survivor = későbbi finished sor ---
+01a1e9e9-2d52-7444-aff5-aa48205141e5	01a21327-3616-7656-a5c1-84073df4920e	2026-08-01	Huracan FC	Uruguay
+01a1e9e9-2d53-77de-9ab4-45c66c074ad2	01a2131c-b4ec-7146-b393-816dbbcf6d9a	2026-08-04	Paysandú	Oriental
+01a1e9e9-2d54-759b-a14b-f2f9e2f4e43c	01a21308-21e4-7728-958b-9e134596d8ba	2026-08-09	River Plate	Huracan FC
+01a1e9e9-2d54-759b-a14b-f2f8affb146a	01a21308-21e9-719c-bb0e-2effba602ddf	2026-08-09	Oriental	Atenas
+01a1e9e9-2d55-7582-9bd6-bc43875a9346	01a212f7-5181-7488-94f2-88bd47e9a86f	2026-08-14	Cerrito	Oriental
+01a1e9e9-2d59-7539-a2f2-244bd5dd0a56	01a212f2-bff4-73ed-9e79-435ee7065da3	2026-08-15	Huracan FC	Paysandú
+01a1e9e9-2d61-77a6-9af6-7f7ba543b6bb	01a212df-6740-775d-904c-bb4c9eefabc2	2026-08-17	Colon	La Luz
+01a1e9e9-2d6a-7460-b242-59c8fccd0b0b	01a212c8-052b-708d-97ac-06c80d5e7862	2026-08-22	Plaza Colonia	Colon
+01a1e9e9-2d73-757e-8614-de10a68dfffd	01a212bd-7df7-711c-a888-378e76f43d83	2026-08-23	La Luz	Oriental
+01a1e9e9-2d74-7269-b79d-e93487a860c1	01a212bd-7dfe-741a-a54b-d1480eb08490	2026-08-23	Atenas	Huracan FC
+01a1e9e9-2d7f-76a9-859f-820b4d7d9e93	01a212a2-79e1-71cb-9ec9-fd581e4af3af	2026-08-29	Huracan FC	Cerrito
+01a1e9e9-2d85-77db-a81c-d84a724152bf	01a2128b-35e2-73a0-907a-7423e90a09e5	2026-08-31	Oriental	Plaza Colonia
+01a1e9e9-2d90-736c-a39f-2b951bee806a	01a2127c-c946-71aa-8f72-5ff995bf011d	2026-09-04	La Luz	Huracan FC
+01a1e9e9-2d93-7630-a6f3-f8749dbecec1	01a2126a-5a6a-75d8-81a6-4772233990d5	2026-09-06	Miramar Misiones	Colon
+01a1e9e9-2d9b-72b0-b5ac-9fd67884ba80	01a2126a-5a70-757d-9041-c23e36b7b7b0	2026-09-06	Tacuarembó	Oriental
+01a1e9e9-2dc2-70a5-ab33-d8cbecbbe8ae	01a21212-c0c0-7294-8c70-390197c6a70a	2026-09-20	Rentistas	Oriental
+01a1e9e9-2dcd-7408-80e3-9ee17f0f0712	01a211f7-9b5e-76ff-8f2b-61ec93865923	2026-09-27	Oriental	Fénix
+01a1e9e9-2dd6-74f3-bddc-0e778b1d4498	01a211f1-beff-77d3-b869-9be85a4ece9c	2026-09-28	Huracan FC	Miramar Misiones
+01a1e9e9-2de6-765d-9cd9-93a27b5a4627	01a20de6-a870-777c-bdcc-141ddb526070	2026-10-04	Colon	Oriental
+01a1e9e9-2df2-762c-95e9-74380ce6bf12	01a20dcf-d597-70d8-8b81-b5587e534594	2026-10-10	River Plate	Oriental
+# --- 6 hiányzó pár (2026-12-14/15): duplikátum = canceled/date_only sor, survivor = finished sor ---
+01a1e9e9-2d52-7444-aff5-aa49fc52e723	01a2131e-a76f-7669-af93-d8ae0085da0c	2026-08-03	Atenas	Colon
+01a1e9e9-2d53-77de-9ab4-45c7dc92140a	01a21313-a769-707d-b26d-8f68771548be	2026-08-08	Colon	Cerrito
+01a1e9e9-2d7e-77e0-8848-e2a03e53d332	01a212a2-79da-77a1-a416-c7b4c4d13373	2026-08-29	Colon	Tacuarembó
+01a245d8-0f61-7419-8595-b0ac6ac2056a	01a212a2-79de-7566-8758-3ebe721345a7	2026-08-29	Uruguay	La Luz
+01a2124c-ddef-7720-9c34-155daffb79f6	01a1e9e9-2da5-75cb-9bc8-5bcd6e782d5e	2026-09-12	Oriental	Miramar Misiones
+01a1e9e9-2dae-75e9-8aef-a4796b3d9aa0	01a21243-121c-73f7-af07-23e23868f18f	2026-09-13	Colon	Rentistas

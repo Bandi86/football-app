@@ -1,0 +1,97 @@
+# group_id	canonical_name	variant_name	role	rule	review_queue_id
+G01	Ahmed Eisa Mohamed	Ahmed Eisa Mohamed	canonical	kezi: rovid alak (a hosszu forras-konkatenacio)	01a21e86-2015-75c5-b4ab-3d592447ad89
+G01	Ahmed Eisa Mohamed	Ahmed Eisa Mohamed Ahmed Eisa Darwish	variant	kezi: rovid alak (a hosszu forras-konkatenacio)	01a21e86-2015-75c5-b4ab-3d5ad50e4647
+G02	Ahn Jae-Hoon	Ahn Jae-Hoon	canonical	csaladnev-elol (FIFA)	01a21e86-2015-75c5-b4ab-3d6566b633c9
+G02	Ahn Jae-Hoon	Jae-Hoon Ahn	variant	csaladnev-elol (FIFA)	01a21e86-2055-722f-a012-2d17951af8ec
+G03	Ai Kun	Ai Kun	canonical	csaladnev-elol (FIFA)	01a21e86-2016-77ac-ae9f-04a74613aedb
+G03	Ai Kun	Kun Ai	variant	csaladnev-elol (FIFA)	01a21e86-206c-713c-b75e-188ff1509708
+G04	Andrei Moroiţă	Andrei Moroita	variant	diakritikus alak	01a21e86-2020-761e-9988-3106af654c37
+G04	Andrei Moroiţă	Andrei Moroiţă	canonical	diakritikus alak	01a21e86-2020-761e-9988-310789cb1d55
+G05	Carlos Andrés Gariano	Carlos Andrés Gariano	canonical	web: egy szemely (Wikipedia/Transfermarkt teljes nev); AFA: Andres Gariano	01a21e86-202d-705d-adaa-199910ea5750
+G05	Carlos Andrés Gariano	Andrés Carlos Gariano	variant	web: ugyanaz a szemely, forditott szorend	01a21e86-2021-742c-b4a9-f0dc28a1716d
+G44	Sultan Mohamed Saleh Yousif Alhammadi	Sultan Mohamed Saleh	canonical	web: egy szemely (FIFA-lista: Sultan Mohamed Saleh Yousif Alhammadi); UAE Pro League: Sultan Mohamed Saleh	01a21e86-20aa-751e-a586-c587eb42c4c4
+G44	Sultan Mohamed Saleh Yousif Alhammadi	Sultan Mohamed Yousif	variant	web: ugyanaz a szemely, roviditett alak (ACL2/Saudi meccsek)	01a21e86-20aa-751e-a586-c588422b0938
+G44	Sultan Mohamed Saleh Yousif Alhammadi	Sultan Mohamed	variant	web: ugyanaz a szemely, rovid alak	01a21e86-20aa-751e-a586-c58657b4a900
+G44	Sultan Mohamed Saleh Yousif Alhammadi	Sultan Mohammed	variant	web: ugyanaz a szemely, eliras-valtozat	01a21e86-20aa-751e-a586-c589674df74e
+G06	Park Byung-Jin	Byung-Jin Park	variant	csaladnev-elol (FIFA)	01a21e86-202c-7590-96b9-e6ce48a164e8
+G06	Park Byung-Jin	Park Byung-Jin	canonical	csaladnev-elol (FIFA)	01a21e86-2093-76da-baec-e9ad96f1e44a
+G07	Choi Gwang-Ho	Choi Gwang-Ho	canonical	csaladnev-elol (FIFA)	01a21e86-2030-7024-b272-0ff5e6083648
+G07	Choi Gwang-Ho	Gwang-Ho Choi	variant	csaladnev-elol (FIFA)	01a21e86-204d-7666-82f0-1f41462c51f0
+G08	Choi Gyu-Hyun	Choi Gyu-Hyun	canonical	csaladnev-elol (FIFA)	01a21e86-2030-7024-b272-0ff6c1161ea5
+G08	Choi Gyu-Hyun	Gyu-Hyun Choi	variant	csaladnev-elol (FIFA)	01a21e86-204d-7666-82f0-1f422997bd13
+G09	Cristian Campo Hernández	Cristian Campo	variant	teljes alak	01a21e86-2033-701c-8fff-a875348d0780
+G09	Cristian Campo Hernández	Cristian Campo Hernández	canonical	teljes alak	01a21e86-2033-701c-8fff-a876b1f1c384
+G10	Shan Dan'ao	Dan'ao Shan	variant	csaladnev-elol (FIFA)	01a21e86-2034-7151-a78e-7992225ef392
+G10	Shan Dan'ao	Shan Dan'ao	canonical	csaladnev-elol (FIFA)	01a21e86-20a4-7588-8a42-0d1a2291554e
+G11	Daniel Lovětínský	Daniel Lovetinsky	variant	diakritikus alak	01a21e86-2035-77b2-9b1d-67bfc7f6d447
+G11	Daniel Lovětínský	Daniel Lovětínský	canonical	diakritikus alak	01a21e86-2035-77b2-9b1d-67c03d06c403
+G12	Wang Di	Di Wang	variant	csaladnev-elol (FIFA)	01a21e86-203a-76f9-ade6-9a832e5f8162
+G12	Wang Di	Wang Di	canonical	csaladnev-elol (FIFA)	01a21e86-20b4-755f-b685-e32f99e2444b
+G13	Diego Flores Seguel	Diego Flores	variant	teljes alak	01a21e86-2039-7662-87dc-a65eda998dc5
+G13	Diego Flores Seguel	Diego Flores Seguel	canonical	teljes alak	01a21e86-2039-7662-87dc-a65fc8499e5b
+G14	Lee Dong-Jun	Dong-Jun Lee	variant	csaladnev-elol (FIFA)	01a21e86-203b-7634-b064-51cbadab0202
+G14	Lee Dong-Jun	Lee Dong-Jun	canonical	csaladnev-elol (FIFA)	01a21e86-206e-764a-9698-cef8b208def7
+G15	Edgars Maļcevs	Edgars Malcevs	variant	diakritikus alak	01a21e86-203c-7220-be27-2682eb4bc1ba
+G15	Edgars Maļcevs	Edgars Maļcevs	canonical	diakritikus alak	01a21e86-203c-7220-be27-2683183f6b3b
+G16	Frida Mia Klarlund Nielsen	Frida Mia Klarlund	variant	teljes alak	01a21e86-2047-73e3-bfd5-6e79b2098e05
+G16	Frida Mia Klarlund Nielsen	Frida Mia Klarlund Nielsen	canonical	teljes alak	01a21e86-2047-73e3-bfd5-6e7a9f419066
+G17	Gao Peng	Gao Peng	canonical	csaladnev-elol (FIFA)	01a21e86-2048-706d-a54b-5c7cb74b8c91
+G17	Gao Peng	Peng Gao	variant	csaladnev-elol (FIFA)	01a21e86-2096-7701-a2a6-49a01e407fe0
+G18	George Găman	George Gaman	variant	diakritikus alak	01a21e86-2049-7294-9bfb-f311c5cf9e7c
+G18	George Găman	George Găman	canonical	diakritikus alak	01a21e86-2049-7294-9bfb-f31245c1dd67
+G19	He Kai	He Kai	canonical	csaladnev-elol (FIFA)	01a21e86-204f-726d-80a1-c72347c23d4d
+G19	He Kai	Kai He	variant	csaladnev-elol (FIFA)	01a21e86-2066-77d1-9efd-51ed382e91bf
+G20	He Xin	He Xin	canonical	csaladnev-elol (FIFA)	01a21e86-2050-7206-883d-8333bcb7a490
+G20	He Xin	Xin He	variant	csaladnev-elol (FIFA)	01a21e86-20b6-7594-9c05-4d23e2d4acea
+G21	Horațiu Feșnic	Horatiu Fesnic	variant	diakritikus alak	01a21e86-2050-7206-883d-833ba8f43e65
+G21	Horațiu Feșnic	Horațiu Feșnic	canonical	diakritikus alak	01a21e86-2050-7206-883d-833c2d837a50
+G22	Park Jeong-Ho	Jeong-Ho Park	variant	csaladnev-elol (FIFA) + dupla szokoz javitva	01a21e86-2059-7768-a65f-48747a24e351
+G22	Park Jeong-Ho	Park  Jeong-Ho	canonical	csaladnev-elol (FIFA) + dupla szokoz javitva	01a21e86-2094-71c5-8cb5-c59949d77de2
+G23	Jin Jingyuan	Jin Jingyuan	canonical	csaladnev-elol (FIFA)	01a21e86-205a-73f5-aa4c-24df1e3f8d18
+G23	Jin Jingyuan	Jingyuan Jin	variant	csaladnev-elol (FIFA)	01a21e86-205a-73f5-aa4c-24ddd1950ace
+G24	Park Jin-Ho	Jin-Ho Park	variant	csaladnev-elol (FIFA)	01a21e86-205a-73f5-aa4c-24dec1fe3b11
+G24	Park Jin-Ho	Park Jin-Ho	canonical	csaladnev-elol (FIFA)	01a21e86-2094-71c5-8cb5-c59afc6eb1c4
+G25	Kim Jong-Hyeok	Jong-Hyeok Kim	variant	csaladnev-elol (FIFA)	01a21e86-205e-76cf-8b1d-a0bddbc6bf1d
+G25	Kim Jong-Hyeok	Kim Jong-Hyeok	canonical	csaladnev-elol (FIFA)	01a21e86-2069-7134-b84e-537e93aa0a01
+G26	José Luis Alba Dorado	José Luis Alba	variant	teljes alak	01a21e86-2060-7749-857e-545267321886
+G26	José Luis Alba Dorado	José Luis Alba Dorado	canonical	teljes alak	01a21e86-2060-7749-857e-5453fa286314
+G27	Juan Gabriel Calderón Perez	Juan Gabriel Calderón	variant	teljes alak	01a21e86-2062-73ec-a871-126828ba5aa2
+G27	Juan Gabriel Calderón Perez	Juan Gabriel Calderón Perez	canonical	teljes alak	01a21e86-2062-73ec-a871-126963f370d0
+G28	Kim Woo-Sung	Kim Woo-Sung	canonical	csaladnev-elol (FIFA)	01a21e86-2069-7134-b84e-537fd665e199
+G28	Kim Woo-Sung	Woo-Sung Kim	variant	csaladnev-elol (FIFA)	01a21e86-20b6-7594-9c05-4d1d1c88554c
+G29	Kim Yong-Woo	Kim Yong-Woo	canonical	csaladnev-elol (FIFA)	01a21e86-2069-7134-b84e-538001333f6d
+G29	Kim Yong-Woo	Yong-Woo Kim	variant	csaladnev-elol (FIFA)	01a21e86-20b8-74ad-a5a0-368c1263e84d
+G30	Ko Min-Gook	Ko Min-Gook	canonical	csaladnev-elol (FIFA)	01a21e86-206a-72c0-9e8c-860bdc7b6246
+G30	Ko Min-Gook	Min-Gook Ko	variant	csaladnev-elol (FIFA)	01a21e86-2085-708d-861c-01c5c06cd27c
+G31	Liang Songshang	Liang Songshang	canonical	csaladnev-elol (FIFA)	01a21e86-2070-72fc-aeba-964117bed495
+G31	Liang Songshang	Songshang Liang	variant	csaladnev-elol (FIFA)	01a21e86-20a7-7278-9f36-8b266b9a8589
+G32	Ma Ning	Ma Ning	canonical	csaladnev-elol (FIFA)	01a21e86-2076-77c6-ad8a-fe0f6805e22d
+G32	Ma Ning	Ning Ma	variant	csaladnev-elol (FIFA)	01a21e86-208e-727f-b7d3-f24e3750510d
+G33	Matej Choreň	Matej Choren	variant	diakritikus alak	01a21e86-207c-7673-a84a-004af25f22bb
+G33	Matej Choreň	Matej Choreň	canonical	diakritikus alak	01a21e86-207c-7673-a84a-004bdfe186f8
+G34	Matěj Kubečka	Matej Kubecka	variant	diakritikus alak	01a21e86-207c-7673-a84a-004c70b54461
+G34	Matěj Kubečka	Matěj Kubečka	canonical	diakritikus alak	01a21e86-207e-7672-80c9-d4814bc2bd66
+G35	Meng Xiangkun	Meng Xiangkun	canonical	csaladnev-elol (FIFA)	01a21e86-2080-7001-94af-2fe303ffdc18
+G35	Meng Xiangkun	Xiangkun Meng	variant	csaladnev-elol (FIFA)	01a21e86-20b6-7594-9c05-4d221b62ea7b
+G36	Song Min-Seok	Min-Seok Song	variant	csaladnev-elol (FIFA)	01a21e86-2085-708d-861c-01c65f0323b3
+G36	Song Min-Seok	Song Min-Seok	canonical	csaladnev-elol (FIFA)	01a21e86-20a7-7278-9f36-8b253d5e2509
+G37	Mischa Huru Kellerhals	Mischa Huru	variant	teljes alak	01a21e86-2085-708d-861c-01cb8cc0ec2c
+G37	Mischa Huru Kellerhals	Mischa Huru Kellerhals	canonical	teljes alak	01a21e86-2085-708d-861c-01ccf21f1843
+G38	Mu Yuchen	Mu Yuchen	canonical	csaladnev-elol (FIFA)	01a21e86-208a-7544-a4ea-e2d9821d96d9
+G38	Mu Yuchen	Yuchen Mu	variant	csaladnev-elol (FIFA)	01a21e86-20b9-75d8-a809-6d1fb4dc25cb
+G39	Rareș George Vidican	Rares George Vidican	variant	diakritikus alak	01a21e86-209a-757c-a80d-c094a8fff444
+G39	Rareș George Vidican	Rareș George Vidican	canonical	diakritikus alak	01a21e86-209a-757c-a80d-c095a40ffe34
+G40	Rasa Grigonė	Rasa Grigone	variant	diakritikus alak	01a21e86-209a-757c-a80d-c096f150969a
+G40	Rasa Grigonė	Rasa Grigonė	canonical	diakritikus alak	01a21e86-209a-757c-a80d-c097d1eb9c3a
+G41	Ren Tong	Ren Tong	canonical	csaladnev-elol (FIFA)	01a21e86-209b-71c3-86d8-cbcc4ccb4082
+G41	Ren Tong	Tong Ren	variant	csaladnev-elol (FIFA)	01a21e86-20b0-7170-9221-490ce0dfc471
+G42	Seol Tae-Hwan	Seol Tae-Hwan	canonical	csaladnev-elol (FIFA)	01a21e86-20a3-76ae-924d-310001eec119
+G42	Seol Tae-Hwan	Tae-Hwan Seol	variant	csaladnev-elol (FIFA)	01a21e86-20ab-7046-9f04-2fa3897d2ed7
+G43	Shūhei Ishimaru	Shuhei Ishimaru	variant	diakritikus alak	01a21e86-20a5-7271-b891-97c7d7d60826
+G43	Shūhei Ishimaru	Shūhei Ishimaru	canonical	diakritikus alak	01a21e86-20a5-7271-b891-97cda0fa983c
+G45	Svend Funder-Kristensen	Svend Funder	variant	teljes alak	01a21e86-20ab-7046-9f04-2f9ae446f096
+G45	Svend Funder-Kristensen	Svend Funder-Kristensen	canonical	teljes alak	01a21e86-20ab-7046-9f04-2f9b1a36d9bf
+G46	Vitālijs Spasjoņņikovs	Vitalijs Spasjonnikovs	variant	diakritikus alak	01a21e86-20b3-7424-8e1f-bb64653c16fd
+G46	Vitālijs Spasjoņņikovs	Vitālijs Spasjoņņikovs	canonical	diakritikus alak	01a21e86-20b3-7424-8e1f-bb69578375af
+G47	Vojtěch Opočenský	Vojtech Opocensky	variant	diakritikus alak	01a21e86-20b4-755f-b685-e3222b793cac
+G47	Vojtěch Opočenský	Vojtěch Opočenský	canonical	diakritikus alak	01a21e86-20b4-755f-b685-e32325576105

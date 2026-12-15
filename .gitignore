@@ -53,6 +53,19 @@ apps/FootballApp/Info.plist
 # Runtime and generated data
 /data/
 /backups/
+# Egyszeri audit-/import-artefaktumok (nem publikus repó-tartalom)
+/docs/*-patch-*.json
+/docs/espn-*.json
+/docs/livescore-*.json
+/docs/*-audit.json
+/docs/*-probe*.json
+/docs/gaps-full-*.json
+/docs/gaps-full-*.csv
+/docs/coverage-ledger-*.json
+/docs/team-stats-import-*.json
+/docs/dual-source-goal-integrity.json
+/docs/deep-audit.sql
+/docs/stale-scheduled-fix-*.json
 rust/data/
 /runtime/
 /logs/

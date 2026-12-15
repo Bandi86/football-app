@@ -1,0 +1,21 @@
+# duplicate_match_id	survivor_match_id	kickoff_date	home	away	survivor_competition
+# 2026-12-13 — soronként ellenőrizve a DB ellen (13 -> 12 sor).
+#   KIVÉVE: 01a24afd-96f1-71a5-8284-ba9549028dc1 (2026-07-12 Linares Deportivo - Colchagua,
+#   LaLiga 2 [ES]): nincs párja. A listában szereplő survivor 01a1e9e9-2d50-7547-b4f5-95d88f8f9b6b
+#   nem létezik, és 2026-07-12-én nincs Linares- vagy Colchagua-meccs a Primera B [CL]-ben.
+#   Ez a sor külön döntés (verseny-hozzárendelés vagy törlés), nem dedupe.
+#   MÁR KÉSZ: 01a24afd-96ef-76ed-a55f-a7bfc6e6fdfa (2026-07-11 Huracán Ingeniero White - Colón,
+#   Primera Nacional [AR]): 2026-12-12 10:33-kor archivalva ugyanezzel a survivorral.
+#   Újrafuttatásnál a CLI nem talál duplikátumot, ezért nem ír (no-op).
+01a24afd-8d44-720d-b9f7-274099a53455	01a1e9e9-2d3f-73a7-8ad6-7d4f1af0e278	2026-03-22	General Velásquez	Linares Deportivo	Primera B [CL]
+01a24afd-8dbb-744b-9ad2-3b25f6154e49	01a1e9e9-2d40-7337-a1dd-87572538270b	2026-04-11	Linares Deportivo	Provincial Osorno	Primera B [CL]
+01a24afd-8dda-7194-904d-bd7e9846b02b	01a1e9e9-2d40-7337-a1dd-8758ebddf448	2026-04-20	Deportes Rengo	Linares Deportivo	Primera B [CL]
+01a24afd-8e89-73a9-af2f-f17b66621527	01a1e9e9-2d41-72e9-bbe6-9302bcdff4bc	2026-04-26	Linares Deportivo	Santiago Morning	Primera B [CL]
+01a24afd-8eff-747a-ae15-731ba759eee6	01a1e9e9-2d42-75a4-b9d2-2d85516c7784	2026-05-10	Colchagua	Linares Deportivo	Primera B [CL]
+01a24afd-9045-7438-a462-30946bacd3d9	01a1e9e9-2d44-7403-be2d-0af23954a62f	2026-05-24	Linares Deportivo	General Velásquez	Primera B [CL]
+01a24afd-9493-705b-bff4-5df5925c35ee	01a1e9e9-2d44-7403-be2d-0af4145c873c	2026-05-31	Lota Schwager	Linares Deportivo	Primera B [CL]
+01a24afd-9617-7664-9482-7d6233dcdc90	01a1e9e9-2d47-7648-b5ab-416c920f71a4	2026-06-07	Provincial Osorno	Linares Deportivo	Primera B [CL]
+01a24afd-967c-763b-b153-3c720cb6e25f	01a1e9e9-2d49-7384-a91c-5efd568d5bf3	2026-06-14	Linares Deportivo	Lota Schwager	Primera B [CL]
+01a24afd-96a4-71ca-a855-e4057c76eb30	01a1e9e9-2d4b-77af-a8be-c64f65212add	2026-06-21	Linares Deportivo	Deportes Rengo	Primera B [CL]
+01a24afd-96a8-736f-b88b-0d5539836b91	01a1e9e9-2d4d-73c7-a687-44304522ab01	2026-06-28	Santiago Morning	Linares Deportivo	Primera B [CL]
+01a24afd-96ef-76ed-a55f-a7bfc6e6fdfa	01a1e9e9-2d4f-76da-ad8a-e438cde112f2	2026-07-11	Huracán Ingeniero White	Colón	Primera Nacional [AR]
