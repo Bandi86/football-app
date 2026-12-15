@@ -107,3 +107,35 @@
   `duplicate_placeholder=true` volt, 4 nem; mind a determinisztikus
   eredmény > ország > UUID szabály szerint veszített, az audit események
   tartalmazzák a győztest és a szabályt.
+
+## Kiegészítés — S6 célzott adatkorrekció (2026-12-15)
+
+- [x] Forrásellenőrzött triage és auditált kézi javítás a 20 konkrétan
+  vizsgált, nyitott rekordra (december 14-i 18 scheduled + 2 elavult live).
+  - 11 lezárt eredmény: Antigua GFC–Xelajú (2–1), Yangon United–Shan United
+    (1–0), Blackburn Rovers U18–Liverpool U18 (0–1), Mesaimeer–Al-Khor
+    (0–1), Al Bidda–Al Waab (2–2), Police Tero–Chiangmai United (0–0),
+    Teplice–Sparta Praha (3–1), Shooting Stars–Niger Tornadoes (1–0),
+    Oțelul–Petrolul (1–0), FTC–Puskás (1–0), Sochaux–Montpellier (0–0).
+  - 9 `postponed`: a nyolc 2026-12-14-i Saudi Pro League meccs és a
+    Chaves–FC Porto B. Utóbbinál a 0–0 csak a köd miatti, 15. percben
+    félbeszakadt állás; végeredmény nem került be.
+  - A Mesaimeer–Al-Khor és Al Bidda–Al Waab fixture dátuma 2026-12-11-re
+    került; pontos kickoff: 15:30Z és 13:00Z.
+  - Mind a 20 PUT `200` választ adott és `manual_match_edit` audit-eseményt
+    hozott; az API automatikus reverify-je minden válasznál lefutott.
+- [x] Adatellenőrzés: a célrekordokból **11 finished eredménnyel** és **9
+  postponed eredmény nélkül**; mind a 20-hoz audit-esemény van. A
+  `footballctl integrity --from 2026-12-11 --to 2026-12-14` exit 0,
+  verdict **OK — de ADATHIÁNY**; lejárt scheduled **230**, lezárt eredmény
+  nélkül 0, feloldatlan cross-source duplikátum 0, árva provenance 0,
+  függő review 12, withheld gate 2 749, failed job 0, nyitott breaker 0.
+- Nem futott kódteszt: ebben a célzott szeletben csak adatot és dokumentációt
+  módosítottunk. Az S6 teljes elfogadási feltétele még nyitott: 230 lejárt
+  scheduled rekord maradt, ezek forrásalapú triage-e külön döntési pont.
+- Visszaállítás: a manual API auditjában rögzített `before` állapot alapján
+  ellentétes, ugyancsak auditált manual szerkesztés; a két áthelyezett
+  fixture eredeti kickoffja is az audit `before` mezőjében található.
+- Következő döntési pont: a fennmaradó 230 lejárt scheduled sor forrásalapú
+  triage-ének folytatása, vagy az S6 feed/3 órás live jelzési kódmunkájának
+  külön szelete.

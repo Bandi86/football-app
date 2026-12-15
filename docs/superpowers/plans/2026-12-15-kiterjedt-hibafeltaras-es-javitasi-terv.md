@@ -299,6 +299,12 @@ tesztek; adatbázis-módosításnál dry-run + tranzakciós próba + visszaáll�
   integrációban; teszt.
 - Elfogadás: a 12-11…12-14 közötti 249 lejárt scheduled vagy lezárt vagy
   indokolt holddal kizárt; a 12-12-i `live` nem marad nyitva.
+- **Állapot (2026-12-15):** 20 konkrétan vizsgált nyitott rekord forrásból
+  ellenőrizve és auditáltan rendezve (11 eredmény, 9 `postponed`); a két
+  elavult live közül egyik sem maradt nyitva. A tartomány integritás-riportja
+  230 lejárt scheduled sort mutat; a teljes 249-es készlet triage-e és a
+  feedben az `open_past` / 3 órán túli `live` jelzés kódmunkája még nincs kész.
+  Bizonyíték és visszaállítás: `docs/checkpoints/2026-12-15/checkpoint.md`.
 
 **S7 — Törölt meccsek eredménye és placeholder-audit (H-13, H-14).**
 - A 742 canceled+result és 391 finished placeholder listázása, döntések
