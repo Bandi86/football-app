@@ -53,10 +53,15 @@ pub async fn fetch_candidates(
     pool: &PgPool,
     date: NaiveDate,
     fresh_hours: i64,
+    only_future: bool,
 ) -> Result<Vec<Candidate>> {
     // 2026-12-13: egy napon több modellverzió is élhet (régi v1 + új
     // temp-rho). A botnak CSAK a legfrissebb modellt szabad használnia,
     // különben két külön szelvényt ír ugyanarra a napra két külön modellből.
+    // 2026-12-15: `fresh_hours` 87600 (replay) esetén a nap összes meccsét
+    // látni kell, ezért a "már elkezdődött" szűrés a hívó döntése
+    // (`only_future` paraméter). A napi `generate` only_future=true-val fut,
+    // a replay false-szal (ott a múltbeli nap nyers jelöltjeit méri).
     let latest_model: Option<String> = sqlx::query_scalar(
         "SELECT model_version FROM analytics.prediction
           WHERE as_of <= $1 AND quality='ok'
@@ -100,6 +105,7 @@ pub async fn fetch_candidates(
           AND p.as_of <= m.kickoff_at
           AND p.market IN ('1x2', 'ou', 'ah') -- BTTS kizárva (Kitti 2026-11-30.2 B)
           AND q.price BETWEEN 1.30 AND 5.00
+          AND (NOT $4 OR m.kickoff_at > now())
           AND o.observed_at > now() - ($2::integer * interval '1 hour')
           AND ($3::text IS NULL OR p.model_version = $3)
         -- Az E) kereszt-ellenőrzés NEM kemény kapu: a mért adatokban a legtöbb
@@ -112,6 +118,7 @@ pub async fn fetch_candidates(
     .bind(date)
     .bind(fresh_hours)
     .bind(latest_model)
+    .bind(only_future)
     .fetch_all(pool)
     .await
     .with_context(|| "kittybot candidates")?;
@@ -205,7 +212,7 @@ pub async fn generate_day(
     fresh_hours: i64,
 ) -> Result<Vec<PickSlip>> {
     let portfolio = portfolio_before(pool).await?;
-    let candidates = fetch_candidates(pool, date, fresh_hours).await?;
+    let candidates = fetch_candidates(pool, date, fresh_hours, true).await?;
     let last_profit = last_settled_profit(pool).await?;
     let drawdown: f64 = sqlx::query_scalar(
         "SELECT drawdown::double precision FROM kitti_bot.ledger ORDER BY date DESC LIMIT 1",
@@ -872,7 +879,7 @@ pub async fn replay(
     let mut out = Vec::new();
     let mut day = from;
     while day <= to {
-        let candidates = fetch_candidates(pool, day, 87600).await?;
+        let candidates = fetch_candidates(pool, day, 87600, false).await?;
         let portfolio: f64 = sqlx::query_scalar(
             "SELECT portfolio_before::double precision FROM kitti_bot.pick_day WHERE date=$1",
         )
