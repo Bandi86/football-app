@@ -297,3 +297,23 @@
   Real Murcia történelmi merge elhalasztva (158 lehetséges duplikátum);
   spanyol Segunda Federación/Tercera és a többi név-ütközés külön szelet.
 - [x] Dokumentáció: docs/decisions/2026-12-15-primera-federacion-csapat-es-duplikatum-tisztitas.md.
+
+
+## Kiegészítés — S12 további célzott tisztítás (2026-12-15)
+
+- [x] Tottenham téves 0 meccses női duplikátum merge a valódi Tottenham
+  Hotspur (női) entitásba (tipplap ref/alias átkerült).
+- [x] World Cup U17 Group I/J/K/L üres szellemversenyek merge-e a fő verseny
+  alá; a Group I/K/L 2026/27 szezonjaira hivatkozó 18 meccs átmozgatva a fő
+  2026/27 szezonra (ops.audit_20261215_worldcup_season_fix).
+- [x] CONCACAF Play-In üres szellem-verseny merge a Women's World Cup
+  Qualification CONCACAF alá.
+- [x] Barrow–Forest Green postponed National League meccs átmozgatva a skót
+  azonos nevű verseny alól az angol National League 2026/27 szezonjába.
+- [x] Név-alapú competition.id nélküli ütközések: 99 → 49
+  (ops.audit_20261215_nullid_comp_mismatch_v5). Globális
+  duplicates-resolve dry-run: 0.
+- [x] Dokumentáció: docs/decisions/2026-12-15-tovabbi-celzott-tisztitas-s12.md.
+- [ ] Maradék 49 túlnyomórészt forrás-hibás vagy nemi eltérésű, szándékosan
+  nem mozgatott névpár; a spanyol Segunda Federación/Tercera és a forrás
+  team-ID nemi konfliktusok továbbra is nyitottak.
