@@ -239,3 +239,35 @@ alatt van, és szabályváltozás lenne), hanem a következő lépés az új jel
 - OU/BTTS záró piaci quote **van** (1617 OU / 1429 BTTS kulcs); a `market_odds_samples`
   SQL csak 1X2-t olvas — a következő lépés a piac-minta kiterjesztése, hogy a
   verdikt OU/BTTS-re se legyen NULL.
+
+## 9. Teljes mintás mérés: miért volt 9.4%-os a piaci minta? (2026-12-15)
+
+**Az eddigi piac-mérés torzított volt.** A `fact.odds_snapshot` egy sor
+(match, source), a záró quote `captured_at`-ja jellemzően kickoff UTÁN van,
+ezért a „kickoff előtti snapshot" szűrés a 9791 lezárt meccsből csak **922-t
+(9.4%)** fedett. A minta a nagy ligákra tolódott (Championship 70, National
+League 55, League Two 51, Serie B 51, PL 41…), és a legfrissebb záró árat
+nem is látta.
+
+**A jó forrás a `stage.observation` (aspect='match_odds')**: időbélyeges
+sorozat meccsenként (payload `{"quotes":[{market,outcome,line,phase,price,
+bookmaker}]}`), benne 1x2 + ou2.5 + btts. 2026-12-01..12-14 között 1408
+lezárt meccsnek van kickoff ELŐTTI match_odds sora; ebből 1363-nak van
+predikciója is. A mérés a legkésőbbi kickoff előtti payloadot veszi,
+bookmakerenként devigel, és átlagol.
+
+| piac | n | modell Brier | piac Brier | gap |
+|---|---|---|---|---|
+| 1x2 | 1291 | 0.6451 | 0.5788 | **+0.0663** |
+| ou 2.5 | 871 | 0.4781 | 0.4624 | **+0.0157** |
+| btts | 845 | 0.5092 | 0.4816 | **+0.0277** |
+
+(1x2 három-kimenetes összegzett Brier; a 8. szakasz 3350-es mintája ugyanezzel
+a metrikával 0.6238 vs piac 0.5861 volt.)
+
+**Következtetés:** nagy, nem-torzított mintán a modell mindhárom piacon
+szignifikánsan a piac alatt van. A `no_bet` helyes. A következő építési lépés
+nem küszöb, nem hangolás, hanem: (1) a piac-minta forrásának átállítása a
+`stage.observation` match_odds-ra (ez adja a 10x-es lefedettséget és a
+korábbi időpontokat), (2) ezután új jellemzők/adat (xG-betöltés) a modellbe.
+A (1) önmagában még nem javítja a modellt, de a mérést hitelesíti.
