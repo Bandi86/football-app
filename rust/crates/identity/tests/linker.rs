@@ -1217,3 +1217,46 @@ async fn male_ref_is_not_used_in_women_context() {
         other => panic!("a női entitást várnánk, kapott: {other:?}"),
     }
 }
+
+/// S328: ugyanaz a védelem a manual_review módszerű aktív refre is. A tipplap
+/// slugjai férfi és női csapatra is ugyanazok (pl. `napoli`, `tenerife`), és
+/// a korábban létrehozott manual_review ref férfi entitásra mutat; női
+/// kontextusban ez nem linkelhet a férfi csapatra.
+#[tokio::test]
+async fn manual_review_male_ref_is_not_used_in_women_context() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let male = seed_team(&pool, "Tenerife", None, "male", "senior", "senior").await;
+    let female = seed_team(&pool, "Tenerife (női)", None, "female", "senior", "women").await;
+    seed_ref(
+        &pool,
+        source_id,
+        "tenerife",
+        male,
+        "manual_review",
+        "active",
+    )
+    .await;
+
+    let ctx = IdentityContext {
+        country_code: None,
+        gender: Some("female".into()),
+        age_group: Some("senior".into()),
+        branch: Some("women".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "tenerife",
+        "Tenerife",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, female),
+        other => panic!("a női entitást várnánk, kapott: {other:?}"),
+    }
+}

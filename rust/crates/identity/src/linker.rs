@@ -127,9 +127,8 @@ pub async fn resolve_with_options(
     // csapatra (pl. `granada`, `manchester-city`), ezért a ref önmagában
     // férfi entitásra mutat a női ligában. Ilyenkor a refet kihagyjuk, és a
     // név+kontextus lépés dönt (női entitás vagy review).
-    if let Some((entity_id, method)) = &active
+    if let Some((entity_id, _method)) = &active
         && entity_kind == "team"
-        && method.as_str() != "manual_review"
         && let Ok(Some(entity_ctx)) = repo::entity_context(pool, *entity_id).await
         && !context_matches(ctx, &entity_ctx)
     {
@@ -137,9 +136,8 @@ pub async fn resolve_with_options(
         // entitás vagy review). A force_review a country-ütközésre marad.
         skip_ref = true;
     }
-    if let Some((entity_id, method)) = &active
+    if let Some((entity_id, _method)) = &active
         && entity_kind == "team"
-        && method.as_str() != "manual_review"
         && let Some(cc_raw) = ctx
             .country_code
             .as_deref()

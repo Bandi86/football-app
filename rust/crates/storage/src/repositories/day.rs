@@ -315,7 +315,11 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
             )
         })
         .collect();
-    losers.extend(name_variant_same_day_losers(&name_keys));
+    let competition_ids: Vec<Uuid> = rows.iter().map(|r| r.competition_id).collect();
+    losers.extend(name_variant_same_day_losers_scoped(
+        &name_keys,
+        Some(&competition_ids),
+    ));
     // Ugyanaz a csapatpár ugyanabban a kickoff-pillanatban szintén duplikátum
     // (a két pontos sor esete a paraguayi csoportban) — determinisztikusan
     // egyet megjelenítünk, az adatot itt sem írjuk át.
@@ -481,8 +485,60 @@ pub type NamedFixtureRow<'a> = (
     Option<(i16, i16)>,
 );
 
+/// A záró női jelölő tokenek eltávolítása (a linker WOMEN_NAME_MARKERS
+/// listájával egyezően, ismétlődően is: "Ternana Femminile (W)" → "Ternana").
+fn strip_all_women_markers(name: &str) -> String {
+    const MARKERS: [&str; 7] = [
+        "w",
+        "women",
+        "frauen",
+        "femenino",
+        "femenina",
+        "femminile",
+        "noi",
+    ];
+    fn marker(token: &str) -> bool {
+        let cleaned = token.trim_matches(|c: char| !c.is_alphanumeric());
+        !cleaned.is_empty()
+            && MARKERS.contains(&football_domain::identity::fold_keep_separators(cleaned).as_str())
+    }
+    let mut current = name.trim().to_string();
+    loop {
+        let trimmed = current.trim();
+        let next = if let Some(before_close) = trimmed.strip_suffix(')')
+            && let Some(open) = before_close.rfind('(')
+            && marker(&before_close[open + 1..])
+        {
+            Some(before_close[..open].trim_end().to_string())
+        } else if let Some((before, last)) = trimmed.rsplit_once(char::is_whitespace)
+            && marker(last)
+        {
+            Some(before.trim_end().to_string())
+        } else {
+            None
+        };
+        match next {
+            Some(base) if !base.is_empty() => current = base,
+            _ => return current,
+        }
+    }
+}
+
 pub fn name_variant_same_day_losers(
     rows: &[NamedFixtureRow<'_>],
+) -> std::collections::HashSet<Uuid> {
+    name_variant_same_day_losers_scoped(rows, None)
+}
+
+/// Ugyanaz, opcionális verseny-azonosítóval: azonos versenyen belül a női
+/// jelölő eltérése (pl. "Tenerife" vs "Tenerife (női)") is ugyanannak a
+/// fixture-nek számít, még akkor is, ha az egyik sor csapata hibás
+/// kontextussal (férfiként) jött létre. Külön versenyek között a jelölő
+/// eltérése nem számít egyezésnek (férfi PL vs női WSL ugyanaznap lehet két
+/// valódi meccs).
+pub fn name_variant_same_day_losers_scoped(
+    rows: &[NamedFixtureRow<'_>],
+    competitions: Option<&[Uuid]>,
 ) -> std::collections::HashSet<Uuid> {
     use std::collections::{HashMap, HashSet};
 
@@ -523,9 +579,25 @@ pub fn name_variant_same_day_losers(
             )
         })
         .collect();
+    let stripped_keys: Vec<(
+        football_domain::identity::NameKey,
+        football_domain::identity::NameKey,
+    )> = rows
+        .iter()
+        .map(|(_, _, home, away, _, _)| {
+            (
+                football_domain::identity::NameKey::of(&strip_all_women_markers(home)),
+                football_domain::identity::NameKey::of(&strip_all_women_markers(away)),
+            )
+        })
+        .collect();
     for (index, (_, _, home, away, _, _)) in rows.iter().enumerate() {
         let mut tokens = blocking_tokens(home);
         tokens.extend(blocking_tokens(away));
+        let sh = strip_all_women_markers(home);
+        let sa = strip_all_women_markers(away);
+        tokens.extend(blocking_tokens(&sh));
+        tokens.extend(blocking_tokens(&sa));
         tokens.sort();
         tokens.dedup();
         for token in tokens {
@@ -559,11 +631,16 @@ pub fn name_variant_same_day_losers(
                 if !rows[i].4 && result_i.is_none() && !rows[j].4 && result_j.is_none() {
                     continue;
                 }
-                let same = (name_keys[i].0.likely_same(&name_keys[j].0)
+                let same_direct = (name_keys[i].0.likely_same(&name_keys[j].0)
                     && name_keys[i].1.likely_same(&name_keys[j].1))
                     || (name_keys[i].0.likely_same(&name_keys[j].1)
                         && name_keys[i].1.likely_same(&name_keys[j].0));
-                if !same {
+                let same_competition_women = competitions.is_some_and(|c| c[i] == c[j])
+                    && ((stripped_keys[i].0.likely_same(&stripped_keys[j].0)
+                        && stripped_keys[i].1.likely_same(&stripped_keys[j].1))
+                        || (stripped_keys[i].0.likely_same(&stripped_keys[j].1)
+                            && stripped_keys[i].1.likely_same(&stripped_keys[j].0)));
+                if !same_direct && !same_competition_women {
                     continue;
                 }
                 let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
@@ -1075,5 +1152,75 @@ mod duplicate_fixture_tests {
             row(3, 11, 20, "date_only"),
         ];
         assert!(duplicate_fixture_losers(&rows).is_empty());
+    }
+    #[test]
+    fn same_competition_women_marker_variant_hides_stale_scheduled_twin() {
+        use super::name_variant_same_day_losers_scoped;
+        let rows = vec![
+            name_row(1, "Tenerife", "Eibar", false, None, 0),
+            name_row(2, "Tenerife (női)", "Eibar (női)", false, Some((0, 0)), 0),
+            name_row(3, "West Ham (W)", "Aston Villa (női)", false, None, 0),
+            name_row(
+                4,
+                "West Ham United (női)",
+                "Aston Villa (női)",
+                false,
+                Some((2, 1)),
+                0,
+            ),
+            name_row(5, "Como Women", "Parma (női)", false, None, 0),
+            name_row(
+                6,
+                "Calcio Como 1907",
+                "Parma Calcio W",
+                false,
+                Some((1, 1)),
+                0,
+            ),
+        ];
+        let comps = vec![
+            Uuid::from_u128(100),
+            Uuid::from_u128(100),
+            Uuid::from_u128(101),
+            Uuid::from_u128(101),
+            Uuid::from_u128(102),
+            Uuid::from_u128(102),
+        ];
+        let losers = name_variant_same_day_losers_scoped(&rows, Some(&comps));
+        for id in [1u128, 3, 5] {
+            assert!(
+                losers.contains(&Uuid::from_u128(id)),
+                "a scheduled duplicate elrejtve"
+            );
+        }
+    }
+
+    #[test]
+    fn women_marker_is_not_merged_across_different_competitions() {
+        use super::name_variant_same_day_losers_scoped;
+        let rows = vec![
+            name_row(
+                1,
+                "Brighton & Hove Albion",
+                "Everton",
+                false,
+                Some((2, 1)),
+                0,
+            ),
+            name_row(
+                2,
+                "Brighton & Hove Albion (női)",
+                "Everton (női)",
+                false,
+                None,
+                0,
+            ),
+        ];
+        let comps = vec![Uuid::from_u128(10), Uuid::from_u128(20)];
+        let losers = name_variant_same_day_losers_scoped(&rows, Some(&comps));
+        assert!(
+            losers.is_empty(),
+            "férfi PL és női WSL két külön meccs lehet"
+        );
     }
 }
