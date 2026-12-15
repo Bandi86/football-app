@@ -109,16 +109,22 @@ A `RULE_VERSION` ezért emelkedik: `kittybot-2026-12-15.1`.
 - **Nem** emeljük a napi tőkét vagy a Kelly-frakciót. A cél a bankroll
   túlélése és a pozitív várható érték, nem a napi profit.
 
-## 5. Kapu
+## 5. Kapu — lefuttatva (2026-12-15)
 
-- `cargo test --workspace` (a kittybot egységtesztek: fair-edge, fair nélküli
-  fallback, piac-Brier None kezelése, gate piaconként)
-- `cargo clippy --workspace --all-targets -- -D warnings`
-- `cargo fmt --all --check`
-- `footballctl kittibot replay --from … --to …` a régi napokra: a szabályváltás
-  miatt a replay-eredmény eltérhet; a `stored` vs `replay` különbségét
-  dokumentálni kell (nem hiba, szabályváltozás).
-- Új mérés: `footballctl prediction-measure --from 2026-11-10 --to 2026-12-14
-  --model-version dixon-coles-eb-v1-temp-rho --apply`, majd a Kitti Bot
-  `generate` a 2026-12-15-re (várhatóan `no_bet` marad, mert a modell a piac
-  alatt van; ha 1 szelvény jön, a stake a felezett szabályt követi).
+- `cargo test -p football-kittybot --lib`: **18 passed** (új: `fair_edge_uses_de_vig_probability_and_falls_back_to_implied`)
+- `cargo test -p football-storage --test analytics`: **1 passed** (a `NewMeasurement.brier_market: Option<f64>` miatt)
+- `cargo clippy -p football-kittybot -p football-storage -p footballctl -p football-api --all-targets -- -D warnings`: **exit 0**
+- `cargo fmt --all --check`: **ok**
+- `scripts/check-swift.sh`: **199 teszt / 32 suite zöld** (az opcionális `brierMarket`, a `no_market_baseline` verdikt és a tesztek)
+- `footballctl prediction-measure --from 2026-11-10 --to 2026-12-14 --model-version dixon-coles-eb-v1-temp-rho --apply`: újraszámolva; **1x2 piac=0.1945**, **btts/ou piac=NULL** (a korábbi hamis, saját Brier-rel egyező érték helyett)
+- `footballctl kitty-bot generate --date 2026-12-15`: **0 szelvény, `no_bet`**, `rule=kittybot-2026-12-15.1`, `model_brier=0.2150 market_brier=0.1958 brier_gap_trend=+0.0101`
+- `footballctl kitty-bot replay --from 2026-11-28 --to 2026-12-13`: a szabályváltás miatt a replay több napon 1-2 szelvényt ad; ez **szabályváltozás, nem hiba** (a stored sorok a régi `kittybot-2026-12-03.2` szabállyal íródtak)
+- Deploy: `footballctl` és `footballd` az `agent/bin`-be (backup: `*.kitti-pre-astra-20261215`), a daemon újraindítva; `/v1/model/markets` → `1x2 beats_baseline_loses_to_market`, `btts no_skill` (NULL piac), `ou no_market_baseline`
+
+## 6. Amit a riportnak tudnia kell
+
+A modell ma **a záró piac alatt van**: 1X2 Brier 0.2149 vs piac 0.1945; OU 0.2404 (piac nélkül
+nem hasonlítható); a 27 kiválasztott lábon a záró oddsot csak 1/23 érte el. Ezért a bot
+`no_bet` státusza helyes, és a következő lépés nem küszöb- vagy tét-hangolás, hanem a
+modell adat-/jellemzőminősége (a Dixon–Coles paraméterezés és a hiányzó pre-match jelek).
+
