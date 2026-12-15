@@ -75,6 +75,20 @@ A 12-12-i feedben `Metalul Buzău – CSM Resita` és
   része eltérő csapatnév/alias (pl. Rapid 1923 vs Bucuresti, Liga de Quito)
   miatt külön entitás — adatalapú merge/relink döntést igényel.
 
+## További gyökér-ok: aszimmetrikus klub-szó és tartalékjelölő
+
+A 2026-12-01…12-15 közötti napok visszamenőleges ellenőrzése 73 azonos
+kontextusú, de eltérő kanonikus nevű csapat-entitás-párt talált (224 érintett
+meccs), például `Pyramids FC` / `Pyramids`, `FK Sileks` / `Sileks`,
+`Benfica II` / `Benfica B`, `Kolding IF W` / `Kolding (női)`. Az ok: a
+linker csak a forrásnév klub-szó nélküli kulcsát kereste, a tárolt kanonikus
+névét nem; így az egyik irányban azonosított név a másik irányban új entitást
+hozott létre. A linker most mindkét oldal egzakt kulcskészletét (teljes fold,
+klub-szó nélküli alak, női marker-variánsok, tartalékjelölő II/2/B variánsok)
+veti össze kontextus-egyezés mellett, egyértelműség esetén ExactName, különben
+változatlanul review. Ez nem fuzzy merge; a meglévő duplikált entitások
+összevonása továbbra is auditált adatmunka.
+
 ## Visszaállítás
 
 A migráció visszaállítása a 0020-ban definiált `fold_name` függvény és a

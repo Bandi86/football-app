@@ -1260,3 +1260,70 @@ async fn manual_review_male_ref_is_not_used_in_women_context() {
         other => panic!("a női entitást várnánk, kapott: {other:?}"),
     }
 }
+
+/// 2026-12-15: a stored kanonikus név és a forrásnév klub-szóban/markerben
+/// eltérő iránya is egzaktul linkel (nem fuzzy): "Pyramids FC" <- "Pyramids",
+/// "FK Sileks" <- "Sileks", "Benfica II" <- "Benfica B".
+#[tokio::test]
+async fn aszimmetrikus_klub_szo_es_tartalek_jelolo_egyezik() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let hu = seed_country(&pool, "HU", "Magyarország").await;
+
+    let pyramids = seed_team(&pool, "Pyramids FC", None, "male", "senior", "senior").await;
+    let sileks = seed_team(&pool, "Sileks", None, "male", "senior", "senior").await;
+    let benfica_ii = seed_team(&pool, "Benfica II", None, "male", "senior", "senior").await;
+    let kolding_w = seed_team(&pool, "Kolding IF W", None, "female", "senior", "women").await;
+
+    let male_ctx = IdentityContext {
+        country_code: Some("HU".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let cases = [
+        ("pyramids-new", "Pyramids", pyramids),
+        ("sileks-new", "FK Sileks", sileks),
+        ("benfica-b-new", "Benfica B", benfica_ii),
+    ];
+    for (source_entity, name, expected) in cases {
+        let res = resolve(
+            &pool,
+            source_id,
+            "demo-synthetic",
+            "team",
+            source_entity,
+            name,
+            &male_ctx,
+        )
+        .await
+        .unwrap();
+        match res {
+            Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, expected, "{name}"),
+            other => panic!("{name}: ExactName helyett {other:?}"),
+        }
+    }
+    let women_ctx = IdentityContext {
+        country_code: None,
+        gender: Some("female".into()),
+        age_group: Some("senior".into()),
+        branch: Some("women".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "kolding-new",
+        "Kolding (női)",
+        &women_ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, kolding_w),
+        other => panic!("Kolding (női): ExactName helyett {other:?}"),
+    }
+    // Az érintetlen más városú csapatnak nem kell a HU kontextushoz kötődnie XI-nek.
+    let _ = hu;
+}

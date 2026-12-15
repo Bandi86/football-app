@@ -244,31 +244,11 @@ pub async fn resolve_with_options(
     // hanem további EGZAKT string-kulcs, amit a kontextus-egyezés és az
     // egyértelműség (pontosan 1 különböző entitás) tesz linkelhetővé. A férfi
     // ág viselkedése változatlan (egyetlen kulcs).
-    let mut keys = vec![folded.clone()];
-    if entity_kind == "team" && is_women_context(ctx) {
-        let base = strip_women_marker(proposed_name).unwrap_or(proposed_name);
-        let base_folded = fold_name(base);
-        if !base_folded.is_empty() {
-            // S318: a magyar kanonikus névforma `(női)`, foldolva `noi`;
-            // enélkül a női entitás nem található meg a jelölő nélküli
-            // forrásnévből (pl. „Granada” → „Granada (női)”).
-            for marker in ["", "w", "women", "noi"] {
-                let key = format!("{base_folded}{marker}");
-                if !keys.contains(&key) {
-                    keys.push(key);
-                }
-            }
-        }
-    }
-    // Determinisztikus klub-szuffix kulcs ("Perth Glory FC" → "perthglory").
-    // Csak további EGZAKT kulcs: a kontextus-egyezés és az egyértelműség
-    // (pontosan 1 entitás) továbbra is kötelező, fuzzy merge nincs.
-    if entity_kind == "team"
-        && let Some(key) = football_domain::identity::fold_name_without_club_tokens(proposed_name)
-        && !keys.contains(&key)
-    {
-        keys.push(key);
-    }
+    let keys: Vec<String> = if entity_kind == "team" {
+        exact_team_name_keys(proposed_name, ctx)
+    } else {
+        vec![folded.clone()]
+    };
     let mut entities: Vec<repo::EntityRow> = Vec::new();
     for key in &keys {
         for entity in repo::entities_by_normalized_name(pool, entity_kind, key)
@@ -283,9 +263,47 @@ pub async fn resolve_with_options(
             }
         }
     }
-    let name_hits: Vec<_> = entities
+    let mut all_entities: Option<Vec<repo::EntityRow>> = None;
+    let context_hits = |list: &[repo::EntityRow]| -> Vec<usize> {
+        list.iter()
+            .enumerate()
+            .filter_map(|(index, e)| context_matches(ctx, &e.context()).then_some(index))
+            .collect()
+    };
+    let mut name_hit_indices: Vec<usize> = context_hits(&entities);
+    // Fordított klub-szó/marker egyezés: a tárolt kanonikus név is
+    // `FK Sileks` / `Pyramids FC` / `Benfica II` / `Kolding IF W` alakú lehet,
+    // miközben a forrás rövidebben (vagy más tartalékjelöléssel) küldi. A
+    // meglévő exact kulcsok metszetét keressük a kontextus-egyezésű
+    // entitásokon; továbbra sincs fuzzy merge.
+    if entity_kind == "team" && name_hit_indices.len() != 1 {
+        let all = repo::entities_of_kind(pool, entity_kind)
+            .await
+            .map_err(db)?;
+        let proposed_keys: std::collections::HashSet<&str> =
+            keys.iter().map(String::as_str).collect();
+        for entity in &all {
+            if !context_matches(ctx, &entity.context()) {
+                continue;
+            }
+            let stored_keys = exact_team_name_keys(&entity.canonical_name, ctx);
+            if stored_keys
+                .iter()
+                .any(|key| proposed_keys.contains(key.as_str()))
+                && !entities
+                    .iter()
+                    .any(|existing| existing.entity_id == entity.entity_id)
+            {
+                let new_index = entities.len();
+                entities.push(entity.clone());
+                name_hit_indices.push(new_index);
+            }
+        }
+        all_entities = Some(all);
+    }
+    let name_hits: Vec<_> = name_hit_indices
         .iter()
-        .filter(|e| context_matches(ctx, &e.context()))
+        .map(|&index| &entities[index])
         .collect();
     let auto_link_exact = entity_kind != "referee" || is_full_person_name(proposed_name);
     if !force_review && name_hits.len() == 1 && auto_link_exact {
@@ -314,10 +332,13 @@ pub async fn resolve_with_options(
             reason: "fuzzy_candidate",
         });
     }
-    for e in repo::entities_of_kind(pool, entity_kind)
-        .await
-        .map_err(db)?
-    {
+    let fuzzy_entities = match all_entities {
+        Some(list) => list,
+        None => repo::entities_of_kind(pool, entity_kind)
+            .await
+            .map_err(db)?,
+    };
+    for e in &fuzzy_entities {
         if !context_matches(ctx, &e.context()) {
             continue;
         }
@@ -457,6 +478,45 @@ fn strip_women_marker(name: &str) -> Option<&str> {
 fn is_women_marker_token(token: &str) -> bool {
     let cleaned = token.trim_matches(|c: char| !c.is_alphanumeric());
     !cleaned.is_empty() && WOMEN_NAME_MARKERS.contains(&fold_keep_separators(cleaned).as_str())
+}
+
+/// Egzakt team-név kulcsok mindkét irányú, determinisztikus egyezéshez:
+/// teljes fold, klub-szó nélküli alak, női marker-variánsok (női kontextusban)
+/// és tartalékjelölő-variánsok (II <-> 2 <-> B). Csak exact string-kulcsok,
+/// a kontextus-egyezés és az egyértelműség továbbra is kötelező.
+fn exact_team_name_keys(name: &str, ctx: &IdentityContext) -> Vec<String> {
+    let mut keys = vec![fold_name(name)];
+    if let Some(base) = football_domain::identity::fold_name_without_club_tokens(name)
+        && !keys.contains(&base)
+    {
+        keys.push(base);
+    }
+    if is_women_context(ctx) {
+        let base = strip_women_marker(name).unwrap_or(name);
+        let base_folded = fold_name(base);
+        if !base_folded.is_empty() {
+            for marker in ["", "w", "women", "noi"] {
+                let key = format!("{base_folded}{marker}");
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+    }
+    // Tartalékcsapat-jelölő variánsok: csak ha a név utolsó tokenje jelölő.
+    let trimmed = name.trim();
+    if let Some((before, last)) = trimmed.rsplit_once(char::is_whitespace) {
+        let last_folded = fold_keep_separators(last.trim_matches(|c: char| !c.is_alphanumeric()));
+        if matches!(last_folded.as_str(), "ii" | "2" | "b") {
+            for marker in ["II", "2", "B"] {
+                let key = fold_name(&format!("{} {marker}", before.trim_end()));
+                if !keys.contains(&key) {
+                    keys.push(key);
+                }
+            }
+        }
+    }
+    keys
 }
 
 #[cfg(test)]
