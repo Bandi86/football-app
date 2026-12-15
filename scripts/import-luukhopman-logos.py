@@ -92,9 +92,20 @@ def main() -> int:
         stem = path.rsplit("/", 1)[-1].rsplit(".", 1)[0]
         files.setdefault(fold(stem), []).append((path, folder))
 
+    # S9: idempotencia — csak azoknak a csapatoknak keresünk logót, amelyeknek
+    # még nincs egyetlen team-logo assetje sem (bármely forrásból). Így az
+    # ismételt futás nem hoz létre párhuzamos URL-referenciákat ugyanarra a
+    # csapatra, és a korábbi v1/fotmob asseteket sem írja felül.
     teams = psql(dsn, """
         SELECT t.id, t.name, COALESCE(c.code, '')
-          FROM core.team t LEFT JOIN core.country c ON c.id = t.country_id
+          FROM core.team t
+          LEFT JOIN core.country c ON c.id = t.country_id
+         WHERE NOT EXISTS (
+               SELECT 1 FROM ops.asset a
+                WHERE a.entity_kind = 'team'
+                  AND a.entity_id = t.id
+                  AND a.kind = 'logo'
+         )
     """)
     candidates = []
     ambiguous = 0
@@ -130,7 +141,8 @@ def main() -> int:
         for team_id, url, _name, folder in candidates
     )
     psql(dsn, f"""INSERT INTO ops.asset (id, entity_kind, entity_id, kind, storage_key, url, source, licence, licence_status, attribution, captured_at)
-                  VALUES {values} ON CONFLICT DO NOTHING""")
+                  VALUES {values}
+                  ON CONFLICT (entity_kind, entity_id, kind, url) DO NOTHING""")
     total = psql(dsn, "SELECT count(*) FROM ops.asset WHERE entity_kind='team' AND kind='logo'")
     print(f"kész; team-logo asset sorok: {total[0][0]}")
     return 0

@@ -244,3 +244,20 @@
   Segunda Federación alsóbb osztály csoportkonszolidáció (40 név-ütközés,
   53 csapat a fő versenyben), valamint a LaLiga 2 / League One fixture-
   adathiány és a logóimport idempotencia.
+
+
+## Kiegészítés — S9 logóimport idempotencia (2026-12-15)
+
+- [x] scripts/import-luukhopman-logos.py: csak olyan csapatokra keres logót,
+  amelyeknek még nincs team-logo assetje; explicit ON CONFLICT a
+  (entity_kind, entity_id, kind, url) kulcsra.
+- [x] python3 -m py_compile és --dry-run: 396 repó fájl, 224 jelölt,
+  35 többértelmű kihagyva. Az import nem futott le, mert a fuzzy illesztés
+  még tartalmazhat téves találatot (pl. Léchelles → Lech, CF Gandía → izraeli
+  liga); fuzzy szigorítás külön döntési pont.
+- [x] Megfigyelt forrás-oldali nemi team-ID ütközések: research 282,
+  tipplap 77, soccerway 1 (azonos natural_key, eltérő genderű team_identity
+  megfigyelések).
+- [ ] Következő döntési pont: fuzzy logóillesztés szigorítása / csak egzakt
+  egyezés, valamint a forrás team-ID nemi konfliktusok kezelése (linker +
+  forrás-ref séma).
