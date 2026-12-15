@@ -139,3 +139,63 @@
 - Következő döntési pont: a fennmaradó 230 lejárt scheduled sor forrásalapú
   triage-ének folytatása, vagy az S6 feed/3 órás live jelzési kódmunkájának
   külön szelete.
+
+
+## Kiegészítés — S7 verseny-szivárgás és verseny-alias tisztítás (2026-12-15)
+
+- [x] **Gyökeres okok javítása (S328, S331).**
+  - A competition alias lookup többes találatnál már nem választ a legtöbb
+    meccses versenyre; csak egyértelmű (1 élő verseny) alias-találatot fogad el.
+  - A cross-source híd nem írja át a nap versenyét/szezonját a további új
+    meccsekre, és létező más versenyre mutató hídnál nem ír reviewed
+    verseny-aliast a túlélőre.
+  - Commit: 702190e; új regressziós tesztek: ambiguous_alias_does_not_shadow_canonical_competition,
+    bridge_does_not_bleed_competition_into_following_new_matches.
+- [x] **Verseny-identitás adatrendezés.**
+  - 62 auditált verseny-merge (43 duplikált liga + 5 történelmi/csoport:
+    Second Division → League One, First Division → Championship,
+    Serie C Girone A/B/C → Serie C + 14 névvariáns/üres szellem-verseny),
+    köztük La Liga ← Primera División, MLS ← Major League Soccer,
+    PSL ← Premier Soccer League, Liga I ← Superliga, 1. SNL ← Prva Liga,
+    Thai League 1 ← Thai League, Saudi League ← Saudi Pro League.
+  - 3 verseny-ország javítás (Danish Superliga, Premier League TAI, Japanese J1).
+  - 265 elavult, más élő verseny kanonikus nevére mutató reviewed alias
+    archivált törlése (ops.audit_20261215_comp_alias_delete).
+- [x] **Meccs- és duplikátum-rendezés.**
+  - 38 857 rossz versenybe/szezonba sorolt meccs visszahelyezése
+    (37 359 az első, 1 498 a második körben; archív
+    ops.audit_20261215_comp_move_archive, 13 új szezon).
+  - 8 LaLiga 2 → Segunda Federacion - Group 2 meccs, 1 osztrák Bundesliga
+    meccs áthelyezése; 12 LaLiga 2 Celta B-meccs átkötése Celta Fortuna
+    csapatra.
+  - 19 demo forrású szintetikus meccs leállítása; 24 azonos párú 2026/27
+    duplikátum leállítása 11 élvonalbeli versenyben; 1 hibás v1 LaLiga2
+    fixture (Linares–Colchagua) leállítása; további placeholder
+    duplikátumok canceledre állítása duplicates-resolve --apply-jal.
+  - 12 duplikált csapat-entitás merge (többek között Deportivo → La Coruna,
+    FC Porto → Porto, Celta B/Vigo B → Celta Fortuna, Real Sociedad II →
+    Real Sociedad B, Sheffield Wednesday → Sheffield Weds, TSV Hartberg →
+    Hartberg, AFC Bournemouth → Bournemouth, Brighton & Hove Albion →
+    Brighton, Peterborough United → Peterborough), 6 örökölt merged
+    team-rowos meccs átkötése, Hull–Tottenham téves női csapat hivatkozás
+    javítása.
+- [x] **Ellenőrzés.**
+  - 2026/27 aktív meccs/team: La Liga 380/20, Premier League 380/20,
+    Primeira Liga 306/18, Ligue 1 306/18, Bundesliga 306/18,
+    Eredivisie 306/18, Championship 552/24, League Two 552/24,
+    Serie A 380/20, Serie B 380/20, Austrian Bundesliga 95/12.
+  - League One 542/24 (10 meccs forrásadathiány), LaLiga 2 437/22
+    (Celta Fortuna / B-csapat fixture adathiány).
+  - duplicates-resolve globális dry-run: 0 placeholder duplikátum.
+  - scripts/check.sh: sikeres (db-reset, fmt, clippy -D warnings, teljes
+    workspace teszt, --test-threads=1).
+  - footballd debug+obscura újraépítve és telepítve; futó daemon bináris
+    sha256 99761b692f7940b2 egyezik; /v1/health 200, /v1/day/2026-12-15 200,
+    /v1/competition/<La Liga> 200 (20 csapat, played 13–16).
+- [x] **Dokumentáció:** docs/decisions/2026-12-15-verseny-szivargas-es-alias-tisztitas.md
+  (okok, változások, archív táblák, visszaállítás, maradékok).
+- [ ] **Nyitott következő döntési pont:** a név-alapú, competition.id nélküli
+  források ~2 600 maradék név-változati ütközésének (csoport/fázis/lokalizált
+  versenynevek) konszolidálása, a Celta Fortuna / League One fixture-adathiány
+  pótlása, valamint a tipplap férfi/női csapat-ID forrás-ref rendezése.
+
