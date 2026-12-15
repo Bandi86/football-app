@@ -482,6 +482,69 @@ async fn mirrored_cross_source_pair_links_instead_of_creating() {
     );
 }
 
+/// Tükrözött forrás eredménye: a gólszámokat a kanonikus orientációra kell
+/// fordítani, nem eldobni. A csapatpár ugyanaz, a csere determinisztikus.
+#[tokio::test]
+async fn mirrored_result_is_written_in_canonical_orientation() {
+    let pool = test_pool().await;
+    seed_source(&pool, "sa").await;
+    seed_source(&pool, "sb").await;
+
+    let kickoff = Utc.with_ymd_and_hms(2026, 11, 21, 21, 0, 0).unwrap();
+    let day1 = sv_day(
+        "sa",
+        "Primera Division: Apertura",
+        Some("sa:comp1"),
+        &[("h1", "Isidro Metapan"), ("a1", "Inter Santa Tecla")],
+        "h1",
+        "a1",
+        kickoff,
+    );
+    let first = Canonicalizer::materialize(&pool, &day1).await.unwrap();
+    let canonical_match = first.matches[0].match_id;
+
+    let mut day2 = sv_day(
+        "sb",
+        "Salvadoran Primera",
+        Some("sb:comp1"),
+        &[("h2", "Inter Santa Tecla"), ("a2", "Isidro Metapan")],
+        "h2",
+        "a2",
+        kickoff,
+    );
+    day2.matches[0].status = "finished".into();
+    day2.matches[0].result = Some(NormalizedResult {
+        home_ft: Some(2),
+        away_ft: Some(1),
+        home_ht: Some(1),
+        away_ht: Some(0),
+        home_et: None,
+        away_et: None,
+        home_pens: None,
+        away_pens: None,
+        decided_by: None,
+    });
+    Canonicalizer::materialize(&pool, &day2).await.unwrap();
+
+    let (status, home_ft, away_ft, home_ht, away_ht): (String, i16, i16, Option<i16>, Option<i16>) =
+        sqlx::query_as(
+            "SELECT m.status, r.home_ft, r.away_ft, r.home_ht, r.away_ht
+           FROM core.match m JOIN core.match_result r ON r.match_id = m.id
+          WHERE m.id = $1",
+        )
+        .bind(canonical_match)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "finished");
+    assert_eq!(
+        (home_ft, away_ft),
+        (1, 2),
+        "a tükrözött forrás 2-1-e a kanonikus orientációban 1-2"
+    );
+    assert_eq!((home_ht, away_ht), (Some(0), Some(1)));
+}
+
 /// Két közeli jelölt → nem linkelünk (nincs önkényes választás), új sor jön létre.
 #[tokio::test]
 async fn ambiguous_candidates_do_not_link() {

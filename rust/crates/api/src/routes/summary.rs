@@ -79,7 +79,7 @@ pub async fn summary(
                 .map_err(|_| AppError::bad_request("A dátum formátuma YYYY-MM-DD legyen."))
         })
         .transpose()?
-        .unwrap_or_else(|| chrono::Utc::now().date_naive());
+        .unwrap_or_else(crate::routes::today_budapest);
 
     let filter = |day| IssueFilter {
         scope: IssueScope::Day(day),

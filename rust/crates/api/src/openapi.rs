@@ -75,8 +75,24 @@ use crate::error::ApiError;
         crate::routes::issue_action::resolve_issue,
         crate::routes::weather::weather,
         crate::routes::ai::ask,
+        crate::routes::model::overview,
+        crate::routes::model::markets,
+        crate::routes::model::calibration,
+        crate::routes::model::value_bets,
+        crate::routes::model::coverage,
+        crate::routes::kittibot::day,
+        crate::routes::kittibot::generate,
+        crate::routes::kittibot::settle,
+        crate::routes::kittibot::stats,
+        crate::routes::kittibot::theme_overlap,
+        crate::routes::kittibot::rules,
     ),
     components(schemas(
+        crate::routes::model::ModelOverview,
+        crate::routes::model::ModelMarket,
+        crate::routes::model::ModelCalibration,
+        crate::routes::model::ModelValueBet,
+        crate::routes::model::ModelCoverage,
         AiAskRequest,
         AiAskResponse,
         AiSource,
@@ -198,7 +214,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 30, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 41, "dokumentált útvonalak: {paths:?}");
         for (path, item) in paths {
             let methods: Vec<(&str, &serde_json::Value)> = ["get", "post", "put", "patch"]
                 .into_iter()

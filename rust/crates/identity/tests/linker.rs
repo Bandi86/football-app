@@ -573,15 +573,16 @@ async fn fuzzy_never_exact_and_queues() {
     // Azonos nevű EN entitás: a kontextus-szűrőnek ki kell zárnia.
     let _en_team = seed_team(&pool, "Demó FC", Some(en_id), "male", "senior", "senior").await;
 
-    // 'Demó FC U19' vs 'Demó FC': token-átfedés 2/3 ≥ 0.6 → Candidates,
-    // soha nem Exact.
+    // 'Demó FC II' vs 'Demó FC': token-átfedés 2/3 ≥ 0.6 → Candidates,
+    // soha nem Exact. (S266: U-korosztály-jelölővel a név ifjúsági kontextust
+    // kap, ezért a senior entitás már nem jelölt — ezt külön teszt fedi.)
     let res = resolve(
         &pool,
         source_id,
         "demo-synthetic",
         "team",
         "fuzzy-1",
-        "Demó FC U19",
+        "Demó FC II",
         &ctx_hu(),
     )
     .await
@@ -598,7 +599,7 @@ async fn fuzzy_never_exact_and_queues() {
             let row = repo::get_review(&pool, queue_id).await.unwrap().unwrap();
             assert_eq!(row.reason, "fuzzy_candidate");
             assert_eq!(row.status, "pending");
-            assert_eq!(row.proposed_name, "Demó FC U19");
+            assert_eq!(row.proposed_name, "Demó FC II");
             assert_eq!(row.candidate_entity_ids, json!([hu_team]));
         }
         other => panic!("fuzzy soha nem lehet Exact: {other:?}"),
@@ -611,7 +612,7 @@ async fn fuzzy_never_exact_and_queues() {
         "demo-synthetic",
         "team",
         "fuzzy-2",
-        "Demó FC U19 U21",
+        "Demó FC II III",
         &ctx_hu(),
     )
     .await
@@ -620,6 +621,37 @@ async fn fuzzy_never_exact_and_queues() {
         matches!(res, Resolution::NotFound { .. }),
         "küszöb alatt nem lehet jelölt: {res:?}"
     );
+}
+
+#[tokio::test]
+async fn youth_name_does_not_offer_a_senior_team() {
+    // S266: az U19-es név ifjúsági kontextust kap, ezért a senior 'Demó FC'
+    // nem lehet jelölt, és a sor kontextusa sem marad senior.
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let hu_id = seed_country(&pool, "HU", "Magyarország").await;
+    let senior = seed_team(&pool, "Demó FC", Some(hu_id), "male", "senior", "senior").await;
+
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "youth-1",
+        "Demó FC U19",
+        &ctx_hu(),
+    )
+    .await
+    .unwrap();
+    let queue_id = match res {
+        Resolution::NotFound { queue_id } => queue_id,
+        other => panic!("NotFound helyett: {other:?} (senior jelölt nem jöhet: {senior})"),
+    };
+    let row = repo::get_review(&pool, queue_id).await.unwrap().unwrap();
+    assert_eq!(row.candidate_entity_ids, json!([]));
+    let ctx = row.context.as_object().expect("kontextus objektum");
+    assert_eq!(ctx["age_group"], "youth");
+    assert_eq!(ctx["branch"], "youth");
 }
 
 // ---------------------------------------------------------------------------
@@ -1064,4 +1096,124 @@ async fn merged_entity_is_never_resolved() {
         matches!(res, Resolution::NotFound { .. }),
         "merged alias/name: {res:?}"
     );
+}
+
+/// 2026-12-12: a források a klub-szót (FC/CF/AFC/…) hol kiírják, hol nem.
+/// Ez determinisztikus exact kulcs, nem fuzzy merge: csak azonos kontextusban
+/// és pontosan egy entitásnál linkel. Enélkül a "Perth Glory FC" típusú
+/// forrásnevek review-ba esnek, és a meccs eredménye soha nem érkezik meg.
+#[tokio::test]
+async fn unique_club_token_suffix_resolves_as_exact_name() {
+    let pool = test_pool().await;
+    let source = seed_source(&pool, "demo-synthetic").await;
+    let au = seed_country(&pool, "AU", "Australia").await;
+    let es = seed_country(&pool, "ES", "Spain").await;
+    seed_team(&pool, "Perth Glory", Some(au), "male", "senior", "senior").await;
+    seed_team(&pool, "Barcelona", Some(es), "male", "senior", "senior").await;
+
+    let ctx = IdentityContext {
+        country_code: Some("AU".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let res = resolve(
+        &pool,
+        source,
+        "demo-synthetic",
+        "team",
+        "perth-fc",
+        "Perth Glory FC",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            res,
+            Resolution::Exact {
+                method: ResolveMethod::ExactName,
+                ..
+            }
+        ),
+        "a klub-szuffixes név egyértelmű: {res:?}"
+    );
+
+    // Prefix alak ugyanígy működik (FC Barcelona → Barcelona).
+    let res = resolve(
+        &pool,
+        source,
+        "demo-synthetic",
+        "team",
+        "barcelona-fc",
+        "FC Barcelona",
+        &IdentityContext {
+            country_code: Some("ES".into()),
+            ..ctx.clone()
+        },
+    )
+    .await
+    .unwrap();
+    assert!(
+        matches!(
+            res,
+            Resolution::Exact {
+                method: ResolveMethod::ExactName,
+                ..
+            }
+        ),
+        "a prefix klub-szó is exact kulcs: {res:?}"
+    );
+
+    // Nem egyértelmű: két azonos bázisnevű csapat ugyanabban a kontextusban
+    // → review-jelölt, nem Exact (nincs vak összevonás).
+    seed_team(&pool, "Perth Glory", Some(au), "male", "senior", "senior").await;
+    let res = resolve(
+        &pool,
+        source,
+        "demo-synthetic",
+        "team",
+        "perth-fc-2",
+        "Perth Glory FC",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    assert!(
+        !matches!(res, Resolution::Exact { .. }),
+        "két jelöltnél nem linkelünk: {res:?}"
+    );
+}
+
+/// S318: a férfi csapatra mutató aktív forrás-ref nem linkelhet női
+/// kontextusban; a női, azonos nevű entitást kell választani.
+#[tokio::test]
+async fn male_ref_is_not_used_in_women_context() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let male = seed_team(&pool, "Granada", None, "male", "senior", "senior").await;
+    let female = seed_team(&pool, "Granada (női)", None, "female", "senior", "women").await;
+    seed_ref(&pool, source_id, "granada", male, "fixture_seed", "active").await;
+
+    let ctx = IdentityContext {
+        country_code: None,
+        gender: Some("female".into()),
+        age_group: Some("senior".into()),
+        branch: Some("women".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "granada",
+        "Granada",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, female),
+        other => panic!("a női entitást várnánk, kapott: {other:?}"),
+    }
 }

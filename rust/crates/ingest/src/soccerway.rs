@@ -136,20 +136,48 @@ fn team_codes(href: &str) -> Option<(String, String, String, String)> {
 /// A megjelenített oldal a slughoz képest fordítva van-e. Bizonytalan
 /// egyezésnél a megjelenítési sorrendet hagyjuk (nincs flip).
 fn display_flipped(display_home: &str, slug_home: &str, slug_away: &str) -> bool {
-    let fold = |s: &str| -> String {
-        football_domain::identity::fold_name(s)
-            .replace('&', " and ")
-            .split_whitespace()
-            .collect::<Vec<_>>()
-            .join(" ")
-    };
-    let dh = fold(display_home);
-    let sh = fold(slug_home);
-    let sa = fold(slug_away);
+    let dh = folded_base(display_home);
+    if dh.is_empty() {
+        return false;
+    }
+    if is_placeholder_slug(slug_home) || is_placeholder_slug(slug_away) {
+        return false;
+    }
+    let sh = folded_base(slug_home);
+    let sa = folded_base(slug_away);
+    if sh.is_empty() || sa.is_empty() || sh == sa {
+        return false;
+    }
     if dh == sh {
         return false;
     }
     dh == sa
+}
+
+/// A név „törzsneve”: a korosztály/nem suffix (`U19`, `W`, `Women`, `női`)
+/// levágva, ékezet nélkül, egy szóközzel.
+fn folded_base(name: &str) -> String {
+    let (base, _, _) = team_hints(name);
+    football_domain::identity::fold_name(&base)
+        .replace('&', " and ")
+        .split_whitespace()
+        .collect::<Vec<_>>()
+        .join(" ")
+}
+
+/// Helyőrző slug: a soccerway `x`/`y` kódot használ, ha nincs valódi slug.
+fn is_placeholder_slug(slug: &str) -> bool {
+    matches!(folded_base(slug).as_str(), "x" | "y")
+}
+
+/// A megjelenített név (suffix nélkül) egyezik-e a link slugjával: ez a
+/// bizonyíték arra, hogy a név ehhez a forrás-kódhoz tartozik.
+fn name_matches_slug(name: &str, slug: &str) -> bool {
+    if is_placeholder_slug(slug) {
+        return false;
+    }
+    let base = folded_base(name);
+    !base.is_empty() && base == folded_base(slug)
 }
 
 #[derive(Debug, Default)]
@@ -556,6 +584,8 @@ impl SourceAdapter for SoccerwayAdapter {
         let captured_at = Utc::now();
         let mut current: Option<GroupMeta> = None;
         let mut teams: std::collections::BTreeMap<String, (String, GroupMeta)> = Default::default();
+        // A kódhoz tartozó link-slug: bizonyíték arra, hogy a név a kódhoz tartozik.
+        let mut slugs: std::collections::BTreeMap<String, String> = Default::default();
         let mut observations = Vec::new();
 
         for element in document.select(&combined) {
@@ -619,6 +649,12 @@ impl SourceAdapter for SoccerwayAdapter {
             teams
                 .entry(away_code.clone())
                 .or_insert_with(|| (away_name.clone(), group.clone()));
+            slugs
+                .entry(home_code.clone())
+                .or_insert_with(|| home_slug.clone());
+            slugs
+                .entry(away_code.clone())
+                .or_insert_with(|| away_slug.clone());
 
             let classes: Vec<&str> = row.value().classes().collect();
             let is_live = classes.contains(&"event__match--live");
@@ -765,6 +801,12 @@ impl SourceAdapter for SoccerwayAdapter {
             } else {
                 "senior"
             };
+            // Bizonyíték a névre: a megjelenített név törzsneve egyezik a link
+            // slugjával. Enélkül az `observe.rs` őr nem enged névváltást.
+            let name_evidence = slugs
+                .get(code)
+                .filter(|slug| name_matches_slug(&display_name, slug))
+                .map(|_| "slug");
             team_obs.push(Observation {
                 entity_kind: "team".into(),
                 aspect: "team_identity".into(),
@@ -775,6 +817,7 @@ impl SourceAdapter for SoccerwayAdapter {
                     "id": null,
                     "source_entity_id": code,
                     "name": display_name,
+                    "name_evidence": name_evidence,
                     "country_code": country,
                     "gender": gender,
                     "age_group": if branch == "youth" { "youth" } else { "senior" },
@@ -823,6 +866,28 @@ mod tests {
             season_label(NaiveDate::from_ymd_opt(2027, 8, 1).unwrap()),
             "2027/28"
         );
+    }
+
+    #[test]
+    fn display_flipped_strips_age_suffix_and_ignores_placeholder_slugs() {
+        // A link a kanonikus sorrendet adja; a megjelenített név suffixet hordoz.
+        assert!(!display_flipped("Lithuania U19", "lithuania", "germany"));
+        assert!(display_flipped("Germany U19", "lithuania", "germany"));
+        // A női és korosztály-suffix sem zavar.
+        assert!(display_flipped("Germany U19 W", "lithuania", "germany"));
+        assert!(!display_flipped("Spain U17 W", "spain", "germany"));
+        // Helyőrző slug: nincs bizonyíték a sorrendre, nincs flip.
+        assert!(!display_flipped("Germany U19", "x", "y"));
+        assert!(!display_flipped("Germany U19", "x", "germany"));
+        // Ismeretlen név: marad a megjelenítési sorrend.
+        assert!(!display_flipped("Ismeretlen", "lithuania", "germany"));
+    }
+
+    #[test]
+    fn name_matches_slug_is_the_evidence_for_the_team_name() {
+        assert!(name_matches_slug("Lithuania U19", "lithuania"));
+        assert!(!name_matches_slug("Germany U19", "lithuania"));
+        assert!(!name_matches_slug("Lithuania U19", "x"));
     }
 
     #[test]

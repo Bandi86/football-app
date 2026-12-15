@@ -6,9 +6,10 @@ use axum::extract::{Path, Query, State};
 use axum::http::HeaderMap;
 use chrono::NaiveDate;
 use football_storage::repositories::competition::{
-    CompetitionDetailRow, CompetitionListRow, CompetitionSeasonRow, CompetitionStandingRow,
-    CompetitionTeamRow, fetch_competition_detail, fetch_competition_seasons,
-    fetch_competition_standings, fetch_competition_teams, fetch_competitions,
+    CompetitionDetailRow, CompetitionListRow, CompetitionPlayerRow, CompetitionSeasonRow,
+    CompetitionStandingRow, CompetitionTeamRow, fetch_competition_detail,
+    fetch_competition_players, fetch_competition_seasons, fetch_competition_standings,
+    fetch_competition_teams, fetch_competitions,
 };
 use football_storage::repositories::day::{DayFilter, fetch_day};
 use serde::Deserialize;
@@ -39,6 +40,7 @@ pub struct CompetitionDetailResponse {
     pub matches: Vec<DayMatch>,
     pub teams: Vec<CompetitionTeamRow>,
     pub standings: Vec<CompetitionStandingRow>,
+    pub players: Vec<CompetitionPlayerRow>,
 }
 
 #[utoipa::path(
@@ -136,12 +138,19 @@ pub async fn competition_detail(
             tracing::error!(error=%e, "verseny-csapatok lekérdezés");
             AppError::internal("A verseny csapatainak lekérdezése sikertelen.")
         })?;
+    let players = fetch_competition_players(&state.pool, competition_id, 20)
+        .await
+        .map_err(|e| {
+            tracing::error!(error=%e, "verseny-játékosok lekérdezés");
+            AppError::internal("A verseny játékosadatainak lekérdezése sikertelen.")
+        })?;
 
     Ok(Json(CompetitionDetailResponse {
         detail,
         matches: matches.into_iter().map(map_match).collect(),
         teams,
         standings,
+        players,
     }))
 }
 

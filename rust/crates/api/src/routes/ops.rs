@@ -27,8 +27,10 @@ pub struct OpsIntegrity {
     pub verdict: String,
     pub duplicate_kickoff_groups: i64,
     pub duplicate_fixture_groups: i64,
+    pub unresolved_duplicate_fixture_groups: i64,
     pub orphan_provenance: i64,
     pub active_refs_to_merged: i64,
+    pub active_match_refs_without_match: i64,
     pub pending_reviews: i64,
     pub withheld_gates: i64,
     pub failed_jobs: i64,
@@ -85,12 +87,17 @@ pub async fn status(
             today,
         )
         .await
-        .unwrap_or(0);
+        .map_err(|e| {
+            tracing::error!(error=%e, source=%policy.source_slug, "ops status kísérlet-számláló");
+            AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
+        })?;
         let breaker =
             football_storage::repositories::worker::get_breaker(&state.pool, &policy.source_slug)
                 .await
-                .ok()
-                .flatten()
+                .map_err(|e| {
+                    tracing::error!(error=%e, source=%policy.source_slug, "ops status breaker");
+                    AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
+                })?
                 .map(|row| row.state.as_db_str().to_string())
                 .unwrap_or_else(|| "closed".to_string());
         sources.push(OpsSource {
@@ -103,7 +110,7 @@ pub async fn status(
         });
     }
 
-    let integrity = football_storage::repositories::integrity::report(&state.pool, None, None)
+    let integrity = football_storage::repositories::integrity::report_fast(&state.pool, None, None)
         .await
         .map_err(|e| {
             tracing::error!(error=%e, "ops status integritás");
@@ -124,8 +131,10 @@ pub async fn status(
             },
             duplicate_kickoff_groups: integrity.duplicate_kickoff_groups,
             duplicate_fixture_groups: integrity.duplicate_fixture_groups,
+            unresolved_duplicate_fixture_groups: integrity.unresolved_duplicate_fixture_groups,
             orphan_provenance: integrity.orphan_provenance,
             active_refs_to_merged: integrity.active_refs_to_merged,
+            active_match_refs_without_match: integrity.active_match_refs_without_match,
             pending_reviews: integrity.pending_reviews,
             withheld_gates: integrity.withheld_gates,
             failed_jobs: integrity.failed_jobs,

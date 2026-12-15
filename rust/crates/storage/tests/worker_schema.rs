@@ -1,8 +1,14 @@
+mod common;
+
+use common::worker_rows_cleanup;
 use football_storage::test_support::test_pool;
 
 #[tokio::test]
 async fn worker_tables_exist_and_constraints_hold() {
     let pool = test_pool().await;
+    // A teszt worker sorokat ír; a guard a végén (hiba esetén is) törli őket,
+    // különben a teszt-DB nem marad üres a db-check számára.
+    let _worker_cleanup = worker_rows_cleanup();
 
     let tables: i64 = sqlx::query_scalar(
         "SELECT count(*) FROM pg_tables WHERE schemaname='ops'

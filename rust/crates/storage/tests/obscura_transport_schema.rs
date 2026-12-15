@@ -1,9 +1,13 @@
 use football_storage::repositories::worker as worker_repo;
+mod common;
+
+use common::worker_rows_cleanup;
 use football_storage::test_support::test_pool;
 
 #[tokio::test]
 async fn source_policy_allows_obscura_transport() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     // A 0007 migráció bővíti a transport CHECK-et: az 'obscura' beszúrható.
     let res = sqlx::query(
         "INSERT INTO ops.source_policy (source_slug, transport, mode, daily_budget,
@@ -19,6 +23,7 @@ async fn source_policy_allows_obscura_transport() {
 #[tokio::test]
 async fn source_policy_rejects_unknown_transport() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     let res = sqlx::query(
         "INSERT INTO ops.source_policy (source_slug, transport, mode, daily_budget,
          min_delay_ms, jitter_ms, breaker_threshold, breaker_cooldown_secs,
@@ -33,6 +38,7 @@ async fn source_policy_rejects_unknown_transport() {
 #[tokio::test]
 async fn has_enabled_transport_sees_only_enabled_obscura_policy() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     sqlx::query(
         "INSERT INTO ops.source_policy (source_slug, transport, mode, daily_budget,
          min_delay_ms, jitter_ms, breaker_threshold, breaker_cooldown_secs,

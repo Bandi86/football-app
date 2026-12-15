@@ -445,6 +445,8 @@ async fn ops_status_returns_counts_and_sources() {
     assert_eq!(sources[0]["breaker_state"], "closed");
     assert_eq!(value["integrity"]["verdict"], "OK");
     assert_eq!(value["integrity"]["duplicate_fixture_groups"], 0);
+    assert_eq!(value["integrity"]["unresolved_duplicate_fixture_groups"], 0);
+    assert_eq!(value["integrity"]["active_match_refs_without_match"], 0);
     assert_eq!(value["integrity"]["withheld_gates"], 0);
 }
 

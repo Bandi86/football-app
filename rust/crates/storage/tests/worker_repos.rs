@@ -1,6 +1,9 @@
 use chrono::{Duration, SubsecRound, Utc};
 use football_domain::policy::*;
 use football_storage::repositories::worker as repo;
+mod common;
+
+use common::worker_rows_cleanup;
 use football_storage::test_support::test_pool;
 use uuid::Uuid;
 
@@ -65,6 +68,7 @@ fn new_job(
 #[tokio::test]
 async fn policy_upsert_get_and_list() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
 
     // hiányzó policy: None
     assert!(
@@ -121,6 +125,7 @@ async fn policy_upsert_get_and_list() {
 #[tokio::test]
 async fn ledger_counts_only_fetch_attempts() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     for outcome in [
@@ -142,6 +147,7 @@ async fn ledger_counts_only_fetch_attempts() {
 #[tokio::test]
 async fn ledger_day_filter_fields_and_last_attempt() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     let yesterday = now - Duration::days(1);
@@ -218,6 +224,7 @@ async fn ledger_day_filter_fields_and_last_attempt() {
 #[tokio::test]
 async fn last_attempt_at_ignores_non_fetch_outcomes() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
 
@@ -269,6 +276,7 @@ async fn last_attempt_at_ignores_non_fetch_outcomes() {
 #[tokio::test]
 async fn claim_lease_and_requeue() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     repo::insert_job(
@@ -307,6 +315,7 @@ async fn claim_lease_and_requeue() {
 #[tokio::test]
 async fn claim_uses_database_clock_instead_of_caller_time() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "db-clock-claim").await;
     let now = Utc::now().trunc_subsecs(6);
     repo::insert_job(
@@ -328,6 +337,7 @@ async fn claim_uses_database_clock_instead_of_caller_time() {
 #[tokio::test]
 async fn requeue_expired_uses_database_clock_instead_of_caller_time() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "db-clock-reaper").await;
     let now = Utc::now().trunc_subsecs(6);
     repo::insert_job(
@@ -356,6 +366,7 @@ async fn requeue_expired_uses_database_clock_instead_of_caller_time() {
 #[tokio::test]
 async fn stale_lease_cannot_complete_requeue_or_write_coverage() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "stale-lease").await;
     let now = Utc::now().trunc_subsecs(6);
     let due = now - Duration::minutes(1);
@@ -429,6 +440,7 @@ async fn stale_lease_cannot_complete_requeue_or_write_coverage() {
 #[tokio::test]
 async fn heartbeat_extends_only_a_live_owned_lease() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "lease-heartbeat").await;
     let now = Utc::now().trunc_subsecs(6);
     repo::insert_job(
@@ -471,6 +483,7 @@ async fn heartbeat_extends_only_a_live_owned_lease() {
 #[tokio::test]
 async fn lease_activity_requires_the_current_token_and_unexpired_lease() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "lease-activity").await;
     let now = Utc::now().trunc_subsecs(6);
     repo::insert_job(
@@ -505,6 +518,7 @@ async fn lease_activity_requires_the_current_token_and_unexpired_lease() {
 #[tokio::test]
 async fn claim_generates_unique_lease_tokens() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "lease-tokens").await;
     let now = Utc::now().trunc_subsecs(6);
     for key in ["first", "second"] {
@@ -531,6 +545,7 @@ async fn claim_generates_unique_lease_tokens() {
 #[tokio::test]
 async fn job_dedup_priority_limit_and_attempts() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     let due = now - Duration::minutes(1);
@@ -584,6 +599,7 @@ async fn job_dedup_priority_limit_and_attempts() {
 #[tokio::test]
 async fn claim_returns_jobs_sorted_by_priority_and_due_at() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     let due = now - Duration::minutes(5);
@@ -623,6 +639,7 @@ async fn claim_returns_jobs_sorted_by_priority_and_due_at() {
 #[tokio::test]
 async fn insert_job_counted_returns_inserted_rows() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let due = Utc::now() - Duration::minutes(1);
 
@@ -650,6 +667,7 @@ async fn insert_job_counted_returns_inserted_rows() {
 #[tokio::test]
 async fn breaker_set_get_roundtrip() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
 
     assert!(
@@ -712,6 +730,7 @@ async fn breaker_set_get_roundtrip() {
 #[tokio::test]
 async fn coverage_upsert_updates_state_and_job() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let window = Utc::now().date_naive().to_string();
 
@@ -799,6 +818,7 @@ async fn coverage_upsert_updates_state_and_job() {
 #[tokio::test]
 async fn robots_cache_put_get_roundtrip() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     assert!(
         repo::get_robots_cache(&pool, "example.invalid")
             .await
@@ -844,6 +864,7 @@ async fn robots_cache_put_get_roundtrip() {
 #[tokio::test]
 async fn complete_job_and_release_worker_leases() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     let due = now - Duration::minutes(1);
@@ -976,6 +997,7 @@ fn raw_capture(request_key: &str) -> repo::RawCapture<'_> {
 #[tokio::test]
 async fn persist_raw_creates_capture_per_fetch_and_deduplicates_artifact() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     let artifact = stored_artifact('a');
     let capture = raw_capture("demo-synthetic:match:2026-11-12");
 
@@ -1047,6 +1069,7 @@ async fn persist_raw_creates_capture_per_fetch_and_deduplicates_artifact() {
 #[tokio::test]
 async fn persist_raw_rolls_back_source_and_artifact_when_capture_fails() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     let artifact = stored_artifact('b');
     let mut capture = raw_capture("demo-synthetic:match:rollback");
     capture.http_status = 600;
@@ -1082,6 +1105,7 @@ async fn update_ledger_outcome_finalizes_placeholder() {
     use sqlx::Row;
 
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     let id = repo::insert_ledger(
@@ -1169,6 +1193,7 @@ async fn update_ledger_outcome_finalizes_placeholder() {
 #[tokio::test]
 async fn record_auth_failure_writes_breaker_and_audit_together() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     seed_policy(&pool, "demo-synthetic").await;
     let now = Utc::now().trunc_subsecs(6);
     let detail = serde_json::json!({"slug": "demo-synthetic", "status": "auth_failure"});
@@ -1233,6 +1258,7 @@ async fn seed_core_match(
 #[tokio::test]
 async fn count_duplicate_matches_uses_natural_key() {
     let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
     let now = Utc::now().trunc_subsecs(6);
     let country_id = Uuid::now_v7();
     let competition_id = Uuid::now_v7();

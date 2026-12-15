@@ -1,0 +1,33 @@
+{
+  "object": "v1-crosswalk",
+  "status": "approved-canary",
+  "created_at": "2026-12-05T08:45:00Z",
+  "rule": "name + country + tier + gender; no fuzzy competition merge",
+  "rows": [
+    {
+      "v1_tournament_id": 97,
+      "v1_name": "First Division (1888–1992)",
+      "country_iso2": "GB",
+      "gender": "men",
+      "tier": 1,
+      "from_year": 1888,
+      "to_year": 1992,
+      "v2_competition_uuid": "NEW",
+      "proposed_v2_name": "English First Division (1888–1992)",
+      "evidence": [
+        "v1#97: 36111 matches, 36108 finished+score, 53 teams, 1888-09-08..1992-05-02 (read-only psql)",
+        "v2 has NO English First Division entity; existing 'First Division' entities are IE/CY/LR/SA — homonyms resolved by country",
+        "web-verified sample: Preston North End 5-2 Burnley 1888-09-08 (Transfermarkt, Wikipedia, 11v11)",
+        "web-verified sample: Arsenal 5-1 Southampton 1992-05-02 (Wikipedia, worldfootball.net)",
+        "v1-pilot: 53 teams, 31 uniquely matched in v2 (58.5%), 22 need review/NEW entities"
+      ],
+      "batch": "canary-1",
+      "scope_note": "Canary imports ONLY 1888/89 (110 matches) first; full 90-season import only after green gate",
+      "risks": [
+        "v1 kickoff_precision date_only (91%) — 12:00 UTC placeholder, UI must show date only",
+        "v1 result_source empty — authenticity verified on 2 samples, more sampling needed per season",
+        "22 unmatched teams -> review, no fuzzy merge"
+      ]
+    }
+  ]
+}

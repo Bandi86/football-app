@@ -354,7 +354,8 @@ async fn neutral_competition_country_has_no_country_context() {
     let materialized = Canonicalizer::materialize(&pool, &day).await.unwrap();
     assert_eq!(materialized.matches.len(), 1);
 
-    // Az INT kanonikus kódja XX (a semleges kód), és a hívó ezt None-ra oldja.
+    // S317: a semleges INT/XX kód nem hoz létre ország-sort, ezért a
+    // verseny ország-kontextusa NULL (a megjelenítés a kliensben „Nemzetközi”).
     let competition_country: Option<String> = sqlx::query_scalar(
         "SELECT c.code FROM core.competition comp
            LEFT JOIN core.country c ON c.id = comp.country_id
@@ -364,7 +365,10 @@ async fn neutral_competition_country_has_no_country_context() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(competition_country.as_deref(), Some("XX"));
+    assert!(
+        competition_country.is_none(),
+        "semleges verseny-országnál nincs ország-sor: {competition_country:?}"
+    );
 
     let (reason, candidates, country) = referee_review(&pool, "felix-zwayer")
         .await

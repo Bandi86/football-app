@@ -83,6 +83,23 @@ pub fn fold_name(s: &str) -> String {
         .collect()
 }
 
+/// Exact kulcs a klub-szuffixek nélkül (FC, CF, SC, AFC, …), ha az eltér a
+/// teljes foldolt alaktól.
+///
+/// Ez **nem** fuzzy összevonás: ugyanazt a determinisztikus `CLUB_TOKENS`
+/// listát használja, amit a név-hasonlítás, és a hívó csak akkor linkel,
+/// ha a kontextus egyezik és pontosan egy entitás marad. A források a klub
+/// jellegű szót hol kiírják, hol nem ("Perth Glory FC" / "Perth Glory");
+/// enélkül minden ilyen meccs review-ba esne és eredmény nélkül maradna.
+pub fn fold_name_without_club_tokens(s: &str) -> Option<String> {
+    let key: String = name_tokens(s).concat();
+    if key.is_empty() || key == fold_name(s) {
+        None
+    } else {
+        Some(key)
+    }
+}
+
 /// Crosswalk-seed: egy reviewed alias sor a kanonikus entitás kontextusával.
 #[derive(Debug, Clone, PartialEq)]
 pub struct AliasSeed {
@@ -532,9 +549,19 @@ pub fn name_markers(name: &str) -> NameMarkers {
         }
     }
 
+    // A magyar „női" jelölőt nyers (ékezetes) alakjában keressük: a foldolt
+    // „noi" ütközne a vietnámi „Nội" szóval (Hà Nội, Công An Hà Nội), és
+    // hamis női jelölőt adna. A W/Women/Female tokenek foldolva is egyediek.
+    let raw_tokens: Vec<String> = name
+        .to_lowercase()
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|t| !t.is_empty())
+        .map(str::to_string)
+        .collect();
     let female = tokens
         .iter()
-        .any(|t| matches!(*t, "w" | "women" | "womens" | "noi" | "female"));
+        .any(|t| matches!(*t, "w" | "women" | "womens" | "female"))
+        || raw_tokens.iter().any(|t| t == "női");
 
     NameMarkers { youth, female }
 }
@@ -757,6 +784,44 @@ pub fn names_likely_same_ignoring_age(a: &str, b: &str) -> bool {
     !sa.is_empty() && !sb.is_empty() && names_likely_same(&sa, &sb)
 }
 
+/// Tartalékcsapat-jelölő token (II, 2, B).
+fn is_reserve_marker(token: &str) -> bool {
+    matches!(token, "ii" | "2" | "b")
+}
+
+/// Identitást hordozó jelölő: tartalék, korosztály vagy nem.
+fn is_identity_marker(token: &str) -> bool {
+    is_reserve_marker(token)
+        || matches!(
+            token,
+            "u17" | "u18" | "u19" | "u20" | "u21" | "u23" | "under" | "w" | "women" | "noi" | "női"
+        )
+}
+
+/// Két tokenlista csak a tartalékcsapat-jelölésben tér el (II <-> 2 <-> B).
+/// A felnőtt és a tartalék csapatot nem teszi ekvivalenssé (mindkét oldalon
+/// kell jelölő), és a korosztály-jelölést (U19/U20) sem érinti.
+fn reserve_markers_equivalent(a: &[String], b: &[String]) -> bool {
+    if a.len() != b.len() || a.is_empty() {
+        return false;
+    }
+    let mut marker_diff = false;
+    for (x, y) in a.iter().zip(b) {
+        if x == y {
+            continue;
+        }
+        if is_reserve_marker(x) && is_reserve_marker(y) {
+            if marker_diff {
+                return false;
+            }
+            marker_diff = true;
+        } else {
+            return false;
+        }
+    }
+    marker_diff
+}
+
 /// Auto-merge-hez elég szigorú név-egyezés (S37c backfill).
 ///
 /// A lazább [`names_likely_same`] prefix/elgépelés-szabályai nemzeti válogatottaknál
@@ -818,37 +883,155 @@ pub fn names_strictly_same(a: &str, b: &str) -> bool {
 }
 
 pub fn names_likely_same(a: &str, b: &str) -> bool {
-    if fold_name(a) == fold_name(b) {
-        return true;
-    }
-    let (ta, tb) = (name_tokens(a), name_tokens(b));
-    if ta.is_empty() || tb.is_empty() {
-        return false;
-    }
-    if ta.len() == tb.len() && ta.iter().zip(&tb).all(|(x, y)| token_equal(x, y)) {
-        return true;
-    }
-    let subset = |x: &[String], y: &[String]| {
-        x.iter()
-            .all(|t| y.iter().any(|other| token_equal(t, other)))
-    };
-    if subset(&ta, &tb) || subset(&tb, &ta) {
-        return true;
-    }
-    let initials = |tokens: &[String]| {
-        tokens
+    NameKey::of(a).likely_same(&NameKey::of(b))
+}
+
+/// Előre számolt név-jellemzők (S307).
+///
+/// A napi duplikátum-detektor ugyanazokat a neveket páronként többször is
+/// összeveti (a 2026-12-10-i mérés szerint ~119 millió pár), ezért a foldolást
+/// és a tokenizálást soronként egyszer kell elvégezni. A [`NameKey::likely_same`]
+/// pontosan a [`names_likely_same`] szabályait adja vissza; a szabad függvény
+/// is ezen keresztül fut, így a két út nem tud eltérni.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct NameKey {
+    fold: String,
+    /// Foldolt név megtartott szóközökkel (a vezető és záró tokenhez).
+    fold_sep: String,
+    tokens: Vec<String>,
+    initials: String,
+}
+
+impl NameKey {
+    pub fn of(name: &str) -> Self {
+        let tokens = name_tokens(name);
+        let initials = tokens
             .iter()
             .filter_map(|t| t.chars().next())
-            .collect::<String>()
-    };
-    // „TNS" ↔ „The New Saints" mintájú monogram.
-    if ta.len() == 1 && ta[0].len() >= 3 && initials(&tb) == ta[0] {
-        return true;
+            .collect::<String>();
+        Self {
+            fold: fold_name(name),
+            fold_sep: fold_keep_separators(name),
+            tokens,
+            initials,
+        }
     }
-    if tb.len() == 1 && tb[0].len() >= 3 && initials(&ta) == tb[0] {
-        return true;
+
+    /// A név vezető tokenje (foldolt), ha van.
+    pub fn lead(&self) -> Option<&str> {
+        self.fold_sep.split_whitespace().next()
     }
-    false
+
+    /// A név záró tokenje (foldolt), ha van — a tartalékcsapat-jelölőhöz
+    /// („KFUM 2”, „Bærum II”).
+    pub fn tail(&self) -> Option<&str> {
+        self.fold_sep.split_whitespace().last()
+    }
+
+    /// Ugyanaz a szabály, mint a [`names_likely_same`]-nél: fold-egyezés,
+    /// token-egyezés, token-részhalmaz vagy monogram.
+    pub fn likely_same(&self, other: &Self) -> bool {
+        if self.fold == other.fold {
+            return true;
+        }
+        let (ta, tb) = (&self.tokens, &other.tokens);
+        if ta.is_empty() || tb.is_empty() {
+            return false;
+        }
+        if ta.len() == tb.len() && ta.iter().zip(tb.iter()).all(|(x, y)| token_equal(x, y)) {
+            return true;
+        }
+        // Tartalékcsapat-jelölés: a források ugyanazt a csapatot "II", "2"
+        // vagy "B" utótaggal is írják ("Benfica II" / "Benfica B"). Csak
+        // akkor ekvivalens, ha **mindkét** oldalon van jelölő — a felnőtt
+        // csapatot soha nem vonjuk össze a tartalékcsapattal.
+        if reserve_markers_equivalent(ta, tb) {
+            return true;
+        }
+        let subset = |x: &[String], y: &[String]| {
+            x.iter()
+                .all(|t| y.iter().any(|other| token_equal(t, other)))
+        };
+        if subset(ta, tb) || subset(tb, ta) {
+            // A rövidebb név ne nyelje el a tartalék-, korosztály- vagy
+            // nem-jelölőt: "Benfica" nem ugyanaz, mint "Benfica II" /
+            // "Benfica U19" / "Benfica Women". A valódi névvariáns
+            // ("Machida" / "Machida Zelvia") továbbra is egyezik.
+            let (short, long) = if ta.len() <= tb.len() {
+                (ta, tb)
+            } else {
+                (tb, ta)
+            };
+            let extra_has_marker = long
+                .iter()
+                .filter(|token| !short.iter().any(|s| token_equal(s, token)))
+                .any(|token| is_identity_marker(token));
+            if !extra_has_marker {
+                return true;
+            }
+        }
+        // „TNS" ↔ „The New Saints" mintájú monogram.
+        (ta.len() == 1 && ta[0].len() >= 3 && other.initials == ta[0])
+            || (tb.len() == 1 && tb[0].len() >= 3 && self.initials == tb[0])
+    }
+
+    /// Blokkoló kulcsok a névpár-jelöltek előszűréséhez (S328).
+    ///
+    /// Garancia: ha két `NameKey` között a `likely_same` vagy a
+    /// `shares_distinctive_lead` kapcsolat fennáll, akkor a kulcshalmazuk
+    /// metszete nem üres. A kulcsok csak előszűrésre valók; a végleges döntés
+    /// továbbra is a `likely_same` / `shares_distinctive_lead` párja.
+    pub fn blocking_keys(&self) -> Vec<String> {
+        let mut keys = Vec::new();
+        if self.fold.is_empty() {
+            // Két üres foldolt név is egyezhet (`fold == fold`).
+            keys.push("empty".to_string());
+        } else {
+            keys.push(format!("fold:{}", self.fold));
+        }
+        for token in &self.tokens {
+            push_token_blocking_keys(&mut keys, token);
+        }
+        if let Some(lead) = self.lead()
+            && !lead.is_empty()
+        {
+            // A `shares_distinctive_lead` a nyers vezető tokent hasonlítja.
+            keys.push(format!("lead:{lead}"));
+        }
+        if !self.initials.is_empty() {
+            // Monogram: az egy tokenes név tokenje = a másik initials mezője.
+            keys.push(format!("tok:{}", self.initials));
+        }
+        keys.sort();
+        keys.dedup();
+        keys
+    }
+}
+
+/// Egy token blokkoló kulcsai: pontos alak, rövidítés-bővítés, prefix (>=5)
+/// és egy karakter törlése (edit-distance 1) — a `token_equal` minden ágához.
+fn push_token_blocking_keys(keys: &mut Vec<String>, token: &str) {
+    for value in [token, expand_abbreviation(token)] {
+        if value.is_empty() {
+            continue;
+        }
+        keys.push(format!("tok:{value}"));
+        let chars: Vec<char> = value.chars().collect();
+        if chars.len() >= 5 {
+            let prefix: String = chars.iter().take(5).collect();
+            keys.push(format!("tok:{prefix}"));
+            for i in 0..chars.len() {
+                let deleted: String = chars
+                    .iter()
+                    .enumerate()
+                    .filter_map(|(j, c)| (i != j).then_some(*c))
+                    .collect();
+                if !deleted.is_empty() {
+                    keys.push(format!("tok:{deleted}"));
+                }
+            }
+        }
+    }
 }
 
 #[cfg(test)]
@@ -876,6 +1059,57 @@ mod s42_country_tests {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn club_token_key_is_deterministic_and_narrow() {
+        // A források hol kiírják, hol nem a klub-szót: ugyanarra az exact kulcsra
+        // kell jutni, de csak akkor, ha a klub-szó tényleg eltér.
+        assert_eq!(
+            fold_name_without_club_tokens("Perth Glory FC").as_deref(),
+            Some("perthglory")
+        );
+        assert_eq!(
+            fold_name_without_club_tokens("FC Barcelona").as_deref(),
+            Some("barcelona")
+        );
+        assert_eq!(
+            fold_name_without_club_tokens("AFC Bournemouth").as_deref(),
+            Some("bournemouth")
+        );
+        // Változatlan név: nincs második kulcs.
+        assert_eq!(fold_name_without_club_tokens("Perth Glory"), None);
+        // Csak klub-szavak: nem ad üres kulcsot.
+        assert_eq!(fold_name_without_club_tokens("FC"), None);
+        // Korosztály- és tartalékjelölő nem klub-szó: nem tűnik el.
+        assert_eq!(fold_name_without_club_tokens("Young Boys U19"), None);
+        assert_eq!(fold_name_without_club_tokens("Young Boys II"), None);
+    }
+
+    #[test]
+    fn reserve_markers_are_equivalent_only_on_both_sides() {
+        // Ugyanaz a tartalékcsapat II/2/B jelöléssel.
+        assert!(names_likely_same("Benfica II", "Benfica B"));
+        assert!(names_likely_same("Sporting CP II", "Sporting CP 2"));
+        assert!(names_likely_same("Jong AZ", "Jong AZ"));
+        // Felnőtt vs tartalék: NEM ugyanaz.
+        assert!(!names_likely_same("Benfica", "Benfica II"));
+        assert!(!names_likely_same("Sporting CP", "Sporting CP B"));
+        // Két külön tartalékjelölés (B vs C) nem ekvivalens.
+        assert!(!names_likely_same("Benfica B", "Benfica C"));
+        // Korosztály-jelölés nem tartalékjelölés.
+        assert!(!names_likely_same("Benfica U19", "Benfica U20"));
+        // A rövidebb név nem nyeli el a korosztály/nem jelölőt.
+        assert!(!names_likely_same("Benfica", "Benfica U19"));
+        assert!(!names_likely_same("Benfica", "Benfica Women"));
+        // Valódi névvariáns (városnév) továbbra is egyezik.
+        assert!(names_likely_same("Machida", "Machida Zelvia"));
+        // Az "Under 19" írásmód is korosztály-jelölő: a felnőtt csapat
+        // nem egyezik a korosztályos csapattal.
+        assert!(!names_likely_same(
+            "Feyenoord",
+            "Feyenoord Rotterdam Under 19"
+        ));
+    }
 
     #[test]
     fn canonical_country_code_iso3_to_iso2() {
@@ -993,6 +1227,9 @@ mod tests {
         );
         assert_eq!(name_markers("Bahrain"), NameMarkers::default());
         assert_eq!(name_markers("Wrexham"), NameMarkers::default());
+        // A vietnámi „Nội" szó foldolva „noi", de nem női jelölő.
+        assert_eq!(name_markers("Hà Nội FC"), NameMarkers::default());
+        assert_eq!(name_markers("Công An Hà Nội"), NameMarkers::default());
         assert!(name_markers("Bahrain").is_empty());
         assert!(!name_markers("Bahrain U17").is_empty());
     }
@@ -1187,6 +1424,37 @@ pub fn is_placeholder_team_name(name: &str) -> bool {
         || n.starts_with("winner / loser of ")
         || n.starts_with("winner/loser ")
         || n.starts_with("winner / loser ")
+}
+
+#[cfg(test)]
+mod blocking_key_tests {
+    use super::NameKey;
+
+    fn shares_blocking_key(a: &str, b: &str) -> bool {
+        let ka = NameKey::of(a);
+        let kb = NameKey::of(b);
+        let ka_keys = ka.blocking_keys();
+        let kb_keys = kb.blocking_keys();
+        ka.likely_same(&kb) && ka_keys.iter().any(|k| kb_keys.contains(k))
+    }
+
+    #[test]
+    fn blocking_keys_never_miss_a_likely_same_pair() {
+        for (a, b) in [
+            ("Feyenoord", "Feyenoord Rotterdam"),
+            ("The New Saints", "TNS"),
+            ("Tbilisi", "Tbiliszi"),
+            ("Sheffield Weds", "Sheffield Wednesday"),
+            ("Benfica II", "Benfica B"),
+            ("Machida", "Machida Zelvia"),
+            ("Manchester United", "Manchester United FC"),
+        ] {
+            assert!(
+                shares_blocking_key(a, b),
+                "a blokkoló kulcsoknak fedniük kell: {a} / {b}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

@@ -643,3 +643,45 @@ fn flipped_display_row_keeps_slug_orientation_and_swaps_scores() {
         .expect("iraq team");
     assert_eq!(iraq.payload["name"], "Iraq");
 }
+
+/// 2026-11-17-es eset: a link a kanonikus sorrendet adja, a megjelenített
+/// nevek viszont keresztbe álltak, korosztály-suffixszel (Lithuania U19 /
+/// Germany U19). A név a kódjához kerüljön, és kapjon slug-bizonyítékot.
+#[test]
+fn crossed_display_names_are_flipped_back_to_their_codes() {
+    let body = format!(
+        "{}{}",
+        header("vilag/baratsagos-merkozesek"),
+        row(
+            "midU19",
+            "",
+            "lithuania",
+            "CodeLIT19",
+            "Germany U19",
+            "germany",
+            "CodeGER19",
+            "Lithuania U19",
+            Some("Vége"),
+            None,
+            Some(("1", "2")),
+            None
+        )
+    );
+    let obs = SoccerwayAdapter::default()
+        .parse(&raw(&page(&body)), &ctx("2026-11-14"))
+        .unwrap();
+
+    let team = |code: &str| {
+        obs.iter()
+            .filter(|o| o.aspect == "team_identity")
+            .find(|o| o.payload["source_entity_id"] == code)
+            .unwrap_or_else(|| panic!("nincs team-megfigyelés: {code}"))
+            .payload
+            .clone()
+    };
+
+    assert_eq!(team("CodeLIT19")["name"], "Lithuania U19");
+    assert_eq!(team("CodeGER19")["name"], "Germany U19");
+    assert_eq!(team("CodeLIT19")["name_evidence"], "slug");
+    assert_eq!(team("CodeGER19")["name_evidence"], "slug");
+}

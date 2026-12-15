@@ -38,6 +38,19 @@ fn empty_day(date: NaiveDate) -> BotDay {
     }
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/kittibot/day/{date}",
+    tag = "kittibot",
+    summary = "Kitti Bot napi szeletei és naplója",
+    params(("date" = String, Path, description = "Naptári nap, YYYY-MM-DD")),
+    responses(
+        (status = 200, description = "BotDay JSON"),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn day(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -46,11 +59,27 @@ pub async fn day(
     authorize(&headers, Scope::Read, &state.read_token, &state.ops_token)?;
     let day = repository::fetch_day(&state.pool, date)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?
+        .map_err(crate::routes::model_internal)?
         .unwrap_or_else(|| empty_day(date));
     Ok(Json(day))
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/kittibot/generate",
+    tag = "kittibot",
+    summary = "Kitti Bot napi szelet-generálás (ops token)",
+    params(
+        ("date" = String, Query, description = "Naptári nap, YYYY-MM-DD"),
+        ("fresh_hours" = Option<i64>, Query, description = "Frissesség órában (alap: 24)")
+    ),
+    responses(
+        (status = 200, description = "BotDay JSON"),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn generate(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -59,14 +88,30 @@ pub async fn generate(
     authorize(&headers, Scope::Ops, &state.read_token, &state.ops_token)?;
     repository::generate_day(&state.pool, query.date, query.fresh_hours)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(crate::routes::model_internal)?;
     let day = repository::fetch_day(&state.pool, query.date)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?
+        .map_err(crate::routes::model_internal)?
         .unwrap_or_else(|| empty_day(query.date));
     Ok(Json(day))
 }
 
+#[utoipa::path(
+    post,
+    path = "/v1/kittibot/settle",
+    tag = "kittibot",
+    summary = "Kitti Bot napi elszámolás (ops token)",
+    params(
+        ("date" = String, Query, description = "Naptári nap, YYYY-MM-DD"),
+        ("fresh_hours" = Option<i64>, Query, description = "Használaton kívül")
+    ),
+    responses(
+        (status = 200, description = "BotDay JSON"),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn settle(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -75,10 +120,10 @@ pub async fn settle(
     authorize(&headers, Scope::Ops, &state.read_token, &state.ops_token)?;
     repository::settle_day(&state.pool, query.date)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(crate::routes::model_internal)?;
     let day = repository::fetch_day(&state.pool, query.date)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?
+        .map_err(crate::routes::model_internal)?
         .unwrap_or_else(|| empty_day(query.date));
     Ok(Json(day))
 }
@@ -89,6 +134,22 @@ pub struct StatsQuery {
     pub to: NaiveDate,
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/kittibot/stats",
+    tag = "kittibot",
+    summary = "Kitti Bot témastatisztika",
+    params(
+        ("from" = String, Query, description = "Kezdő nap, YYYY-MM-DD"),
+        ("to" = String, Query, description = "Záró nap, YYYY-MM-DD")
+    ),
+    responses(
+        (status = 200, description = "ThemeStat lista"),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn stats(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -97,10 +158,26 @@ pub async fn stats(
     authorize(&headers, Scope::Read, &state.read_token, &state.ops_token)?;
     let rows = repository::fetch_stats(&state.pool, query.from, query.to)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(crate::routes::model_internal)?;
     Ok(Json(rows))
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/kittibot/theme-overlap",
+    tag = "kittibot",
+    summary = "Téma-átfedések",
+    params(
+        ("from" = String, Query, description = "Kezdő nap, YYYY-MM-DD"),
+        ("to" = String, Query, description = "Záró nap, YYYY-MM-DD")
+    ),
+    responses(
+        (status = 200, description = "ThemeOverlap lista"),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn theme_overlap(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -109,10 +186,21 @@ pub async fn theme_overlap(
     authorize(&headers, Scope::Read, &state.read_token, &state.ops_token)?;
     let rows = repository::fetch_theme_overlap(&state.pool, query.from, query.to)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(crate::routes::model_internal)?;
     Ok(Json(rows))
 }
 
+#[utoipa::path(
+    get,
+    path = "/v1/kittibot/rules",
+    tag = "kittibot",
+    summary = "Kitti Bot szabályok és paraméterek",
+    responses(
+        (status = 200, description = "Szabály JSON"),
+        (status = 401, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn rules(
     State(state): State<AppState>,
     headers: HeaderMap,

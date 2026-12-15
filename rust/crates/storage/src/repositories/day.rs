@@ -85,6 +85,30 @@ const PLAYED_DATE_ONLY_GUARD: &str = "NOT (
     )
 )";
 
+/// 2026-12-12: ha egy `date_only` helyőrzőnek ugyanarra a csapatpárra van
+/// **egyetlen** `exact` testvére ±3 napon belül (bármely versenyben), a
+/// helyőrző nem hiteles napi fixture: a forrás dátuma vagy verseny-besorolása
+/// hibás. A pontos sor a hiteles, ezért a helyőrző nem jelenhet meg rossz
+/// napon/versenyben. Csak eredmény nélküli helyőrzőt rejtünk el, és csak
+/// egyértelmű (1 db) pontos testvérnél — két valódi meccs (pl. kupa + liga)
+/// esetén nem tippelünk.
+const ORPHAN_DATE_ONLY_GUARD: &str = "NOT (
+    m.kickoff_precision = 'date_only'
+    AND NOT EXISTS (SELECT 1 FROM core.match_result pr WHERE pr.match_id = m.id)
+    AND 1 = (
+        SELECT count(*) FROM core.match pm
+         WHERE pm.kickoff_precision = 'exact'
+           AND pm.status <> 'canceled'
+           AND pm.id <> m.id
+           AND least(pm.home_team_id, pm.away_team_id)
+               = least(m.home_team_id, m.away_team_id)
+           AND greatest(pm.home_team_id, pm.away_team_id)
+               = greatest(m.home_team_id, m.away_team_id)
+           AND pm.kickoff_at BETWEEN m.kickoff_at - interval '3 days'
+                                 AND m.kickoff_at + interval '3 days'
+    )
+)";
+
 pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatchRow>> {
     let sql = format!(
         "SELECT
@@ -212,6 +236,11 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
            AND g.publish_date = (m.kickoff_at AT TIME ZONE $2)::date
          -- S216: leállított (canceled) meccsek nem jelennek meg a napi listában.
          WHERE m.status <> 'canceled'
+           -- S317: a kezdés nélküli (date_only) helyőrző nem publikálódik,
+           -- kivéve ha már van végeredménye: a lejátszott meccs adata nem
+           -- tűnhet el.
+           AND (m.kickoff_precision = 'exact'
+                OR r.home_ft IS NOT NULL OR r.away_ft IS NOT NULL)
            AND {PLAYED_DATE_ONLY_GUARD}
            AND (m.kickoff_at AT TIME ZONE $2)::date
                  BETWEEN $1 - ($5::int) AND $1 + ($5::int)
@@ -263,6 +292,30 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
         })
         .collect();
     let mut losers = duplicate_fixture_losers(&keys);
+    losers.extend(orphan_date_only_losers(pool, &rows).await?);
+    // 2026-12-12: név-alapú azonos-napos védelem. A S215 ID-alapú kulcsa
+    // nem látja, ha ugyanaz a fixture két csapat-entitás alatt él (pl.
+    // "Machida" / "Machida Zelvia", "CD Guadalajara" / "Chivas"). Ilyenkor
+    // a date_only helyőrzőt rejtjük el, ha ±36 órán belül van pontosan
+    // egy névrokon, idővel (vagy eredménnyel) rendelkező testvére. Adatot
+    // nem írunk át; ez csak a napi lista determinisztikus szűrése.
+    let name_keys: Vec<_> = rows
+        .iter()
+        .map(|r| {
+            (
+                r.match_id,
+                r.kickoff_at,
+                r.home_name.as_str(),
+                r.away_name.as_str(),
+                r.kickoff_precision == "date_only",
+                match (r.home_score, r.away_score) {
+                    (Some(home), Some(away)) => Some((home, away)),
+                    _ => None,
+                },
+            )
+        })
+        .collect();
+    losers.extend(name_variant_same_day_losers(&name_keys));
     // Ugyanaz a csapatpár ugyanabban a kickoff-pillanatban szintén duplikátum
     // (a két pontos sor esete a paraguayi csoportban) — determinisztikusan
     // egyet megjelenítünk, az adatot itt sem írjuk át.
@@ -368,6 +421,193 @@ pub fn duplicate_instant_losers(
     losers
 }
 
+/// A nap `date_only` helyőrzői, amelyeknek ±3 napon belül pontosan egy
+/// pontos (`exact`) testvére van ugyanarra a csapatpárra. Egyetlen
+/// batch-lekérdezés a nap helyőrzőire: a fő napi SQL-be ágyazott korrelált
+/// `count` a teljes táblát pásztázta (mért: 27 s / 768 sor), míg így az
+/// `id = ANY(...)` + csapatpár-index 0,04 s alatt fut.
+async fn orphan_date_only_losers(
+    pool: &PgPool,
+    rows: &[DayMatchRow],
+) -> Result<std::collections::HashSet<Uuid>> {
+    let ids: Vec<Uuid> = rows
+        .iter()
+        .filter(|row| {
+            row.kickoff_precision == "date_only"
+                && (row.home_score.is_none() || row.away_score.is_none())
+        })
+        .map(|row| row.match_id)
+        .collect();
+    if ids.is_empty() {
+        return Ok(std::collections::HashSet::new());
+    }
+    let losers: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT p.id
+           FROM core.match p
+          WHERE p.id = ANY($1)
+            AND 1 = (
+                SELECT count(*) FROM core.match e
+                 WHERE e.kickoff_precision = 'exact'
+                   AND e.status <> 'canceled'
+                   AND e.id <> p.id
+                   AND least(e.home_team_id, e.away_team_id)
+                       = least(p.home_team_id, p.away_team_id)
+                   AND greatest(e.home_team_id, e.away_team_id)
+                       = greatest(p.home_team_id, p.away_team_id)
+                   AND e.kickoff_at BETWEEN p.kickoff_at - interval '3 days'
+                                         AND p.kickoff_at + interval '3 days'
+            )",
+    )
+    .bind(&ids)
+    .fetch_all(pool)
+    .await?;
+    Ok(losers.into_iter().collect())
+}
+
+/// Név-alapú, azonos-napos duplikátum-szűrő (S-duplikatum-2026-12-12).
+///
+/// A S215 ID-alapú kulcsa nem látja, ha ugyanaz a fixture két csapat- vagy
+/// verseny-entitás alatt él (pl. "Machida" / "Machida Zelvia", "J. League"
+/// / "Japanese J1 League"). Ez a szűrő ±36 órán belül névrokon sorokat
+/// csoportosít, és a csoportból egyet megtart. **Eredmény-ütközésnél nem
+/// rejt el semmit** (két különböző, eredményes sor emberi döntést kér), és
+/// adatot nem ír át — ez csak a napi lista determinisztikus szűrése.
+pub type NamedFixtureRow<'a> = (
+    Uuid,
+    DateTime<Utc>,
+    &'a str,
+    &'a str,
+    bool,
+    Option<(i16, i16)>,
+);
+
+pub fn name_variant_same_day_losers(
+    rows: &[NamedFixtureRow<'_>],
+) -> std::collections::HashSet<Uuid> {
+    use std::collections::{HashMap, HashSet};
+
+    fn root(parent: &mut [usize], mut index: usize) -> usize {
+        while parent[index] != index {
+            parent[index] = parent[parent[index]];
+            index = parent[index];
+        }
+        index
+    }
+
+    // Blokkoló index: csak azok a párok jönnek szóba, amelyeknek van közös,
+    // megkülönböztető névtokenje. A 750 soros napokon a teljes O(n²) több
+    // tízezer felesleges név-hasonlítást jelentett (mért: 39 s API).
+    fn blocking_tokens(name: &str) -> Vec<String> {
+        const STOP: [&str; 24] = [
+            "fc", "cf", "sc", "ac", "afc", "cd", "ud", "sv", "fk", "sk", "bk", "if", "club",
+            "calcio", "cfc", "the", "de", "do", "of", "and", "u19", "u20", "u21", "u23",
+        ];
+        name.to_lowercase()
+            .split(|c: char| !c.is_alphanumeric())
+            .filter(|token| token.len() >= 3 && !STOP.contains(token))
+            .map(str::to_string)
+            .collect()
+    }
+    let mut buckets: HashMap<String, Vec<usize>> = HashMap::new();
+    // A foldolást/tokenizálást soronként egyszer végezzük (S307 mintája):
+    // a páronkénti újraszámolás korábban 20 s-ra lassította a nagy napot.
+    let name_keys: Vec<(
+        football_domain::identity::NameKey,
+        football_domain::identity::NameKey,
+    )> = rows
+        .iter()
+        .map(|(_, _, home, away, _, _)| {
+            (
+                football_domain::identity::NameKey::of(home),
+                football_domain::identity::NameKey::of(away),
+            )
+        })
+        .collect();
+    for (index, (_, _, home, away, _, _)) in rows.iter().enumerate() {
+        let mut tokens = blocking_tokens(home);
+        tokens.extend(blocking_tokens(away));
+        tokens.sort();
+        tokens.dedup();
+        for token in tokens {
+            buckets.entry(token).or_default().push(index);
+        }
+    }
+    let mut seen: HashSet<(usize, usize)> = HashSet::new();
+
+    let mut parent: Vec<usize> = (0..rows.len()).collect();
+    for indices in buckets.values() {
+        for a in 0..indices.len() {
+            for b in (a + 1)..indices.len() {
+                let (i, j) = (indices[a].min(indices[b]), indices[a].max(indices[b]));
+                if !seen.insert((i, j)) {
+                    continue;
+                }
+                let (_, kickoff_i, _, _, _, result_i) = rows[i];
+                let (_, kickoff_j, _, _, _, result_j) = rows[j];
+                if (kickoff_j - kickoff_i).num_seconds().abs() > 36 * 3600 {
+                    continue;
+                }
+                if let (Some(a), Some(b)) = (result_i, result_j)
+                    && a != b
+                {
+                    continue;
+                }
+                // Csak akkor vonunk össze, ha legalább az egyik sor informativebb:
+                // date_only helyőrző, vagy már van eredménye. Két pontos,
+                // eredmény nélküli sor lehet két külön (jövőbeli) fixture —
+                // ilyenkor nem tippelünk.
+                if !rows[i].4 && result_i.is_none() && !rows[j].4 && result_j.is_none() {
+                    continue;
+                }
+                let same = (name_keys[i].0.likely_same(&name_keys[j].0)
+                    && name_keys[i].1.likely_same(&name_keys[j].1))
+                    || (name_keys[i].0.likely_same(&name_keys[j].1)
+                        && name_keys[i].1.likely_same(&name_keys[j].0));
+                if !same {
+                    continue;
+                }
+                let (ri, rj) = (root(&mut parent, i), root(&mut parent, j));
+                if ri != rj {
+                    parent[ri] = rj;
+                }
+            }
+        }
+    }
+
+    let mut groups: HashMap<usize, Vec<usize>> = HashMap::new();
+    for index in 0..rows.len() {
+        let key = root(&mut parent, index);
+        groups.entry(key).or_default().push(index);
+    }
+
+    let mut losers = HashSet::new();
+    for indices in groups.values() {
+        if indices.len() < 2 {
+            continue;
+        }
+        // Ha a csoportban két különböző eredmény él, nem tippelünk.
+        let results: HashSet<(i16, i16)> =
+            indices.iter().filter_map(|&index| rows[index].5).collect();
+        if results.len() > 1 {
+            continue;
+        }
+        let winner = indices.iter().copied().max_by_key(|&index| {
+            (
+                rows[index].5.is_some(),
+                !rows[index].4,
+                std::cmp::Reverse(rows[index].0),
+            )
+        });
+        if let Some(winner) = winner {
+            for &index in indices {
+                if index != winner {
+                    losers.insert(rows[index].0);
+                }
+            }
+        }
+    }
+    losers
+}
 /// A nap legutóbbi gate-kiértékelésének ideje (batch/frissítés jelzés).
 pub async fn fetch_day_refreshed_at(
     pool: &PgPool,
@@ -419,6 +659,13 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
                AND m.kickoff_at
                        < (((($1::date + ($4::int)) + 1)::timestamp) AT TIME ZONE $2)
                AND m.status <> 'canceled'
+               -- S317: a kezdes nelkuli (date_only) helyorzo nem publikalodik,
+               -- kiveve ha mar van vegeredmenye (a lejatszott meccs adata nem
+               -- tunhet el). A tobbi date_only sor a DB-ben marad.
+               AND (m.kickoff_precision = 'exact'
+                    OR EXISTS (SELECT 1 FROM core.match_result rr
+                                WHERE rr.match_id = m.id
+                                  AND (rr.home_ft IS NOT NULL OR rr.away_ft IS NOT NULL)))
         ),
         -- S216 + S215: ugyanaz a determinisztikus duplikátum-szűrés, mint a
         -- fetch_day-ben, de egyszer kiszámolva az egész ablakra.
@@ -480,6 +727,7 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
             -- S216: a leállított sorok nem számítanak hiánynak sem.
             WHERE NOT EXISTS (SELECT 1 FROM losers l WHERE l.id = m.id)
               AND {PLAYED_DATE_ONLY_GUARD}
+              AND {ORPHAN_DATE_ONLY_GUARD}
               AND ($3::uuid IS NULL OR m.competition_id = $3)
               AND g.state IN ('verified_publish', 'provisional_publish')
               AND NOT EXISTS (
@@ -520,6 +768,83 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
         .fetch_one(pool)
         .await?;
     Ok(gaps)
+}
+
+/// A scheduler UTC-éjféltől számolt sávjai közül a következő jövőbeli slot.
+/// Az `interval_minutes` a policy `refresh` eseményéből jön (a jelenlegi
+/// research policy 360 perc → 01:00/07:00/13:00/19:00 Budapest).
+pub fn next_slot_after(now: DateTime<Utc>, interval_minutes: i64) -> DateTime<Utc> {
+    let interval = if (30..1440).contains(&interval_minutes) && 1440 % interval_minutes == 0 {
+        interval_minutes
+    } else {
+        360
+    };
+    let today = now.date_naive();
+    let Some(midnight) = today.and_hms_opt(0, 0, 0) else {
+        return now;
+    };
+    let midnight = midnight.and_utc();
+    let slots = 1440 / interval;
+    for slot in 0..slots {
+        let candidate = midnight + chrono::Duration::minutes(slot * interval);
+        if candidate > now {
+            return candidate;
+        }
+    }
+    let tomorrow = today + chrono::Duration::days(1);
+    tomorrow
+        .and_hms_opt(0, 0, 0)
+        .map(|t| t.and_utc())
+        .unwrap_or(now)
+}
+
+/// A research policy refresh-intervalja percben (ha hiányzik, 360).
+pub async fn research_refresh_interval_minutes(pool: &PgPool) -> Result<Option<i64>> {
+    sqlx::query_scalar(
+        "SELECT (e->>'interval_minutes')::bigint
+           FROM ops.source_policy p
+           CROSS JOIN LATERAL jsonb_array_elements(p.events) e
+          WHERE p.source_slug = 'research'
+            AND e->>'event_type' = 'refresh'
+            AND (e->>'interval_minutes') ~ '^[0-9]+$'
+          ORDER BY (e->>'interval_minutes')::bigint DESC
+          LIMIT 1",
+    )
+    .fetch_optional(pool)
+    .await
+    .map_err(Into::into)
+}
+
+/// A következő valós research refresh-időpont (UTC) a policy sávjaiból.
+pub async fn next_research_refresh_at(pool: &PgPool, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
+    let interval = research_refresh_interval_minutes(pool)
+        .await?
+        .unwrap_or(360);
+    Ok(next_slot_after(now, interval))
+}
+
+#[cfg(test)]
+mod refresh_slot_tests {
+    use super::next_slot_after;
+    use chrono::{TimeZone, Utc};
+
+    #[test]
+    fn next_slot_follows_utc_midnight_six_hour_bands() {
+        let t = Utc.with_ymd_and_hms(2026, 12, 15, 8, 12, 0).unwrap();
+        let next = next_slot_after(t, 360);
+        assert_eq!(next, Utc.with_ymd_and_hms(2026, 12, 15, 12, 0, 0).unwrap());
+        let late = Utc.with_ymd_and_hms(2026, 12, 15, 20, 0, 0).unwrap();
+        assert_eq!(
+            next_slot_after(late, 360),
+            Utc.with_ymd_and_hms(2026, 12, 16, 0, 0, 0).unwrap()
+        );
+    }
+
+    #[test]
+    fn invalid_interval_falls_back_to_360() {
+        let t = Utc.with_ymd_and_hms(2026, 12, 15, 8, 12, 0).unwrap();
+        assert_eq!(next_slot_after(t, 0), next_slot_after(t, 360));
+    }
 }
 
 #[cfg(test)]
@@ -624,6 +949,124 @@ mod duplicate_fixture_tests {
         assert!(losers.contains(&rows[1].4));
     }
 
+    fn name_row(
+        id: u8,
+        home: &'static str,
+        away: &'static str,
+        date_only: bool,
+        result: Option<(i16, i16)>,
+        hours_from_base: i64,
+    ) -> super::NamedFixtureRow<'static> {
+        let base = Utc.with_ymd_and_hms(2026, 12, 12, 12, 0, 0).unwrap();
+        (
+            Uuid::from_u128(id as u128),
+            base + chrono::Duration::hours(hours_from_base),
+            home,
+            away,
+            date_only,
+            result,
+        )
+    }
+
+    #[test]
+    fn placeholder_is_hidden_when_one_named_sibling_has_time_or_result() {
+        use super::name_variant_same_day_losers;
+        let rows = vec![
+            name_row(1, "Machida", "Cerezo Osaka", true, None, 0),
+            name_row(2, "Machida Zelvia", "Cerezo Osaka", false, Some((2, 1)), 1),
+        ];
+        let losers = name_variant_same_day_losers(&rows);
+        assert_eq!(losers.len(), 1);
+        assert!(losers.contains(&rows[0].0));
+    }
+
+    #[test]
+    fn equal_results_are_one_fixture_but_conflicting_results_are_kept() {
+        use super::name_variant_same_day_losers;
+        let equal = vec![
+            name_row(
+                1,
+                "Austria Lustenau",
+                "TSV Hartberg",
+                false,
+                Some((0, 5)),
+                0,
+            ),
+            name_row(
+                2,
+                "Austria Lustenau",
+                "TSV Hartberg",
+                false,
+                Some((0, 5)),
+                0,
+            ),
+        ];
+        let losers = name_variant_same_day_losers(&equal);
+        assert_eq!(losers.len(), 1, "azonos eredmény: egy sor marad");
+
+        let conflict = vec![
+            name_row(
+                1,
+                "Santa Fe",
+                "Independiente Medellin",
+                false,
+                Some((2, 1)),
+                0,
+            ),
+            name_row(
+                2,
+                "Independiente Santa Fe",
+                "Independiente Medellin",
+                false,
+                Some((0, 3)),
+                0,
+            ),
+        ];
+        assert!(
+            name_variant_same_day_losers(&conflict).is_empty(),
+            "eltérő eredmény: emberi döntés, nem rejtünk"
+        );
+    }
+
+    #[test]
+    fn result_bearing_row_wins_over_a_bare_exact_row() {
+        use super::name_variant_same_day_losers;
+        let rows = vec![
+            name_row(1, "Jong AZ Alkmaar", "NAC Breda", false, None, 0),
+            name_row(2, "Jong AZ", "NAC Breda", false, Some((1, 2)), 0),
+        ];
+        let losers = name_variant_same_day_losers(&rows);
+        assert_eq!(losers.len(), 1);
+        assert!(losers.contains(&rows[0].0));
+    }
+
+    #[test]
+    fn two_exact_scheduled_rows_are_not_collapsed_without_evidence() {
+        use super::name_variant_same_day_losers;
+        let rows = vec![
+            name_row(1, "Machida", "Cerezo Osaka", false, None, 0),
+            name_row(2, "Machida Zelvia", "Cerezo Osaka", false, None, 1),
+        ];
+        assert!(
+            name_variant_same_day_losers(&rows).is_empty(),
+            "két pontos, eredmény nélküli sor nem bizonyítottan ugyanaz"
+        );
+    }
+
+    #[test]
+    fn distant_or_unrelated_names_are_never_hidden() {
+        use super::name_variant_same_day_losers;
+        let far = vec![
+            name_row(1, "Machida", "Cerezo Osaka", true, None, 0),
+            name_row(2, "Machida Zelvia", "Cerezo Osaka", false, Some((2, 1)), 40),
+        ];
+        assert!(name_variant_same_day_losers(&far).is_empty());
+        let unrelated = vec![
+            name_row(1, "Machida", "Cerezo Osaka", true, None, 0),
+            name_row(2, "Vissel Kobe", "Urawa Reds", false, Some((2, 1)), 1),
+        ];
+        assert!(name_variant_same_day_losers(&unrelated).is_empty());
+    }
     #[test]
     fn different_teams_or_days_are_never_merged() {
         let rows = vec![

@@ -1,0 +1,31 @@
+{
+  "version": 1,
+  "policy": "Nincs fuzzy egyezés. A v2 versenyt név + ország + tier + nem együtt azonosítjuk. A NEW bejegyzés csak reviewed importtal hoz létre entitást.",
+  "entries": [
+    {
+      "batch": "canary-1",
+      "v1_tournament_id": 1,
+      "v1_name": "Premier League",
+      "country_iso2": "GB",
+      "from_year": 1992,
+      "to_year": 1992,
+      "v2_competition_uuid": "01a1d9dd-394b-70de-b958-dfd30ba41c7f",
+      "v2_name": "Premier League",
+      "v2_country_code": "GB-ENG",
+      "evidence": "v1 tournament 1, 461 meccs 1992-ben; a v2 Premier League (GB-ENG) csak 1993/94-től rendelkezik szezonokkal, tehát ez tiszta delta.",
+      "status": "approved"
+    },
+    {
+      "batch": "canary-2",
+      "v1_tournament_id": 218,
+      "v1_name": "Chinese Super League",
+      "country_iso2": "CN",
+      "from_year": 2016,
+      "to_year": 2016,
+      "v2_competition_uuid": "01a230ae-61b8-7745-bef8-944f350f2f45",
+      "new_competition": { "name": "Chinese Super League", "country_iso2": "CN", "tier": 1, "created_at": "2026-12-01" },
+      "evidence": "v1 tournament 218, 2016: 299 v1-ID, 298 1X2-oddsos; a v2-ben nincs CSL-entitás (csak Chinese FA Cup), így új, reviewed entitás jött létre. A 299 v1-ID 242 egyedi fixture-nek felel meg (57 duplikált v1-ID pár).",
+      "status": "approved"
+    }
+  ]
+}

@@ -29,7 +29,7 @@ async fn main() -> Result<()> {
 
     let database_url = std::env::var("DATABASE_URL")?;
     let pool = PgPoolOptions::new()
-        .max_connections(8)
+        .max_connections(16)
         .connect(&database_url)
         .await?;
 
@@ -112,9 +112,7 @@ async fn main() -> Result<()> {
 
         tracing::info!(port, "footballd elindult");
         axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = tokio::signal::ctrl_c().await;
-            })
+            .with_graceful_shutdown(shutdown_signal())
             .await?;
         Ok(())
     }
@@ -156,6 +154,27 @@ fn worker_tick_secs(raw: Option<&str>) -> u64 {
                 60
             }
         },
+    }
+}
+
+/// SIGINT és SIGTERM (launchd leállítás) esetén is graceful shutdown.
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        let _ = tokio::signal::ctrl_c().await;
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        if let Ok(mut sig) =
+            tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate())
+        {
+            sig.recv().await;
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+    tokio::select! {
+        _ = ctrl_c => {},
+        _ = terminate => {},
     }
 }
 

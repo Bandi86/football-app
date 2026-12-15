@@ -25,6 +25,31 @@ pub struct ResearchPlayerDetail {
     pub player_statistics: Option<Vec<PlayerStatistic>>,
     #[serde(default)]
     pub shotmap: Option<Vec<Shot>>,
+    /// A játékos-forrás előtagja: `fm` (FotMob) vagy `espn`. Az importer
+    /// ebből képzi a stabil `<prefix>:<id>` forrás-játékos kulcsot.
+    #[serde(skip)]
+    pub source_prefix: Option<String>,
+    /// ESPN boxscore csapatstatisztika (a `fact.match_stats` oszlopaira).
+    #[serde(skip)]
+    pub team_stats: Option<TeamStats>,
+}
+
+/// Csapatstatisztika a `fact.match_stats` oszlopaira bontva.
+#[derive(Debug, Clone, Default)]
+pub struct TeamStats {
+    pub home: TeamStatLine,
+    pub away: TeamStatLine,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct TeamStatLine {
+    pub shots: Option<f64>,
+    pub shots_on_target: Option<f64>,
+    pub corners: Option<f64>,
+    pub yellow: Option<f64>,
+    pub red: Option<f64>,
+    pub fouls: Option<f64>,
+    pub xg: Option<f64>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -160,8 +185,203 @@ where
     }))
 }
 
+/// ESPN boxscore / roster detail (a research tool `espn-*.json` fájlja).
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnDetail {
+    header: EspnHeader,
+    #[serde(default)]
+    rosters: Vec<EspnRoster>,
+    #[serde(default)]
+    boxscore: Option<EspnBoxscore>,
+}
+
+#[derive(Debug, Deserialize)]
+struct EspnHeader {
+    id: String,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnRoster {
+    #[serde(default)]
+    home_away: String,
+    #[serde(default)]
+    team: Option<EspnTeam>,
+    #[serde(default)]
+    roster: Vec<EspnRosterPlayer>,
+    #[serde(default)]
+    formation: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnTeam {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnRosterPlayer {
+    #[serde(default)]
+    starter: bool,
+    #[serde(default)]
+    jersey: Option<String>,
+    athlete: EspnAthlete,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnAthlete {
+    #[serde(default)]
+    id: Option<String>,
+    #[serde(default)]
+    display_name: Option<String>,
+    #[serde(default)]
+    full_name: Option<String>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnBoxscore {
+    #[serde(default)]
+    teams: Vec<EspnBoxTeam>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnBoxTeam {
+    #[serde(default)]
+    home_away: String,
+    #[serde(default)]
+    statistics: Vec<EspnStat>,
+}
+
+#[derive(Debug, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct EspnStat {
+    #[serde(default)]
+    name: String,
+    #[serde(default)]
+    display_value: Option<String>,
+}
+
+fn espn_stat(stats: &[EspnStat], name: &str) -> Option<f64> {
+    stats
+        .iter()
+        .find(|s| s.name == name)
+        .and_then(|s| s.display_value.as_deref())
+        .and_then(|v| v.trim().parse::<f64>().ok())
+}
+
+fn parse_espn(value: &Value) -> Result<ResearchPlayerDetail> {
+    let detail: EspnDetail =
+        serde_json::from_value(value.clone()).context("ESPN research detail JSON")?;
+    let mut lineups = Lineups {
+        home: None,
+        away: None,
+    };
+    for roster in &detail.rosters {
+        let side = match roster.home_away.as_str() {
+            "home" => &mut lineups.home,
+            "away" => &mut lineups.away,
+            _ => continue,
+        };
+        let mut starters = Vec::new();
+        let mut substitutes = Vec::new();
+        for player in &roster.roster {
+            let Some(id) = player
+                .athlete
+                .id
+                .as_deref()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+            else {
+                continue;
+            };
+            let entry = LineupPlayer {
+                id,
+                name: player
+                    .athlete
+                    .display_name
+                    .clone()
+                    .or_else(|| player.athlete.full_name.clone()),
+                shirt_number: player
+                    .jersey
+                    .as_deref()
+                    .and_then(|s| s.trim().parse::<i32>().ok()),
+                position_id: None,
+                age: None,
+                country: None,
+                rating: None,
+                captain: false,
+            };
+            if player.starter {
+                starters.push(entry);
+            } else {
+                substitutes.push(entry);
+            }
+        }
+        *side = Some(LineupSide {
+            name: roster.team.as_ref().and_then(|t| t.display_name.clone()),
+            team_id: roster
+                .team
+                .as_ref()
+                .and_then(|t| t.id.as_deref())
+                .and_then(|s| s.trim().parse::<i64>().ok()),
+            formation: roster.formation.clone(),
+            starters,
+            substitutes,
+        });
+    }
+    let mut team_stats = None;
+    if let Some(boxscore) = &detail.boxscore {
+        let mut stats = TeamStats::default();
+        for team in &boxscore.teams {
+            let line = TeamStatLine {
+                shots: espn_stat(&team.statistics, "totalShots"),
+                shots_on_target: espn_stat(&team.statistics, "shotsOnTarget"),
+                corners: espn_stat(&team.statistics, "wonCorners"),
+                yellow: espn_stat(&team.statistics, "yellowCards"),
+                red: espn_stat(&team.statistics, "redCards"),
+                fouls: espn_stat(&team.statistics, "foulsCommitted"),
+                xg: espn_stat(&team.statistics, "expectedGoals"),
+            };
+            match team.home_away.as_str() {
+                "home" => stats.home = line,
+                "away" => stats.away = line,
+                _ => {}
+            }
+        }
+        team_stats = Some(stats);
+    }
+    Ok(ResearchPlayerDetail {
+        id: Some(format!("espn:{}", detail.header.id)),
+        meta: None,
+        lineups: Some(lineups),
+        player_statistics: None,
+        shotmap: None,
+        source_prefix: Some("espn".into()),
+        team_stats,
+    })
+}
+
 pub fn parse(bytes: &[u8]) -> Result<ResearchPlayerDetail> {
-    serde_json::from_slice(bytes).context("research player detail JSON")
+    let value: Value = serde_json::from_slice(bytes).context("research player detail JSON")?;
+    if value.get("header").is_some()
+        && value.get("rosters").is_some()
+        && value.get("lineups").is_none()
+    {
+        return parse_espn(&value);
+    }
+    let mut detail: ResearchPlayerDetail =
+        serde_json::from_value(value).context("research player detail JSON")?;
+    if detail.source_prefix.is_none() {
+        detail.source_prefix = Some("fm".into());
+    }
+    Ok(detail)
 }
 
 /// Csak a numerikus stat értékeket engedjük be; a formázott szöveg nem lesz 0.
@@ -212,5 +432,47 @@ mod tests {
             "formázott szöveg nem 0"
         );
         assert_eq!(parsed.shotmap.as_ref().unwrap()[0].player_id, Some(1553027));
+    }
+
+    #[test]
+    fn parses_espn_roster_and_team_stats() {
+        let json = serde_json::json!({
+            "header": {"id": "401885025"},
+            "rosters": [
+                {"homeAway": "home",
+                 "team": {"id": "2506", "displayName": "Arminia Bielefeld"},
+                 "formation": "4-4-2",
+                 "roster": [
+                    {"starter": true, "jersey": "1",
+                     "athlete": {"id": "343848", "displayName": "Jonas Kersken"}},
+                    {"starter": false, "jersey": "12",
+                     "athlete": {"id": "999", "displayName": "Sub Player"}}
+                 ]},
+                {"homeAway": "away",
+                 "team": {"id": "2507", "displayName": "Opponent"},
+                 "roster": []}
+            ],
+            "boxscore": {"teams": [
+                {"homeAway": "home", "statistics": [
+                    {"name": "totalShots", "displayValue": "12"},
+                    {"name": "shotsOnTarget", "displayValue": "6"},
+                    {"name": "yellowCards", "displayValue": "3"}
+                ]},
+                {"homeAway": "away", "statistics": [
+                    {"name": "totalShots", "displayValue": "7"}
+                ]}
+            ]}
+        });
+        let parsed = parse(&serde_json::to_vec(&json).unwrap()).unwrap();
+        assert_eq!(parsed.id.as_deref(), Some("espn:401885025"));
+        assert_eq!(parsed.source_prefix.as_deref(), Some("espn"));
+        let home = parsed.lineups.as_ref().unwrap().home.as_ref().unwrap();
+        assert_eq!(home.team_id, Some(2506));
+        assert_eq!(home.starters.len(), 1);
+        assert_eq!(home.starters[0].shirt_number, Some(1));
+        assert_eq!(home.substitutes.len(), 1);
+        let stats = parsed.team_stats.as_ref().unwrap();
+        assert_eq!(stats.home.shots, Some(12.0));
+        assert_eq!(stats.away.shots, Some(7.0));
     }
 }

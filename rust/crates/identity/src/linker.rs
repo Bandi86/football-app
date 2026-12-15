@@ -28,7 +28,7 @@ use std::collections::HashSet;
 
 use football_domain::identity::{
     Candidate, FUZZY_THRESHOLD, IdentityContext, Resolution, ResolveMethod, context_matches,
-    fold_keep_separators, fold_name, token_overlap,
+    fold_keep_separators, fold_name, merge_name_markers, token_overlap,
 };
 use football_storage::repositories::identity as repo;
 use sqlx::PgPool;
@@ -96,6 +96,19 @@ pub async fn resolve_with_options(
     // S259: a foldolt név már itt kell (hazai-kontextus ellenőrzéshez).
     let folded = fold_name(proposed_name);
 
+    // S266: a csapatnév jelölői (U17/U19/U20/U21, „W”/„Women”) a kontextus
+    // részei — ugyanaz a levezetés, amit az approve-create és a repair használ.
+    // Enélkül a review-sor kontextusa senior marad, és az ifjúsági csapat
+    // később senior entitásként jönne létre (vagy a link `ContextConflict`-ba
+    // futna). A számítás a jelölt-szűrés előtt történik, hogy a jelöltlista
+    // is a helyes korosztályt lássa.
+    let derived_ctx = if entity_kind == "team" {
+        Some(merge_name_markers(proposed_name, ctx).0)
+    } else {
+        None
+    };
+    let ctx = derived_ctx.as_ref().unwrap_or(ctx);
+
     // 1. egzakt külső ID
     // S259: hazai ligában, ha az aktív ref egy idegen országú entitásra mutat,
     // ÉS létezik azonos (foldolt) nevű hazai entitás a kért országban, akkor
@@ -107,6 +120,23 @@ pub async fn resolve_with_options(
         .await
         .map_err(db)?;
     let mut force_review = false;
+    let mut skip_ref = false;
+    // S318: a forrás-ref csak akkor linkelhet, ha a cél-entitás kontextusa
+    // (nem/korosztály/ág) illeszkedik a megfigyelt kontextushoz. A tipplap és
+    // a footballdata ugyanazt a csapat-slugot használja a férfi és a női
+    // csapatra (pl. `granada`, `manchester-city`), ezért a ref önmagában
+    // férfi entitásra mutat a női ligában. Ilyenkor a refet kihagyjuk, és a
+    // név+kontextus lépés dönt (női entitás vagy review).
+    if let Some((entity_id, method)) = &active
+        && entity_kind == "team"
+        && method.as_str() != "manual_review"
+        && let Ok(Some(entity_ctx)) = repo::entity_context(pool, *entity_id).await
+        && !context_matches(ctx, &entity_ctx)
+    {
+        // Csak a refet hagyjuk ki; a név+kontextus lépés dönthet (női
+        // entitás vagy review). A force_review a country-ütközésre marad.
+        skip_ref = true;
+    }
     if let Some((entity_id, method)) = &active
         && entity_kind == "team"
         && method.as_str() != "manual_review"
@@ -130,7 +160,10 @@ pub async fn resolve_with_options(
             force_review = true;
         }
     }
-    if !force_review && let Some((entity_id, method)) = active {
+    if !force_review
+        && !skip_ref
+        && let Some((entity_id, method)) = active
+    {
         let m = match method.as_str() {
             "manual_review" => ResolveMethod::ManualReview,
             _ => ResolveMethod::ExactExternalId,
@@ -143,7 +176,7 @@ pub async fn resolve_with_options(
 
     // 2. crosswalk-lánc (strong/medium; minden elem aktív). A weak rung
     // sem Exact-et, sem jelöltet nem ad. S259: force_review esetén kihagyva.
-    if !force_review {
+    if !force_review && !skip_ref {
         for cw in repo::active_crosswalk(pool, source_slug, source_entity_id)
             .await
             .map_err(db)?
@@ -218,13 +251,25 @@ pub async fn resolve_with_options(
         let base = strip_women_marker(proposed_name).unwrap_or(proposed_name);
         let base_folded = fold_name(base);
         if !base_folded.is_empty() {
-            for marker in ["", "w", "women"] {
+            // S318: a magyar kanonikus névforma `(női)`, foldolva `noi`;
+            // enélkül a női entitás nem található meg a jelölő nélküli
+            // forrásnévből (pl. „Granada” → „Granada (női)”).
+            for marker in ["", "w", "women", "noi"] {
                 let key = format!("{base_folded}{marker}");
                 if !keys.contains(&key) {
                     keys.push(key);
                 }
             }
         }
+    }
+    // Determinisztikus klub-szuffix kulcs ("Perth Glory FC" → "perthglory").
+    // Csak további EGZAKT kulcs: a kontextus-egyezés és az egyértelműség
+    // (pontosan 1 entitás) továbbra is kötelező, fuzzy merge nincs.
+    if entity_kind == "team"
+        && let Some(key) = football_domain::identity::fold_name_without_club_tokens(proposed_name)
+        && !keys.contains(&key)
+    {
+        keys.push(key);
     }
     let mut entities: Vec<repo::EntityRow> = Vec::new();
     for key in &keys {

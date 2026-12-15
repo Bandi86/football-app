@@ -858,3 +858,63 @@ async fn reviewed_alias_matches_competition_with_null_country() {
         "külön országú azonos név nem olvadhat össze"
     );
 }
+
+/// S317: ország nélküli alias nem oldhat fel más országú versenyt, ha a
+/// hívó ismeri a verseny országát. Ez a hiba tette a „Serie C" / „Première
+/// Ligue" típusú neveket a legtöbb meccses, más országú/szintű versenyre.
+#[tokio::test]
+async fn null_country_alias_does_not_cross_country_when_country_is_known() {
+    let pool = test_pool().await;
+    let fr = seed_country(&pool, "FR", "France").await;
+    let it = seed_country(&pool, "IT", "Italy").await;
+    let source = seed_source(&pool, "test-alias-country").await;
+    let mut conn = pool.acquire().await.unwrap();
+
+    let serie_a = find_or_create_competition(
+        &mut conn,
+        &input("Serie A", Some(it), Some(source), Some("serie-a-it")),
+    )
+    .await
+    .unwrap();
+    let serie_c_fr = find_or_create_competition(
+        &mut conn,
+        &input("Serie C", Some(fr), Some(source), Some("serie-c-fr")),
+    )
+    .await
+    .unwrap();
+
+    // A rossz, ország nélküli alias az olasz versenyre mutat.
+    sqlx::query(
+        "INSERT INTO identity.alias
+           (id, entity_id, alias, lang, country_code, gender, age_group, branch,
+            status, method)
+         VALUES ($1,
+                 (SELECT entity_id FROM core.competition WHERE id = $2),
+                 'Serie C', 'hu', NULL, NULL, NULL, NULL, 'reviewed', 'import')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(serie_a.competition_id)
+    .execute(&mut *conn)
+    .await
+    .unwrap();
+
+    // Ismert ország-kontextus mellett a francia versenyt kell választani.
+    let resolved = find_or_create_competition(
+        &mut conn,
+        &CompetitionIdentity {
+            id_hint: None,
+            name: "Serie C",
+            country_id: Some(fr),
+            country_code: None,
+            tier: None,
+            priority: None,
+            source_id: Some(source),
+            source_entity_id: None,
+        },
+    )
+    .await
+    .unwrap();
+    assert_eq!(resolved.competition_id, serie_c_fr.competition_id);
+    assert_eq!(resolved.matched_by, CompetitionMatch::Alias);
+    assert_ne!(resolved.competition_id, serie_a.competition_id);
+}

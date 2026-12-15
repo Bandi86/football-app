@@ -122,7 +122,53 @@ const ENTRIES: &[Entry] = &[
         name: "Champions League",
         country: None,
         tier: 0,
-        priority: 80,
+        priority: 5,
+    },
+    // S266: a három UEFA klubverseny kiemelt sávja (BL 5, EL 8, UECL 9). A
+    // szótár a szerződés: a materializer minden ingestnél a forrás priority-
+    // ját írná vissza (research 30, openfoot/v1 50–60), ezért a fix csak itt
+    // tartós. A „UEFA” előtagos alak ugyanarra a kanonikus névre oldódik.
+    Entry {
+        observed: "champions league",
+        name: "Champions League",
+        country: None,
+        tier: 0,
+        priority: 5,
+    },
+    Entry {
+        observed: "uefa champions league",
+        name: "Champions League",
+        country: None,
+        tier: 0,
+        priority: 5,
+    },
+    Entry {
+        observed: "europa league",
+        name: "Europa League",
+        country: None,
+        tier: 1,
+        priority: 8,
+    },
+    Entry {
+        observed: "uefa europa league",
+        name: "Europa League",
+        country: None,
+        tier: 1,
+        priority: 8,
+    },
+    Entry {
+        observed: "conference league",
+        name: "Conference League",
+        country: None,
+        tier: 1,
+        priority: 9,
+    },
+    Entry {
+        observed: "uefa conference league",
+        name: "Conference League",
+        country: None,
+        tier: 1,
+        priority: 9,
     },
     // Nemzetközi selejtezők / kupák angol + magyar alakjai.
     Entry {
@@ -1150,6 +1196,35 @@ mod featured_probe {
             let result = canonicalize(&comp(name, code, country));
             assert_eq!(result.priority, 12, "{name}");
             assert_eq!(result.tier, 2, "{name}");
+        }
+    }
+
+    /// S266: a három UEFA klubverseny kiemelt sávja a szótárból jön, ezért a
+    /// forrás priority-ja (research 30, v1/openfoot 50–60) nem írja felül.
+    #[test]
+    fn uefa_club_competitions_keep_their_featured_priority() {
+        for (title, name, tier, priority) in [
+            ("Champions League", "Champions League", 0, 5),
+            ("UEFA Champions League", "Champions League", 0, 5),
+            ("Bajnokok Ligája - Főtábla", "Champions League", 0, 5),
+            ("Europa League", "Europa League", 1, 8),
+            ("UEFA Europa League", "Europa League", 1, 8),
+            ("Conference League", "Conference League", 1, 9),
+            ("UEFA Conference League", "Conference League", 1, 9),
+        ] {
+            let result = canonicalize(&comp(title, "", ""));
+            assert_eq!(result.name, name, "{title}");
+            assert_eq!(result.tier, tier, "{title}");
+            assert_eq!(result.priority, priority, "{title}");
+        }
+        // A hasonló nevű, más versenyek érintetlenek maradnak.
+        for title in [
+            "AFC Champions League",
+            "Women's Champions League",
+            "Champions League Qualification",
+        ] {
+            let result = canonicalize(&comp(title, "", ""));
+            assert_eq!(result.priority, 30, "{title}");
         }
     }
 

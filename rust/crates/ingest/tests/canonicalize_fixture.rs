@@ -620,3 +620,83 @@ async fn inferred_country_uses_fold_name_comparison() {
     .unwrap();
     assert_eq!(epinal_country, "FR", "a valódi ország megmarad");
 }
+
+/// Fail-closed: ha a forrás-rekordhoz tartozó match-ref `rejected`, a fixture
+/// kimarad. Nem jön létre és nem módosul meccs, a ref `rejected` marad, és
+/// naponta egyszer `match_ref_rejected_skip` audit készül.
+#[tokio::test]
+async fn rejected_match_ref_skips_fixture_and_stays_rejected() {
+    let pool = test_pool().await;
+    let temp = tempfile::tempdir().unwrap();
+    let store = ObjectStore::new(temp.path()).unwrap();
+    let fixture_path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/fixture_a_day.json");
+    FixtureAdapter::ingest(&pool, &store, &fixture_path)
+        .await
+        .unwrap();
+    let fixture: FixtureSource =
+        serde_json::from_slice(&std::fs::read(&fixture_path).unwrap()).unwrap();
+    let mut day = football_ingest::normalized::NormalizedDay::from(&fixture);
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    let match_id: Uuid = sqlx::query_scalar("SELECT id FROM core.match LIMIT 1")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    // Őrszem: ha a meccs módosulna, ez a mező elmozdul.
+    sqlx::query("UPDATE core.match SET round_label = 'NEM_VALTOZHAT' WHERE id=$1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let source_match_id = day.matches[0].source_match_id.clone();
+    let ref_id: Uuid = sqlx::query_scalar(
+        "SELECT id FROM identity.source_entity_ref
+          WHERE entity_kind='match' AND source_entity_id=$1",
+    )
+    .bind(&source_match_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    sqlx::query("UPDATE identity.source_entity_ref SET status='rejected' WHERE id=$1")
+        .bind(ref_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    // Újraküldés módosított kezdéssel: a fixture-nek ki kell maradnia.
+    day.matches[0].kickoff_at += chrono::Duration::hours(1);
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+
+    let matches: i64 = sqlx::query_scalar("SELECT count(*) FROM core.match")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(matches, 1, "nincs új meccs");
+    let round: String = sqlx::query_scalar("SELECT round_label FROM core.match WHERE id=$1")
+        .bind(match_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(round, "NEM_VALTOZHAT", "a meccs nem módosult");
+    let status: String =
+        sqlx::query_scalar("SELECT status FROM identity.source_entity_ref WHERE id=$1")
+            .bind(ref_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(status, "rejected", "a ref lezárva marad");
+
+    // Ismételt futás: a napi audit nem duplikálódik.
+    Canonicalizer::materialize(&pool, &day).await.unwrap();
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ops.audit_event
+          WHERE action='match_ref_rejected_skip' AND subject_id=$1",
+    )
+    .bind(ref_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 1, "naponta egyszer auditál");
+}

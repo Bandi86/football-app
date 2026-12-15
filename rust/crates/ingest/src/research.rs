@@ -279,8 +279,6 @@ struct DetailDoc {
     #[serde(default)]
     odds: Option<OddsSection>,
     #[serde(default)]
-    events: Vec<DetailEvent>,
-    #[serde(default)]
     team_statistics: Option<TeamStatistics>,
 }
 
@@ -288,36 +286,6 @@ struct DetailDoc {
 struct DetailMeta {
     #[serde(default)]
     generated_at: Option<DateTime<Utc>>,
-}
-
-/// Egy esemény a `events[]` tömbből; minden mező opcionális (hiányzó = NULL).
-#[derive(Debug, Deserialize)]
-struct DetailEvent {
-    #[serde(default)]
-    minute: Option<i32>,
-    #[serde(default, rename = "type")]
-    incident_type: Option<String>,
-    #[serde(default)]
-    team: Option<String>,
-    #[serde(default)]
-    player: Option<String>,
-    #[serde(default)]
-    player_in: Option<String>,
-    #[serde(default)]
-    player_out: Option<String>,
-    #[serde(default)]
-    assist: Option<String>,
-    /// Stabil forrás-ID-k (R exporter 1.1) — a név bizonytalan, az ID nem.
-    #[serde(default)]
-    player_id: Option<String>,
-    #[serde(default)]
-    player_in_id: Option<String>,
-    #[serde(default)]
-    player_out_id: Option<String>,
-    #[serde(default)]
-    score_after: Option<Vec<i16>>,
-    #[serde(default)]
-    detail: Option<String>,
 }
 
 /// A `team_statistics` blokk (period-groups-items); csak a `groups` kell.
@@ -608,7 +576,9 @@ impl ResearchAdapter {
         raw: &RawPayload,
         ctx: &ParseCtx,
     ) -> Result<Vec<Observation>, ParseError> {
-        let doc: DetailDoc = serde_json::from_slice(&raw.bytes)
+        let value: serde_json::Value = serde_json::from_slice(&raw.bytes)
+            .map_err(|e| ParseError::SchemaDrift(format!("research detail: {e}")))?;
+        let doc: DetailDoc = serde_json::from_value(value.clone())
             .map_err(|e| ParseError::SchemaDrift(format!("research detail: {e}")))?;
         let match_key = doc.uid.clone().unwrap_or_else(|| {
             ctx.request_key
@@ -627,17 +597,26 @@ impl ResearchAdapter {
         if let Some(odds) = self.odds_observation(&doc, &match_key) {
             observations.push(odds);
         }
-        if let Some(events) = self.events_observation(&doc, &match_key, captured_at) {
-            observations.push(events);
+        // S276: a régi ESPN exporter a typust nullra hagyja, a nyers ESPN
+        // detail pedig keyEvents[] alatt hordozza a teljes idővonalat. A
+        // közös leképezés mindkettőt a kanonikus match_events payloadra hozza.
+        let incidents = crate::research_events::detail_incidents(&value);
+        if !incidents.is_empty() {
+            observations.push(Observation {
+                entity_kind: "match".into(),
+                aspect: "match_events".into(),
+                natural_key: match_key.clone(),
+                source_record_key: match_key.clone(),
+                observed_at: captured_at,
+                payload: json!({ "incidents": incidents }),
+            });
         }
         if let Some(stats) = self.stats_observation(&doc, &match_key, captured_at) {
             observations.push(stats);
         }
         // S113: a research detail gazdag szekciói (preview, predikció, H2H,
         // tabella, sérülések, teljes odds, stadion) külön observationben.
-        if let Ok(value) = serde_json::from_slice::<serde_json::Value>(&raw.bytes)
-            && let Some(payload) = crate::research_insight::insight_payload(&value)
-        {
+        if let Some(payload) = crate::research_insight::insight_payload(&value) {
             observations.push(Observation {
                 entity_kind: "match".into(),
                 aspect: "match_insight".into(),
@@ -738,29 +717,6 @@ impl ResearchAdapter {
         })
     }
 
-    /// A `match_events` megfigyelés: a forrás sorrendjében, csak a névvel
-    /// rendelkező típusok (a NULL típusú sor kimarad, mert a DB-ben kötelező).
-    fn events_observation(
-        &self,
-        doc: &DetailDoc,
-        match_key: &str,
-        captured_at: DateTime<Utc>,
-    ) -> Option<Observation> {
-        let incidents: Vec<serde_json::Value> =
-            doc.events.iter().filter_map(incident_payload).collect();
-        if incidents.is_empty() {
-            return None;
-        }
-        Some(Observation {
-            entity_kind: "match".into(),
-            aspect: "match_events".into(),
-            natural_key: match_key.to_string(),
-            source_record_key: match_key.to_string(),
-            observed_at: captured_at,
-            payload: json!({ "incidents": incidents }),
-        })
-    }
-
     /// A `match_stats` megfigyelés: a `team_statistics` blokk kanonikus
     /// metrikái. Formázott/százalékos értéket nem találgatunk át.
     fn stats_observation(
@@ -816,68 +772,6 @@ fn wants_detail(m: &DayMatch) -> bool {
         .unwrap_or(false);
     let enriched = m.data_tier.as_deref() == Some("enriched");
     odds || has_detail || enriched
-}
-
-/// Egy detail-esemény → `match_events` payload-elem; a NULL típusú sor
-/// kimarad (a kanonikus `incident_type` kötelező).
-fn incident_payload(event: &DetailEvent) -> Option<serde_json::Value> {
-    let incident_type = event.incident_type.as_deref()?.trim();
-    if incident_type.is_empty() {
-        return None;
-    }
-    let side = match event.team.as_deref() {
-        Some("home") => Some("home"),
-        Some("away") => Some("away"),
-        _ => None,
-    };
-    let (player_name, related_player_name) = match incident_type {
-        // A cserénél a bejövő a főszereplő, a lecserélt a kapcsolódó játékos.
-        "Substitution" => (
-            event.player_in.clone().or_else(|| event.player.clone()),
-            event.player_out.clone(),
-        ),
-        // A gólnál az assziszt a kapcsolódó név; a "player" a gólszerző.
-        "Goal" => (event.player.clone(), assist_name(event.assist.as_deref())),
-        _ => (event.player.clone(), None),
-    };
-    let (score_after_home, score_after_away) = match event.score_after.as_deref() {
-        Some([home, away]) => (Some(*home), Some(*away)),
-        _ => (None, None),
-    };
-    // A cserénél a bejövő ID a fő, a kimenő a kapcsolódó oldal; gólnál a
-    // gólszerző ID-je. Az asszisztnak nincs külön ID mezője a forrásban.
-    let (player_source_id, related_player_source_id) = match incident_type {
-        "Substitution" => (
-            event
-                .player_in_id
-                .clone()
-                .or_else(|| event.player_id.clone()),
-            event.player_out_id.clone(),
-        ),
-        _ => (event.player_id.clone(), None),
-    };
-    Some(json!({
-        "minute": event.minute,
-        "incident_type": incident_type,
-        "side": side,
-        "player_name": player_name,
-        "related_player_name": related_player_name,
-        "player_source_id": player_source_id,
-        "related_player_source_id": related_player_source_id,
-        "detail": event.detail,
-        "score_after_home": score_after_home,
-        "score_after_away": score_after_away,
-    }))
-}
-
-/// "assist by Marcus Kirchheiner" → "Marcus Kirchheiner"; más forma → NULL.
-fn assist_name(assist: Option<&str>) -> Option<String> {
-    let value = assist?.trim();
-    value
-        .strip_prefix("assist by ")
-        .map(str::trim)
-        .filter(|name| !name.is_empty())
-        .map(str::to_string)
 }
 
 /// A team_statistics egy kanonikus metrikája.
@@ -1101,6 +995,12 @@ fn team_context(competition_name: &str) -> (&'static str, &'static str, &'static
         "primera division femenina",
         "a-league women",
         "uwcl",
+        // S317: az ESPN a francia női élvonalat „Première Ligue" néven adja
+        // (a férfi liga „Ligue 1"). A név önmagában női ligát jelöl; enélkül
+        // a forrás csapatai férfiként oldódtak fel, és a női meccs a férfi
+        // Ligue 1 alá került.
+        "première ligue",
+        "premiere ligue",
     ]
     .iter()
     .any(|marker| lower.contains(marker));
@@ -1349,6 +1249,9 @@ mod tests {
         assert_eq!(team_context("Eredivisie Vrouwen").0, "female");
         assert_eq!(team_context("Women's FA Cup").0, "female");
         assert_eq!(team_context("Première Ligue Féminine").0, "female");
+        // S317: az ESPN a francia női élvonalat „Première Ligue" néven adja.
+        assert_eq!(team_context("Première Ligue").0, "female");
+        assert_eq!(team_context("Premiere Ligue").0, "female");
         assert_eq!(team_context("Eredivisie").0, "male");
         assert_eq!(team_context("Premier League").0, "male");
         // A forrás U18 tokenje a kanonikus `youth` age_group-ra képeződik.
@@ -1405,37 +1308,5 @@ mod tests {
         assert_eq!(canonical_status(&interrupted), "live");
         assert_eq!(terminal_status_from_label("Int."), None);
         assert_eq!(terminal_status_from_label("Int"), None);
-    }
-
-    #[test]
-    fn incident_payload_carries_stable_player_ids() {
-        let substitution = DetailEvent {
-            minute: Some(46),
-            incident_type: Some("Substitution".into()),
-            team: Some("home".into()),
-            player: Some("Ihab Goudani".into()),
-            player_in: Some("Andrej Vasovic".into()),
-            player_out: Some("Ihab Goudani".into()),
-            assist: None,
-            player_id: Some("2035207".into()),
-            player_in_id: Some("2323116".into()),
-            player_out_id: Some("1698721".into()),
-            score_after: None,
-            detail: None,
-        };
-        let payload = incident_payload(&substitution).unwrap();
-        assert_eq!(payload["player_source_id"], "2323116");
-        assert_eq!(payload["related_player_source_id"], "1698721");
-
-        let goal = DetailEvent {
-            incident_type: Some("Goal".into()),
-            player_id: Some("2035207".into()),
-            player_in_id: None,
-            player_out_id: None,
-            ..substitution
-        };
-        let payload = incident_payload(&goal).unwrap();
-        assert_eq!(payload["player_source_id"], "2035207");
-        assert!(payload["related_player_source_id"].is_null());
     }
 }

@@ -273,9 +273,12 @@ pub struct CompetitionStandingRow {
     pub points: i64,
 }
 
-/// A verseny legtöbb meccset tartalmazó szezonjának tabellája. Csak lejátszott,
+/// A verseny legfrissebb (legkésőbbi meccsű) szezonjának tabellája. Csak lejátszott,
 /// érvényes eredménnyel rendelkező meccsekből számol (as-of: a szezon eddigi
 /// állása), a pont 3–1–0, a sorrend pont → gólkülönbség → lőtt gól → név.
+/// A selejtezők/play-offok kizárására: ha a szezonban van `round_label`-lel
+/// jelölt meccs (league phase / fordulók), csak azok számítanak; ha egyik sem
+/// jelölt (pl. kisebb liga vagy teszt-adat), az összes érvényes meccs bent marad.
 pub async fn fetch_competition_standings(
     pool: &PgPool,
     competition_id: Uuid,
@@ -288,6 +291,11 @@ pub async fn fetch_competition_standings(
              GROUP BY m.season_id
              ORDER BY max(m.kickoff_at) DESC
              LIMIT 1
+         ), labelled AS (
+             SELECT 1 FROM core.match m
+             JOIN current_season s ON s.season_id = m.season_id
+             WHERE m.competition_id = $1 AND m.round_label IS NOT NULL
+             LIMIT 1
          ), played AS (
              SELECT m.home_team_id AS home_id,
                     m.away_team_id AS away_id,
@@ -296,7 +304,9 @@ pub async fn fetch_competition_standings(
              FROM core.match m
              JOIN current_season s ON s.season_id = m.season_id
              JOIN core.match_result r ON r.match_id = m.id
-             WHERE m.status IN ('finished', 'awarded')
+             WHERE m.competition_id = $1
+               AND m.status IN ('finished', 'awarded')
+               AND (m.round_label IS NOT NULL OR NOT EXISTS (SELECT 1 FROM labelled))
                AND COALESCE(r.home_et, r.home_ft) IS NOT NULL
                AND COALESCE(r.away_et, r.away_ft) IS NOT NULL
                AND r.validity = 'valid'
@@ -349,6 +359,77 @@ pub async fn fetch_competition_standings(
          ORDER BY position",
     )
     .bind(competition_id)
+    .fetch_all(pool)
+    .await?;
+    Ok(rows)
+}
+
+/// Szezon-szintű játékosstatisztika a verseny legfrissebb szezonjából.
+/// Közvetlenül a `fact.match_player_stats`-ból számol a szezon meccseire
+/// (a játékosok a klubjuk szezonja alatt is szerepelhetnek a materializált
+/// season_player_stats-ben, ezért az nem használható verseny-szinten).
+/// Gól/assziszt/perc összeg, FotMob rating átlag; csapat a legtöbb meccsről.
+#[derive(Debug, Clone, serde::Serialize, serde::Deserialize, sqlx::FromRow, utoipa::ToSchema)]
+pub struct CompetitionPlayerRow {
+    pub rank: i64,
+    pub player_id: Uuid,
+    pub name: String,
+    pub team_name: Option<String>,
+    pub goals: i64,
+    pub assists: i64,
+    pub minutes: i64,
+    pub rating: Option<f64>,
+}
+
+pub async fn fetch_competition_players(
+    pool: &PgPool,
+    competition_id: Uuid,
+    limit: i64,
+) -> Result<Vec<CompetitionPlayerRow>> {
+    let rows = sqlx::query_as::<_, CompetitionPlayerRow>(
+        "WITH current_season AS (
+             SELECT m.season_id
+             FROM core.match m
+             WHERE m.competition_id = $1
+             GROUP BY m.season_id
+             ORDER BY max(m.kickoff_at) DESC
+             LIMIT 1
+         ), season_matches AS (
+             SELECT m.id FROM core.match m
+             JOIN current_season s ON s.season_id = m.season_id
+             WHERE m.competition_id = $1 AND m.status IN ('finished', 'awarded')
+         ), per_player AS (
+             SELECT mps.player_entity_id,
+                    COALESCE(sum(mps.value) FILTER (WHERE mps.stat_key = 'Goals'), 0)::bigint AS goals,
+                    COALESCE(sum(mps.value) FILTER (WHERE mps.stat_key = 'Assists'), 0)::bigint AS assists,
+                    COALESCE(sum(mps.value) FILTER (WHERE mps.stat_key = 'Minutes played'), 0)::bigint AS minutes,
+                    round(avg(mps.value) FILTER (WHERE mps.stat_key = 'FotMob rating')::numeric, 2)::float8 AS rating
+             FROM fact.match_player_stats mps
+             JOIN season_matches sm ON sm.id = mps.match_id
+             WHERE mps.player_entity_id IS NOT NULL
+             GROUP BY mps.player_entity_id
+         ), with_team AS (
+             SELECT p.*, (
+                 SELECT tm.name FROM core.match m
+                 JOIN core.team tm ON tm.id IN (m.home_team_id, m.away_team_id)
+                 JOIN fact.match_player_stats mps ON mps.match_id = m.id
+                 JOIN season_matches sm ON sm.id = m.id
+                 WHERE mps.player_entity_id = p.player_entity_id
+                 GROUP BY tm.name ORDER BY count(*) DESC LIMIT 1
+             ) AS team_name
+             FROM per_player p
+             WHERE p.goals > 0 OR p.assists > 0 OR p.minutes > 0
+         )
+         SELECT row_number() OVER (ORDER BY goals DESC, assists DESC, rating DESC NULLS LAST, e.canonical_name)::bigint AS rank,
+                w.player_entity_id AS player_id, e.canonical_name AS name, w.team_name,
+                w.goals, w.assists, w.minutes, w.rating
+         FROM with_team w
+         JOIN core.entity e ON e.id = w.player_entity_id
+         ORDER BY rank
+         LIMIT $2",
+    )
+    .bind(competition_id)
+    .bind(limit)
     .fetch_all(pool)
     .await?;
     Ok(rows)

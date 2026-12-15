@@ -200,6 +200,28 @@ async fn approve_writes_ref_and_audit_then_resolves_exact() {
     assert_eq!(detail["ok"], json!("no_exact_match")); // a queue reason-je (spec §3.2)
     assert_eq!(detail["note"], json!("Kézi egyezés megerősítve"));
 
+    // Az audit az approve által írt alias tényét is rögzíti, és az alias_id a
+    // tényleges identity.alias sorra mutat.
+    let alias_id = detail["alias_id"].as_str().expect("alias_id az auditban");
+    assert_eq!(detail["alias"], json!("Ismeretlen Klub"));
+    assert_eq!(detail["alias_status"], json!("reviewed"));
+    assert_eq!(detail["alias_inserted"], json!(true));
+    assert_eq!(detail["alias_context"]["country_code"], json!("HU"));
+    let db_alias: (Uuid, String, String, String, Option<String>, Option<String>) = sqlx::query_as(
+        "SELECT id, alias, status, method, country_code, reviewed_by
+         FROM identity.alias WHERE id = $1",
+    )
+    .bind(Uuid::parse_str(alias_id).unwrap())
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(db_alias.0.to_string(), alias_id);
+    assert_eq!(db_alias.1, "Ismeretlen Klub");
+    assert_eq!(db_alias.2, "reviewed");
+    assert_eq!(db_alias.3, "manual_review");
+    assert_eq!(db_alias.4.as_deref(), Some("HU"));
+    assert_eq!(db_alias.5.as_deref(), Some("cli"));
+
     // A linker most már Exact(ManualReview)-t ad, új pending sor nélkül.
     let res = resolve(
         &pool,
@@ -223,6 +245,160 @@ async fn approve_writes_ref_and_audit_then_resolves_exact() {
         other => panic!("Exact(ManualReview) helyett: {other:?}"),
     }
     assert_eq!(queue_count(&pool).await, 1);
+}
+
+/// A meglévő entitásra jóváhagyott sor is reviewed aliast ír a jóváhagyott
+/// névre (mint az approve-create), ezért a korábbi külső segéd-SQL (a
+/// kanonizáló script C lépése) feleslegessé válik.
+#[tokio::test]
+async fn approve_writes_reviewed_alias_for_proposed_name() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let other_source = seed_source(&pool, "demo-alias").await;
+    let hu = seed_country(&pool, "HU", "Magyarország").await;
+    let entity_id = seed_team(
+        &pool,
+        "Kaposvári Rákóczi SE",
+        Some(hu),
+        "male",
+        "senior",
+        "senior",
+    )
+    .await;
+    let ctx = IdentityContext {
+        country_code: Some("HU".into()),
+        ..Default::default()
+    };
+
+    // A forrásnév ékezet nélküli: a linker először nem talál pontos egyezést.
+    let queue_id = match resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "rev-alias-approve-1",
+        "KARC",
+        &ctx,
+    )
+    .await
+    .unwrap()
+    {
+        Resolution::NotFound { queue_id } => queue_id,
+        other => panic!("NotFound helyett: {other:?}"),
+    };
+
+    review::approve(&pool, queue_id, entity_id, "cli", Some("kézi egyezés"))
+        .await
+        .unwrap();
+
+    let alias_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM identity.alias WHERE entity_id = $1")
+            .bind(entity_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(alias_count, 1, "a jóváhagyás pontosan egy alias-sort ír");
+    let (alias, lang, country): (String, String, Option<String>) =
+        sqlx::query_as("SELECT alias, lang, country_code FROM identity.alias WHERE entity_id = $1")
+            .bind(entity_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let (status, method, reviewed_by): (String, String, Option<String>) = sqlx::query_as(
+        "SELECT status, method, reviewed_by FROM identity.alias WHERE entity_id = $1",
+    )
+    .bind(entity_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(alias, "KARC");
+    assert_eq!(lang, "und", "semleges nyelv a hamis 'hu' helyett");
+    assert_eq!(country.as_deref(), Some("HU"));
+    assert_eq!(status, "reviewed");
+    assert_eq!(method, "manual_review");
+    assert_eq!(reviewed_by.as_deref(), Some("cli"));
+
+    // A másik forrás ugyanezt a nevet más ékezettel hozza: az alias feloldja.
+    let res = resolve(
+        &pool,
+        other_source,
+        "demo-alias",
+        "team",
+        "rev-alias-approve-2",
+        "Karc",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact {
+            entity_id: e,
+            method,
+        } => {
+            assert_eq!(e, entity_id);
+            assert_eq!(method, ResolveMethod::ReviewedAlias);
+        }
+        other => panic!("Exact(ReviewedAlias) helyett: {other:?}"),
+    }
+
+    // Ismételt approve nem dönt újra és nem ír második aliast.
+    let err = review::approve(&pool, queue_id, entity_id, "cli", None)
+        .await
+        .expect_err("a már eldöntött sor nem hagyható jóvá újra");
+    assert!(matches!(err, IdentityError::AlreadyDecided));
+    let aliases: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM identity.alias WHERE entity_id = $1")
+            .bind(entity_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(aliases, 1);
+}
+
+/// Ha az alias-sor már létezik (ütközés), az approve nem ír új sort, és az
+/// audit a meglévő sor id-ját rögzíti `alias_inserted=false` mellett.
+#[tokio::test]
+async fn approve_audit_links_existing_alias_on_conflict() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let hu = seed_country(&pool, "HU", "Magyarország").await;
+    let entity_id = seed_team(&pool, "Demó FC", Some(hu), "male", "senior", "senior").await;
+    let queue_id = pending_queue(&pool, source_id, "rev-alias-conflict", &ctx_hu()).await;
+
+    // Előre létező alias ugyanarra a névre és kontextusra (country HU, többi NULL).
+    let pre_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.alias
+         (id, entity_id, alias, lang, country_code, status, method, reviewed_by, reviewed_at)
+         VALUES ($1,$2,'Ismeretlen Klub','und','HU','reviewed','manual_review','cli',now())",
+    )
+    .bind(pre_id)
+    .bind(entity_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    review::approve(&pool, queue_id, entity_id, "cli", None)
+        .await
+        .unwrap();
+
+    let detail: serde_json::Value = sqlx::query_scalar(
+        "SELECT detail FROM ops.audit_event WHERE subject_id = $1 AND action = 'identity_approve'",
+    )
+    .bind(queue_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(detail["alias_id"], json!(pre_id));
+    assert_eq!(detail["alias_inserted"], json!(false));
+    assert_eq!(detail["alias_status"], json!("reviewed"));
+    let aliases: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM identity.alias WHERE entity_id = $1")
+            .bind(entity_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(aliases, 1, "ütközésnél nem jön létre második alias-sor");
 }
 
 // ---------------------------------------------------------------------------
@@ -532,6 +708,218 @@ async fn approve_create_writes_reviewed_alias_and_linker_finds_variant() {
     }
 }
 
+/// Személyfajta review-sor pending sora (a linker nélkül, közvetlen beszúrás).
+async fn pending_review(
+    pool: &PgPool,
+    source_id: Uuid,
+    kind: &str,
+    ext: &str,
+    name: &str,
+    context: serde_json::Value,
+) -> Uuid {
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.review_queue
+         (id, source_id, entity_kind, source_entity_id, candidate_entity_ids,
+          reason, proposed_name, context)
+         VALUES ($1,$2,$3,$4,'[]'::jsonb,'no_exact_match',$5,$6)",
+    )
+    .bind(id)
+    .bind(source_id)
+    .bind(kind)
+    .bind(ext)
+    .bind(name)
+    .bind(context)
+    .execute(pool)
+    .await
+    .unwrap();
+    id
+}
+
+/// Személyfajta: meglévő entitás újrahasznosítása csak valódi országkód-
+/// egyezésnél történik; ország nélküli és semleges kódú sor nem jelölt.
+#[tokio::test]
+async fn approve_create_reuses_person_entity_only_with_real_country_match() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let _ar = ensure_country(&pool, "AR", "Argentina").await;
+    let _uy = ensure_country(&pool, "UY", "Uruguay").await;
+    let ar = json!({"country_code": "AR", "gender": null, "age_group": null, "branch": null});
+    let uy = json!({"country_code": "UY", "gender": null, "age_group": null, "branch": null});
+    let empty = json!({"country_code": null, "gender": null, "age_group": null, "branch": null});
+
+    // Ugyanaz a név + valódi AR ország: ugyanaz az entitás.
+    let q1 = pending_review(
+        &pool,
+        source_id,
+        "referee",
+        "pr-1",
+        "Luis Medina",
+        ar.clone(),
+    )
+    .await;
+    let e1 = review::approve_create(&pool, q1, "cli", None)
+        .await
+        .unwrap();
+    let q2 = pending_review(
+        &pool,
+        source_id,
+        "referee",
+        "pr-2",
+        "Luis Medina",
+        ar.clone(),
+    )
+    .await;
+    let e2 = review::approve_create(&pool, q2, "cli", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        e1, e2,
+        "azonos név + azonos valódi ország → ugyanaz az entitás"
+    );
+    let ar_entities: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.entity WHERE kind='referee' AND canonical_name='Luis Medina'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(ar_entities, 1);
+    let refs: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM identity.source_entity_ref
+          WHERE source_id=$1 AND entity_kind='referee'
+            AND source_entity_id IN ('pr-1','pr-2') AND entity_id=$2",
+    )
+    .bind(source_id)
+    .bind(e1)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(refs, 2, "mindkét forrás-ref a közös entitásra mutat");
+
+    // Másik valódi ország: új entitás (nem vonja össze).
+    let q3 = pending_review(&pool, source_id, "referee", "pr-3", "Luis Medina", uy).await;
+    let e3 = review::approve_create(&pool, q3, "cli", None)
+        .await
+        .unwrap();
+    assert_ne!(e3, e1, "eltérő ország → külön entitás");
+    let country_of = |entity: Uuid| {
+        let pool = pool.clone();
+        async move {
+            sqlx::query_scalar::<_, Option<Uuid>>("SELECT country_id FROM core.entity WHERE id=$1")
+                .bind(entity)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+        }
+    };
+    let ar_id = sqlx::query_scalar::<_, Uuid>("SELECT id FROM core.country WHERE code='AR'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let uy_id = sqlx::query_scalar::<_, Uuid>("SELECT id FROM core.country WHERE code='UY'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(country_of(e1).await, Some(ar_id));
+    assert_eq!(country_of(e3).await, Some(uy_id));
+
+    // Ország nélküli sor: új, ország nélküli entitás; nem hasznosítja egyik
+    // országos entitást sem, és nem teszi bizonytalanná a későbbi AR sorf.
+    let q4 = pending_review(&pool, source_id, "referee", "pr-4", "Luis Medina", empty).await;
+    let e4 = review::approve_create(&pool, q4, "cli", None)
+        .await
+        .unwrap();
+    assert_ne!(e4, e1);
+    assert_ne!(e4, e3);
+    assert_eq!(country_of(e4).await, None, "ország nélkül NULL marad");
+    let q5 = pending_review(&pool, source_id, "referee", "pr-5", "Luis Medina", ar).await;
+    let e5 = review::approve_create(&pool, q5, "cli", None)
+        .await
+        .unwrap();
+    assert_eq!(e5, e1, "az országos entitás továbbra is egyértelmű");
+}
+
+/// Személyfajta: a semleges kód (XX) nem valódi ország, és az ország nélküli
+/// meglévő entitás nem fogad be országos sorf (fordítva sem).
+#[tokio::test]
+async fn approve_create_does_not_reuse_person_with_missing_or_neutral_country() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let _ar = ensure_country(&pool, "AR", "Argentina").await;
+    let xx = json!({"country_code": "XX", "gender": null, "age_group": null, "branch": null});
+    let empty = json!({"country_code": null, "gender": null, "age_group": null, "branch": null});
+    let ar = json!({"country_code": "AR", "gender": null, "age_group": null, "branch": null});
+
+    // Semleges XX: nem valódi ország, ezért két külön entitás.
+    let q1 = pending_review(
+        &pool,
+        source_id,
+        "player",
+        "pn-1",
+        "Névtelen Játékos",
+        xx.clone(),
+    )
+    .await;
+    let e1 = review::approve_create(&pool, q1, "cli", None)
+        .await
+        .unwrap();
+    let q2 = pending_review(&pool, source_id, "player", "pn-2", "Névtelen Játékos", xx).await;
+    let e2 = review::approve_create(&pool, q2, "cli", None)
+        .await
+        .unwrap();
+    assert_ne!(e1, e2, "a semleges kód nem ország → nincs újrahasznosítás");
+
+    // Ország nélküli sorok: sem egymással, sem országossal nem vonódnak össze.
+    let q3 = pending_review(
+        &pool,
+        source_id,
+        "manager",
+        "pm-1",
+        "Edző Mester",
+        empty.clone(),
+    )
+    .await;
+    let e3 = review::approve_create(&pool, q3, "cli", None)
+        .await
+        .unwrap();
+    let q4 = pending_review(&pool, source_id, "manager", "pm-2", "Edző Mester", empty).await;
+    let e4 = review::approve_create(&pool, q4, "cli", None)
+        .await
+        .unwrap();
+    assert_ne!(e3, e4, "ország nélküli entitás nem von össze két embert");
+    let q5 = pending_review(
+        &pool,
+        source_id,
+        "manager",
+        "pm-3",
+        "Edző Mester",
+        ar.clone(),
+    )
+    .await;
+    let e5 = review::approve_create(&pool, q5, "cli", None)
+        .await
+        .unwrap();
+    assert_ne!(e5, e3);
+    assert_ne!(e5, e4);
+
+    // Fordítva: ország nélküli meglévő entitás (e3) nem hasznosul AR sorfnál.
+    let q6 = pending_review(&pool, source_id, "manager", "pm-4", "Edző Mester", ar).await;
+    let e6 = review::approve_create(&pool, q6, "cli", None)
+        .await
+        .unwrap();
+    assert_eq!(
+        e6, e5,
+        "az AR sorf az AR entitást hasznosítja, nem a NULL-t"
+    );
+    let manager_entities: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM core.entity WHERE kind='manager' AND canonical_name='Edző Mester'",
+    )
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(manager_entities, 3, "két ország nélküli és egy AR entitás");
+}
+
 #[tokio::test]
 async fn approve_create_pending_batches_all_pending_rows() {
     let pool = test_pool().await;
@@ -627,4 +1015,218 @@ async fn approve_create_reuses_an_identical_existing_team() {
         .unwrap();
     assert_eq!(teams, 1, "nem jöhet létre második csapat");
     assert_eq!(ref_count(&pool, source_id, "v1t-dup").await, 1);
+}
+
+#[tokio::test]
+async fn resolve_derives_youth_age_group_from_the_team_name() {
+    // S266: a review-sor kontextusa a javasolt névből kapja a korosztályt,
+    // különben egy U17-es csapat senior flaggel kerülne a DB-be.
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let senior = IdentityContext {
+        country_code: Some("BH".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+
+    let queue_id = match resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "bh-u17",
+        "Bahrain U17",
+        &senior,
+    )
+    .await
+    .unwrap()
+    {
+        Resolution::NotFound { queue_id } => queue_id,
+        other => panic!("NotFound helyett: {other:?}"),
+    };
+
+    let context: serde_json::Value =
+        sqlx::query_scalar("SELECT context FROM identity.review_queue WHERE id=$1")
+            .bind(queue_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(context["age_group"], "youth", "a név U17 → youth");
+    assert_eq!(context["branch"], "youth", "a név U17 → youth branch");
+    assert_eq!(context["country_code"], "BH");
+}
+
+#[tokio::test]
+async fn approve_links_a_youth_team_when_only_the_name_carries_the_age() {
+    // S266: régi, senior kontextussal tárolt review-sor is kapcsolható a
+    // létező ifjúsági entitáshoz, mert a döntéskor a nevet is figyelembe vesszük.
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let bh = seed_country(&pool, "BH", "Bahrain").await;
+    let youth = seed_team(&pool, "Bahrain U17", Some(bh), "male", "youth", "youth").await;
+    let queue_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO identity.review_queue
+         (id, source_id, entity_kind, source_entity_id, candidate_entity_ids,
+          reason, proposed_name, context)
+         VALUES ($1,$2,'team','bh-u17-src',$3,'fuzzy_candidate','Bahrain U17',$4)",
+    )
+    .bind(queue_id)
+    .bind(source_id)
+    .bind(serde_json::json!([youth]))
+    .bind(json!({
+        "country_code": "BH",
+        "gender": "male",
+        "age_group": "senior",
+        "branch": "senior"
+    }))
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    review::approve(&pool, queue_id, youth, "cli", Some("ifjúsági entitás"))
+        .await
+        .unwrap();
+
+    assert_eq!(ref_count(&pool, source_id, "bh-u17-src").await, 1);
+    let status: String = sqlx::query_scalar("SELECT status FROM identity.review_queue WHERE id=$1")
+        .bind(queue_id)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(status, "approved");
+}
+
+// ---------------------------------------------------------------------------
+// S2xx: személyfajták országa az approve_create-ban
+// ---------------------------------------------------------------------------
+
+/// Ország-sor biztosítása (a teszt-adatbázisban nem minden kód létezik).
+async fn ensure_country(pool: &PgPool, code: &str, name: &str) -> Uuid {
+    sqlx::query(
+        "INSERT INTO core.country (id, code, name) VALUES ($1,$2,$3)
+         ON CONFLICT (code) DO NOTHING",
+    )
+    .bind(Uuid::now_v7())
+    .bind(code)
+    .bind(name)
+    .execute(pool)
+    .await
+    .unwrap();
+    sqlx::query_scalar("SELECT id FROM core.country WHERE code=$1")
+        .bind(code)
+        .fetch_one(pool)
+        .await
+        .unwrap()
+}
+
+async fn pending_person(
+    pool: &PgPool,
+    source_id: Uuid,
+    kind: &str,
+    ext: &str,
+    name: &str,
+    ctx: &IdentityContext,
+) -> Uuid {
+    match resolve(pool, source_id, "demo-synthetic", kind, ext, name, ctx)
+        .await
+        .unwrap()
+    {
+        Resolution::NotFound { queue_id } => queue_id,
+        other => panic!("NotFound helyett: {other:?}"),
+    }
+}
+
+/// A review-sor kontextusának országa a személy-entitásra kerül (korábban a
+/// csapat-only `ctx` miatt mindig NULL volt), az aliasban is kanonikus kóddal.
+#[tokio::test]
+async fn approve_create_sets_referee_country_from_review_context() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let sct = ensure_country(&pool, "GB-SCT", "Skócia").await;
+    let ctx = IdentityContext {
+        country_code: Some("GB-SCT".into()),
+        ..Default::default()
+    };
+    let queue_id = pending_person(
+        &pool,
+        source_id,
+        "referee",
+        "rev-ref-sct",
+        "Alistair Simmonds",
+        &ctx,
+    )
+    .await;
+
+    let entity_id = review::approve_create(&pool, queue_id, "cli", Some("bíró ország"))
+        .await
+        .unwrap();
+
+    let (kind, country): (String, Option<Uuid>) =
+        sqlx::query_as("SELECT kind, country_id FROM core.entity WHERE id=$1")
+            .bind(entity_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kind, "referee");
+    assert_eq!(
+        country,
+        Some(sct),
+        "a bíró országa a review-sor kontextusából jön"
+    );
+    let alias_country: Option<String> =
+        sqlx::query_scalar("SELECT country_code FROM identity.alias WHERE entity_id=$1")
+            .bind(entity_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(alias_country.as_deref(), Some("GB-SCT"));
+}
+
+/// A hazai nemzet hárombetűs kódja (`SCO`) a kanonikus `GB-SCT` alrégióra
+/// oldódik, a semleges `XX` viszont nem valódi ország: NULL marad.
+#[tokio::test]
+async fn approve_create_normalises_person_country_and_skips_neutral_code() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let sct = ensure_country(&pool, "GB-SCT", "Skócia").await;
+
+    let sco = IdentityContext {
+        country_code: Some("SCO".into()),
+        ..Default::default()
+    };
+    let q1 = pending_person(&pool, source_id, "player", "rev-sco", "Craig Spence", &sco).await;
+    let e1 = review::approve_create(&pool, q1, "cli", None)
+        .await
+        .unwrap();
+    let c1: Option<Uuid> = sqlx::query_scalar("SELECT country_id FROM core.entity WHERE id=$1")
+        .bind(e1)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(c1, Some(sct), "SCO -> GB-SCT");
+
+    let neutral = IdentityContext {
+        country_code: Some("XX".into()),
+        ..Default::default()
+    };
+    let q2 = pending_person(
+        &pool,
+        source_id,
+        "manager",
+        "rev-xx",
+        "Ross Donaldson",
+        &neutral,
+    )
+    .await;
+    let e2 = review::approve_create(&pool, q2, "cli", None)
+        .await
+        .unwrap();
+    let c2: Option<Uuid> = sqlx::query_scalar("SELECT country_id FROM core.entity WHERE id=$1")
+        .bind(e2)
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(c2, None, "a semleges kód nem ország");
 }

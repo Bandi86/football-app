@@ -1,7 +1,7 @@
 use chrono::{NaiveDate, TimeZone, Utc};
 use football_storage::repositories::competition::{
-    fetch_competition_detail, fetch_competition_standings, fetch_competition_teams,
-    fetch_competitions,
+    fetch_competition_detail, fetch_competition_players, fetch_competition_standings,
+    fetch_competition_teams, fetch_competitions,
 };
 use football_storage::repositories::day::{DayFilter, fetch_day};
 use football_storage::test_support::test_pool;
@@ -216,6 +216,16 @@ async fn standings_are_computed_from_played_matches() {
     assert_eq!(rows[2].name, "Győr");
     assert_eq!(rows[2].points, 1);
     assert_eq!(rows[2].goal_diff, -1);
+}
+
+#[tokio::test]
+async fn competition_players_query_is_valid() {
+    let pool = test_pool().await;
+    let seed = seed(&pool).await;
+    let rows = fetch_competition_players(&pool, seed.competition_id, 20)
+        .await
+        .expect("player stats query must compile and map rows");
+    assert!(rows.is_empty(), "teszt-adatban nincs játékosstatisztika");
 }
 
 #[tokio::test]

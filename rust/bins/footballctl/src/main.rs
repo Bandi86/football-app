@@ -3,7 +3,7 @@ use std::path::PathBuf;
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, NaiveDate, TimeZone, Utc};
-use clap::{Parser, Subcommand};
+use clap::{Parser, Subcommand, ValueEnum};
 #[cfg(feature = "obscura")]
 use football_domain::policy::Transport;
 use football_domain::trust::{ODDS_TOLERANCE_DEFAULT, OddsTrustState};
@@ -23,6 +23,7 @@ use football_storage::repositories::competition_merge;
 use football_storage::repositories::day::{DayFilter, fetch_day};
 use football_storage::repositories::identity as identity_repo;
 use football_storage::repositories::identity_merge;
+use football_storage::repositories::referee_merge;
 use football_storage::repositories::trust;
 use football_storage::repositories::worker as worker_repo;
 use football_verification::conflict::load_resolved_fields;
@@ -37,6 +38,7 @@ use tracing_subscriber::EnvFilter;
 use uuid::Uuid;
 
 mod competitions;
+mod incident_import;
 mod issues;
 mod match_insight_import;
 mod player_import;
@@ -44,6 +46,7 @@ mod prediction_fit;
 mod prediction_measure;
 mod referee_alias_seed;
 mod result_fill;
+mod round_label;
 mod rounds;
 mod season_stats_import;
 mod tipplap_replay;
@@ -159,6 +162,18 @@ enum DedupeAction {
         #[arg(long)]
         cross_competition: bool,
     },
+    /// S270: verseny-független, azonos napos csapatpár-jelöltek (dry-run, csak
+    /// jelzés). Fold/prefix/token alapon párosít, a különböző verseny-entitások
+    /// alatti sorokat is látja (pl. „Champions League” / „UEFA Champions League”),
+    /// és a fordított városnevet gyenge jelöltként adja vissza. **Nincs merge:**
+    /// a döntés a `dedupe variants` / `dedupe pair` / emberi review kezében van.
+    SameDay {
+        #[arg(long)]
+        date: NaiveDate,
+        /// Opcionális záró nap (tartomány).
+        #[arg(long)]
+        to: Option<NaiveDate>,
+    },
     /// Kézi, ellenőrzött pár merge: a megadott két meccs közül a `survivor`
     /// marad, a `duplicate` archiválva törlődik. Csak akkor használd, ha a
     /// pár valóban ugyanaz a fixture (pl. eltérő verseny-entitás miatt maradt ki).
@@ -193,6 +208,14 @@ enum DedupeAction {
         #[arg(long)]
         review_note: Option<String>,
     },
+}
+
+/// A `footballctl integrity-check` célzott ellenőrzései. Mindegyik ugyanazt
+/// a storage-függvényt hívja, mint a teljes `integrity` riport mutatója.
+#[derive(Clone, Copy, Debug, ValueEnum)]
+enum IntegrityCheck {
+    /// Aktív match-ref nem létező meccsre (active_match_refs_without_match).
+    MatchRefs,
 }
 
 #[derive(Subcommand)]
@@ -254,6 +277,20 @@ enum Command {
     },
     /// S211: hiányzó fordulószámok pótlása research obszervációkból.
     RoundsBackfill {
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+    },
+    /// Auditált kézi fordulócímke-revízió (forrás nélküli hiány esetén).
+    /// Alapból dry-run; csak akkor ír, ha a forrás más úton egyértelmű.
+    RoundLabel {
+        #[arg(long)]
+        date: chrono::NaiveDate,
+        #[arg(long)]
+        competition: String,
+        #[arg(long)]
+        round: String,
+        #[arg(long)]
+        reason: String,
         #[arg(long, default_value_t = false)]
         apply: bool,
     },
@@ -344,6 +381,12 @@ enum Command {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Gyors, célzott integritás-ellenőrzés a teljes riport nélkül.
+    /// Nem 0 értéknél exit 1.
+    IntegrityCheck {
+        #[arg(value_enum)]
+        check: IntegrityCheck,
+    },
     /// Saját Elo-számítás a lezárt meccsekből (fact.club_elo, own-elo).
     Elo {
         /// A pillanatkép dátuma (alap: ma).
@@ -385,6 +428,16 @@ enum Command {
     /// Research meccs-insight szekciók importja a már tárolt JSON-ekből,
     /// hálózat nélkül. Alapból dry-run; auditált upsert.
     MatchInsightImport {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        #[arg(long)]
+        apply: bool,
+    },
+    /// S276: research események offline visszatöltése a helyi JSON-ekből.
+    /// Alapból dry-run; apply-val auditált, forrásonkénti teljes csere.
+    IncidentImport {
         #[arg(long)]
         from: NaiveDate,
         #[arg(long)]
@@ -574,6 +627,15 @@ enum IdentityAction {
         /// (őszinte hiány; alapból az ilyen sorok pending maradnak).
         #[arg(long)]
         allow_unknown_country: bool,
+        /// Csak ezzel az okkal rendelkező sorok (pl. no_exact_match).
+        #[arg(long)]
+        reason: Option<String>,
+        /// Csak ezzel az entitás-fajtával rendelkező sorok (team/referee).
+        #[arg(long)]
+        entity_kind: Option<String>,
+        /// Csak a fájlban felsorolt review-queue ID-k (egy sor egy UUID).
+        #[arg(long)]
+        ids_file: Option<std::path::PathBuf>,
     },
     Reject {
         id: Uuid,
@@ -620,6 +682,23 @@ enum IdentityAction {
         /// S26e: alias-variáns merge (eltérő nevek). A bizonyíték-szöveg
         /// kötelező (pl. „v1 team_aliases: 'Man City' -> 'Manchester City'”);
         /// az áldozat neve reviewed aliasként rögzítődik a túlélőn.
+        #[arg(long)]
+        via_alias: Option<String>,
+    },
+    /// Játékvezető-entitás összevonása a túlélőbe (alapból dry-run).
+    MergeReferee {
+        /// Az összevonandó (áldozat) entitás.
+        #[arg(long)]
+        from: Uuid,
+        /// A túlélő entitás.
+        #[arg(long)]
+        to: Uuid,
+        #[arg(long, default_value = "referee entitás-merge")]
+        note: String,
+        #[arg(long)]
+        apply: bool,
+        /// Eltérő nevű (azonos személyű) entitásnál kötelező bizonyíték
+        /// (pl. webes ellenőrzés); az áldozat neve reviewed alias lesz.
         #[arg(long)]
         via_alias: Option<String>,
     },
@@ -839,6 +918,22 @@ async fn main() -> Result<()> {
             calibrate,
         } => {
             prediction_fit::run(&pool, date, as_of, apply, fit_rho, calibrate).await?;
+        }
+        Command::RoundLabel {
+            date,
+            competition,
+            round,
+            reason,
+            apply,
+        } => {
+            let report =
+                round_label::run(&pool, date, &competition, &round, &reason, apply).await?;
+            println!(
+                "round-label {date} / {competition} -> {round}: {} jelölt / {} írt{}",
+                report.candidates,
+                report.updated,
+                if report.applied { "" } else { " (dry-run)" }
+            );
         }
         Command::RoundsBackfill { apply } => {
             rounds::run(&pool, apply).await?;
@@ -1072,6 +1167,54 @@ async fn main() -> Result<()> {
                         } else {
                             " (dry-run — --apply a végrehajtáshoz)"
                         }
+                    );
+                }
+            }
+            DedupeAction::SameDay { date, to } => {
+                let end = to.unwrap_or(date);
+                let groups =
+                    football_storage::repositories::dedupe::same_day_pair_groups(&pool, date, end)
+                        .await?;
+                if groups.is_empty() {
+                    println!(
+                        "nincs verseny-független azonos-napos csapatpár-jelölt: {date} – {end}"
+                    );
+                } else {
+                    use football_storage::repositories::dedupe::PairConfidence;
+                    let mut strong = 0usize;
+                    let mut weak = 0usize;
+                    for group in &groups {
+                        match group.confidence {
+                            PairConfidence::Strong => strong += 1,
+                            PairConfidence::Weak => weak += 1,
+                        }
+                        println!(
+                            "csoport same-day|{}|{}|{}",
+                            match group.confidence {
+                                PairConfidence::Strong => "erős",
+                                PairConfidence::Weak => "gyenge",
+                            },
+                            group.day,
+                            group.key
+                        );
+                        for m in &group.matches {
+                            println!(
+                                "  sor: {} [{}] {} {}–{} (prov={}, result={})",
+                                m.match_id,
+                                m.competition_name,
+                                m.kickoff_at,
+                                m.home_name,
+                                m.away_name,
+                                m.provenance_count,
+                                m.has_result
+                            );
+                        }
+                    }
+                    println!(
+                        "jelölt-csoportok: {} (erős {}, gyenge {}), merge: 0 — csak jelzés, nincs --apply",
+                        groups.len(),
+                        strong,
+                        weak
                     );
                 }
             }
@@ -1495,6 +1638,18 @@ async fn main() -> Result<()> {
                 );
             }
         }
+        Command::IntegrityCheck { check } => match check {
+            IntegrityCheck::MatchRefs => {
+                let n = football_storage::repositories::integrity::active_match_refs_without_match(
+                    &pool,
+                )
+                .await?;
+                println!("aktív match-ref meccs nélkül: {n}");
+                if n != 0 {
+                    anyhow::bail!("integritás: {n} aktív match-ref nem létező meccsre mutat");
+                }
+            }
+        },
         Command::Integrity { from, to, json } => {
             let r = football_storage::repositories::integrity::report(&pool, from, to).await?;
             if json {
@@ -1511,6 +1666,12 @@ async fn main() -> Result<()> {
                     r.stale_scheduled_without_result
                 );
                 println!("lezárt, eredmény nélkül: {}", r.missing_finished_result);
+                let held_gap: i64 = sqlx::query_scalar(
+                    "SELECT count(*) FROM ops.editorial_hold WHERE reason='S317_unresolved_result'",
+                )
+                .fetch_one(&pool)
+                .await?;
+                println!("eredményhiány miatt visszatartva: {held_gap}");
                 println!(
                     "azonos csapatpár azonos pillanatban: {}",
                     r.same_pair_same_instant_groups
@@ -1521,6 +1682,10 @@ async fn main() -> Result<()> {
                 );
                 println!("árva provenance: {}", r.orphan_provenance);
                 println!("aktív ref összevont entitásra: {}", r.active_refs_to_merged);
+                println!(
+                    "aktív match-ref meccs nélkül: {}",
+                    r.active_match_refs_without_match
+                );
                 println!("függő review: {}", r.pending_reviews);
                 println!("withheld gate: {}", r.withheld_gates);
                 println!("failed job: {}", r.failed_jobs);
@@ -1745,6 +1910,28 @@ async fn main() -> Result<()> {
                 "match-insight {from}..{to}: {} fájl / {} meccs / {} írt sor{}",
                 report.files,
                 report.matches,
+                report.written,
+                if report.applied { "" } else { " (dry-run)" }
+            );
+            for skip in report.skipped.iter().take(10) {
+                println!("  kihagyva: {skip}");
+            }
+        }
+        Command::IncidentImport { from, to, apply } => {
+            let api_dir = PathBuf::from(std::env::var("FOOTBALL_RESEARCH_API_DIR").unwrap_or_else(
+                |_| {
+                    format!(
+                        "{}/Library/Application Support/FootballResearch/api/v1",
+                        std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
+                    )
+                },
+            ));
+            let report = incident_import::run(&pool, &api_dir, from, to, apply).await?;
+            println!(
+                "incident-import {from}..{to}: {} fájl / {} meccs / {} esemény / {} írt{}",
+                report.files,
+                report.matches,
+                report.incidents,
                 report.written,
                 if report.applied { "" } else { " (dry-run)" }
             );
@@ -2688,6 +2875,63 @@ async fn identity_command(pool: &sqlx::PgPool, action: IdentityAction) -> Result
                 report.duplicate_matches
             );
         }
+        IdentityAction::MergeReferee {
+            from,
+            to,
+            note,
+            apply,
+            via_alias,
+        } => {
+            let preview =
+                referee_merge::referee_merge_preview(pool, to, from, via_alias.as_deref()).await?;
+            if preview.already_merged {
+                println!(
+                    "a beolvadó referee már a túlélőbe van merge-elve: {from} → {to} (nincs írás)"
+                );
+                return Ok(());
+            }
+            println!(
+                "merge: {} ← {} | meccsek: {} | alias: {} (ütköző: {}) | ref: {} | új alias: {} | ország: {} ← {} | bizonyíték kell: {}",
+                preview.survivor_name,
+                preview.duplicate_name,
+                preview.matches_moved,
+                preview.aliases,
+                preview.aliases_conflict,
+                preview.refs,
+                if preview.alias_to_create {
+                    "igen"
+                } else {
+                    "nem"
+                },
+                preview.survivor_country_code.as_deref().unwrap_or("-"),
+                preview.duplicate_country_code.as_deref().unwrap_or("-"),
+                if preview.alias_evidence_required {
+                    "igen"
+                } else {
+                    "nem"
+                }
+            );
+            if !apply {
+                println!("dry-run: nincs írás (--apply a merge-hez)");
+                return Ok(());
+            }
+            match referee_merge::merge_referee(pool, to, from, &note, via_alias.as_deref()).await? {
+                referee_merge::RefereeMergeOutcome::AlreadyMerged => {
+                    println!("a beolvadó referee már a túlélőbe van merge-elve (nincs írás)");
+                }
+                referee_merge::RefereeMergeOutcome::Merged(report) => {
+                    println!(
+                        "referee merge kész: meccsek {} | alias {} (eldobva {}) | új alias: {} | ref {} | archívum: {}",
+                        report.matches_moved,
+                        report.aliases_moved,
+                        report.aliases_dropped,
+                        if report.alias_created { "igen" } else { "nem" },
+                        report.refs_moved,
+                        report.archive_id
+                    );
+                }
+            }
+        }
         IdentityAction::MergeCompetition {
             from,
             into,
@@ -2822,11 +3066,36 @@ async fn identity_command(pool: &sqlx::PgPool, action: IdentityAction) -> Result
         }
         IdentityAction::ApproveCreateAll {
             allow_unknown_country,
+            reason,
+            entity_kind,
+            ids_file,
         } => {
+            let ids: Option<Vec<Uuid>> = match ids_file {
+                Some(path) => {
+                    let raw = std::fs::read_to_string(&path)?;
+                    let mut out = Vec::new();
+                    for line in raw.lines() {
+                        let line = line.trim();
+                        if line.is_empty() {
+                            continue;
+                        }
+                        out.push(Uuid::parse_str(line).map_err(|_| {
+                            anyhow::anyhow!("érvénytelen review-queue UUID a fájlban: {line}")
+                        })?);
+                    }
+                    Some(out)
+                }
+                None => None,
+            };
             let (approved, failed) = football_identity::review::approve_create_pending_with(
                 pool,
                 "cli",
                 allow_unknown_country,
+                football_identity::review::ApproveCreateFilters {
+                    reason: reason.as_deref(),
+                    entity_kind: entity_kind.as_deref(),
+                    ids: ids.as_deref(),
+                },
             )
             .await?;
             println!(

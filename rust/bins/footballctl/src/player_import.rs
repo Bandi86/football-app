@@ -28,11 +28,18 @@ pub struct ImportReport {
 }
 
 /// `root` a research `api/v1` könyvtár (FOOTBALL_RESEARCH_API_DIR).
-fn detail_dir(root: &Path, date: NaiveDate) -> PathBuf {
-    root.join("matches")
-        .join(format!("{:04}", date.year()))
-        .join(format!("{:02}", date.month()))
-        .join(format!("{:02}", date.day()))
+fn detail_dirs(root: &Path, date: NaiveDate) -> Vec<PathBuf> {
+    let y = format!("{:04}", date.year());
+    let m = format!("{:02}", date.month());
+    let d = format!("{:02}", date.day());
+    // Régi FotMob-layout: <api>/matches/YYYY/MM/DD/*_fm.json
+    let mut dirs = vec![root.join("matches").join(&y).join(&m).join(&d)];
+    // Új research-layout: <base>/YYYY/MM/DD/raw/details/{espn,fm}-*.json
+    // (a CLI az <base>/api/v1 útvonalat kapja, ezért két szinttel feljebb).
+    if let Some(base) = root.parent().and_then(|p| p.parent()) {
+        dirs.push(base.join(&y).join(&m).join(&d).join("raw").join("details"));
+    }
+    dirs
 }
 
 async fn resolve_player(
@@ -101,6 +108,7 @@ struct LineupImport<'a> {
     team_id: Uuid,
     side: &'a str,
     role: &'a str,
+    source_prefix: &'a str,
     captured_at: chrono::DateTime<chrono::Utc>,
     date: NaiveDate,
     apply: bool,
@@ -115,6 +123,7 @@ async fn import_lineup(ctx: LineupImport<'_>, players: &[LineupPlayer]) -> Resul
         team_id,
         side,
         role,
+        source_prefix,
         captured_at,
         date,
         apply,
@@ -129,7 +138,7 @@ async fn import_lineup(ctx: LineupImport<'_>, players: &[LineupPlayer]) -> Resul
         let Some(name) = player.name.as_deref().filter(|n| !n.trim().is_empty()) else {
             continue;
         };
-        let source_player_id = format!("fm:{}", player.id);
+        let source_player_id = format!("{source_prefix}:{}", player.id);
         let entity_id = resolve_player(
             pool,
             source_id,
@@ -218,19 +227,19 @@ pub async fn run(
     };
     let mut date = from;
     loop {
-        let dir = detail_dir(research_root, date);
-        let mut files: Vec<PathBuf> = std::fs::read_dir(&dir)
-            .into_iter()
-            .flatten()
+        let mut files: Vec<PathBuf> = detail_dirs(research_root, date)
+            .iter()
+            .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten())
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|p| {
                 p.extension().and_then(|e| e.to_str()) == Some("json")
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.contains("_fm"))
+                    && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
+                        n.contains("_fm") || n.starts_with("fm-") || n.starts_with("espn-")
+                    })
             })
             .collect();
         files.sort();
+        files.dedup();
         if files.is_empty() {
             report
                 .skipped
@@ -284,6 +293,7 @@ pub async fn run(
                 .and_then(|m| m.generated_at)
                 .unwrap_or_else(chrono::Utc::now);
             report.matches += 1;
+            let source_prefix = detail.source_prefix.as_deref().unwrap_or("fm");
 
             if let Some(lineups) = &detail.lineups {
                 if let Some(home) = &lineups.home {
@@ -295,6 +305,7 @@ pub async fn run(
                             team_id: home_team_id,
                             side: "home",
                             role: "starter",
+                            source_prefix,
                             captured_at,
                             date,
                             apply,
@@ -311,6 +322,7 @@ pub async fn run(
                             team_id: home_team_id,
                             side: "home",
                             role: "sub",
+                            source_prefix,
                             captured_at,
                             date,
                             apply,
@@ -329,6 +341,7 @@ pub async fn run(
                             team_id: away_team_id,
                             side: "away",
                             role: "starter",
+                            source_prefix,
                             captured_at,
                             date,
                             apply,
@@ -345,6 +358,7 @@ pub async fn run(
                             team_id: away_team_id,
                             side: "away",
                             role: "sub",
+                            source_prefix,
                             captured_at,
                             date,
                             apply,
@@ -352,6 +366,49 @@ pub async fn run(
                         },
                         &away.substitutes,
                     )
+                    .await?;
+                }
+            }
+
+            if let Some(ts) = &detail.team_stats {
+                report.stat_rows += 1;
+                if apply {
+                    sqlx::query(
+                        "INSERT INTO fact.match_stats
+                           (match_id, source_id, captured_at,
+                            home_shots, away_shots, home_shots_on_target, away_shots_on_target,
+                            home_corners, away_corners, home_yellow, away_yellow,
+                            home_red, away_red, home_fouls, away_fouls, home_xg, away_xg)
+                         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+                         ON CONFLICT (match_id, source_id) DO UPDATE SET
+                           captured_at=EXCLUDED.captured_at,
+                           home_shots=EXCLUDED.home_shots, away_shots=EXCLUDED.away_shots,
+                           home_shots_on_target=EXCLUDED.home_shots_on_target,
+                           away_shots_on_target=EXCLUDED.away_shots_on_target,
+                           home_corners=EXCLUDED.home_corners, away_corners=EXCLUDED.away_corners,
+                           home_yellow=EXCLUDED.home_yellow, away_yellow=EXCLUDED.away_yellow,
+                           home_red=EXCLUDED.home_red, away_red=EXCLUDED.away_red,
+                           home_fouls=EXCLUDED.home_fouls, away_fouls=EXCLUDED.away_fouls,
+                           home_xg=EXCLUDED.home_xg, away_xg=EXCLUDED.away_xg",
+                    )
+                    .bind(match_id)
+                    .bind(source_id)
+                    .bind(captured_at)
+                    .bind(ts.home.shots.map(|v| v as i32))
+                    .bind(ts.away.shots.map(|v| v as i32))
+                    .bind(ts.home.shots_on_target.map(|v| v as i32))
+                    .bind(ts.away.shots_on_target.map(|v| v as i32))
+                    .bind(ts.home.corners.map(|v| v as i32))
+                    .bind(ts.away.corners.map(|v| v as i32))
+                    .bind(ts.home.yellow.map(|v| v as i32))
+                    .bind(ts.away.yellow.map(|v| v as i32))
+                    .bind(ts.home.red.map(|v| v as i32))
+                    .bind(ts.away.red.map(|v| v as i32))
+                    .bind(ts.home.fouls.map(|v| v as i32))
+                    .bind(ts.away.fouls.map(|v| v as i32))
+                    .bind(ts.home.xg)
+                    .bind(ts.away.xg)
+                    .execute(pool)
                     .await?;
                 }
             }
@@ -378,7 +435,7 @@ pub async fn run(
                     None
                 };
                 let Some(side) = side else { continue };
-                let source_player_id = format!("fm:{}", stat.player_id);
+                let source_player_id = format!("{source_prefix}:{}", stat.player_id);
                 let entity_id = resolve_player(
                     pool,
                     source_id,
@@ -440,7 +497,7 @@ pub async fn run(
                 if player_id <= 0 {
                     continue;
                 }
-                let source_player_id = format!("fm:{player_id}");
+                let source_player_id = format!("{source_prefix}:{player_id}");
                 let entity_id = resolve_player(
                     pool,
                     source_id,

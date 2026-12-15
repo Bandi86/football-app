@@ -72,7 +72,7 @@ pub async fn teams(
     Query(query): Query<TeamsQuery>,
 ) -> Result<Json<Vec<TeamListRow>>, AppError> {
     authorize(&headers, Scope::Read, &state.read_token, &state.ops_token)?;
-    let date = query.date.unwrap_or_else(|| Utc::now().date_naive());
+    let date = query.date.unwrap_or_else(crate::routes::today_budapest);
     let rows = fetch_teams(
         &state.pool,
         query.query.as_deref().unwrap_or(""),
@@ -115,7 +115,7 @@ pub async fn team_detail(
     authorize(&headers, Scope::Read, &state.read_token, &state.ops_token)?;
     let team_id =
         Uuid::parse_str(&id).map_err(|_| AppError::bad_request("Érvénytelen csapat-azonosító."))?;
-    let date = query.date.unwrap_or_else(|| Utc::now().date_naive());
+    let date = query.date.unwrap_or_else(crate::routes::today_budapest);
     let window = query.window.unwrap_or(30).clamp(0, MAX_WINDOW);
 
     let detail = fetch_team_detail(&state.pool, team_id, date, TIMEZONE, window)

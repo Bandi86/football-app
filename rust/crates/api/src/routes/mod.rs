@@ -24,3 +24,17 @@ pub mod summary;
 pub mod team;
 pub mod verification;
 pub mod weather;
+
+/// A budapesti naptári „ma" (a nap-végponttal egyező naphatár).
+pub(crate) fn today_budapest() -> chrono::NaiveDate {
+    chrono::Utc::now()
+        .with_timezone(&chrono_tz::Europe::Budapest)
+        .date_naive()
+}
+
+/// A modell/kitti-bot lekérdezés belső hibáját naplózza, a kliensnek
+/// általános magyar üzenetet ad (nem szivárogtat SQL/részletet).
+pub(crate) fn model_internal(error: impl std::fmt::Display) -> crate::error::AppError {
+    tracing::error!(error=%error, "modell/kitti-bot lekérdezés");
+    crate::error::AppError::internal("A kért adat lekérdezése sikertelen.")
+}

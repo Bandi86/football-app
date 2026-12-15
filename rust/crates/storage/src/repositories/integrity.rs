@@ -43,6 +43,9 @@ pub struct IntegrityReport {
     pub orphan_provenance: i64,
     /// Aktív forrás-ref olyan entitásra, amelyet összevontak.
     pub active_refs_to_merged: i64,
+    /// Aktív match-ref olyan meccsre, amely nem létezik (törölt vagy sosem
+    /// létrejött sor). A merge törlése ezt zárja le; ha mégis >0, lógó híd van.
+    pub active_match_refs_without_match: i64,
     /// Függő identitás-review (blokkolhatja az új megfigyeléseket).
     pub pending_reviews: i64,
     /// Withheld publish gate ( valódi adathiány vagy konfliktus).
@@ -55,13 +58,15 @@ pub struct IntegrityReport {
 
 impl IntegrityReport {
     /// A kemény integritási hibák: duplikátum, árva bizonyíték, összevont
-    /// entitásra mutató aktív ref. Ezek >0 esetén a napi riport FAIL.
+    /// entitásra mutató aktív ref, illetve meccs nélküli aktív match-ref.
+    /// Ezek >0 esetén a napi riport FAIL.
     pub fn has_hard_failures(&self) -> bool {
         self.duplicate_kickoff_groups > 0
             || self.duplicate_fixture_groups > 0
             || self.unresolved_duplicate_fixture_groups > 0
             || self.orphan_provenance > 0
             || self.active_refs_to_merged > 0
+            || self.active_match_refs_without_match > 0
     }
 
     /// Adathiány: a forrás nem zárt le lejárt meccseket. Jelzés, nem kemény
@@ -69,6 +74,22 @@ impl IntegrityReport {
     pub fn has_data_gaps(&self) -> bool {
         self.stale_scheduled_without_result > 0 || self.missing_finished_result > 0
     }
+}
+
+/// Aktív match-ref, amely nem létező meccsre mutat. Ugyanezt a kódot hívja a
+/// teljes riport (`active_match_refs_without_match` mutató) és a célzott
+/// `footballctl integrity-check match-refs` parancs, hogy a napi kapu ne
+/// másolt SQL-t futtasson.
+pub async fn active_match_refs_without_match(pool: &PgPool) -> Result<i64> {
+    sqlx::query_scalar(
+        "SELECT count(*) FROM identity.source_entity_ref r
+          WHERE r.entity_kind='match'
+            AND r.status='active'
+            AND NOT EXISTS (SELECT 1 FROM core.match m WHERE m.id=r.entity_id)",
+    )
+    .fetch_one(pool)
+    .await
+    .context("meccs nélküli aktív match-refek számlálása")
 }
 
 /// Read-only integritás-pillanatkép. A dátum-szűrés csak a duplikátum-
@@ -79,187 +100,247 @@ pub async fn report(
     from: Option<NaiveDate>,
     to: Option<NaiveDate>,
 ) -> Result<IntegrityReport> {
-    let dup_kickoff: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (
-            SELECT 1 FROM core.match
-             WHERE status <> 'canceled'
-              AND ($1::date IS NULL OR kickoff_at::date >= $1)
-               AND ($2::date IS NULL OR kickoff_at::date <= $2)
-             GROUP BY competition_id, season_id,
-                      LEAST(home_team_id, away_team_id),
-                      GREATEST(home_team_id, away_team_id), kickoff_at
-            HAVING count(*) > 1
-         ) x",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_one(pool)
-    .await
-    .context("pontos kickoff duplikátumok számlálása")?;
+    report_with_same_day(pool, from, to, true).await
+}
 
-    let dup_fixture: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (
-            SELECT 1 FROM core.match
-             WHERE status <> 'canceled'
-              AND ($1::date IS NULL OR kickoff_at::date >= $1)
-               AND ($2::date IS NULL OR kickoff_at::date <= $2)
-             GROUP BY competition_id, season_id,
-                      LEAST(home_team_id, away_team_id),
-                      GREATEST(home_team_id, away_team_id), kickoff_at::date
-            HAVING count(*) > 1
-         ) x",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_one(pool)
-    .await
-    .context("fixture duplikátumok számlálása")?;
+/// Gyors riport az ops státuszhoz: a kemény/adathiány mutatókat és az
+/// ops-számlálókat számolja, de a két teljes történeti review-keresést
+/// (`same_pair_same_instant_groups`, `same_pair_same_day_groups`) NEM
+/// futtatja (0 marad). A kemény verdiktet ez nem érinti, mert az a
+/// `has_hard_failures` mezőkből jön, amelyek mind ki vannak számolva.
+pub async fn report_fast(
+    pool: &PgPool,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+) -> Result<IntegrityReport> {
+    report_with_same_day(pool, from, to, false).await
+}
 
-    // S215/S229: cross-source duplikátum — azonos kanonikus csapatpár, azonos UTC
-    // nap, több verseny — S215 placeholder, S229 két exact sor. Ez a
-    // paraguayi eset: a FotMob date_only sora és az ESPN pontos sora külön
-    // kanonikus meccsként jelent meg. ID-alapú, tehát nem fuzzy név-egyezés.
-    let unresolved_duplicates: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (
-             SELECT 1 FROM core.match
-              WHERE status <> 'canceled'
-                AND ($1::date IS NULL OR kickoff_at::date >= $1)
-                AND ($2::date IS NULL OR kickoff_at::date <= $2)
-              GROUP BY LEAST(home_team_id, away_team_id),
-                       GREATEST(home_team_id, away_team_id), kickoff_at::date
-             HAVING count(*) > 1
-                AND count(DISTINCT competition_id) > 1
-          ) x",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_one(pool)
-    .await
-    .context("feloldatlan cross-source duplikátumok számlálása")?;
-
-    // S215: lejárt, de még mindig `scheduled` meccs eredmény nélkül. A riport
-    // csak jelzi — a hiányzó eredményt nem pótoljuk, nem találunk ki adatot.
-    let stale_scheduled: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.match m
-          WHERE m.status = 'scheduled'
-            AND m.kickoff_at < now() - interval '3 hours'
-            AND ($1::date IS NULL OR m.kickoff_at::date >= $1)
-            AND ($2::date IS NULL OR m.kickoff_at::date <= $2)
-            AND NOT EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id)",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_one(pool)
-    .await
-    .context("lejárt, eredmény nélküli meccsek számlálása")?;
-
-    // A státusz-lista a `MatchStatus::requires_result()` tükre: az `abandoned`
-    // és a többi nem-eredményes terminális státusz szándékosan kimarad, mert
-    // azoknál a hiányzó eredmény nem hiba (S230).
-    let missing_finished: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM core.match m
-          WHERE m.status IN ('finished','awarded')
-            AND NOT EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id)",
-    )
-    .fetch_one(pool)
-    .await
-    .context("lezárt, eredmény nélküli meccsek számlálása")?;
-
-    let orphan_prov: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM fact.provenance p
-          WHERE p.subject_kind='match'
-            AND NOT EXISTS (SELECT 1 FROM core.match m WHERE m.id=p.subject_id)",
-    )
-    .fetch_one(pool)
-    .await
-    .context("árva provenance számlálása")?;
-
-    let merged_refs: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM identity.source_entity_ref r
-          JOIN core.entity e ON e.id=r.entity_id
-          WHERE r.status='active' AND e.merged_into_id IS NOT NULL",
-    )
-    .fetch_one(pool)
-    .await
-    .context("összevont entitásra mutató aktív refek számlálása")?;
-
-    let pending: i64 =
+async fn report_with_same_day(
+    pool: &PgPool,
+    from: Option<NaiveDate>,
+    to: Option<NaiveDate>,
+    include_same_day: bool,
+) -> Result<IntegrityReport> {
+    // A független lekérdezések párhuzamosan futnak: az ops státusz így a
+    // leglassabb (orphan provenance) lekérdezés idejéig tart, nem a sum-ig.
+    let dup_kickoff_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM (
+                SELECT 1 FROM core.match
+                 WHERE status <> 'canceled'
+                  AND ($1::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                   AND ($2::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date <= $2)
+                 GROUP BY competition_id, season_id,
+                          LEAST(home_team_id, away_team_id),
+                          GREATEST(home_team_id, away_team_id), kickoff_at
+                HAVING count(*) > 1
+             ) x",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_one(pool)
+        .await
+        .context("pontos kickoff duplikátumok számlálása")
+    };
+    let dup_fixture_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM (
+                SELECT 1 FROM core.match
+                 WHERE status <> 'canceled'
+                  AND ($1::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                   AND ($2::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date <= $2)
+                 GROUP BY competition_id, season_id,
+                          LEAST(home_team_id, away_team_id),
+                          GREATEST(home_team_id, away_team_id), (kickoff_at AT TIME ZONE 'UTC')::date
+                HAVING count(*) > 1
+             ) x",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_one(pool)
+        .await
+        .context("fixture duplikátumok számlálása")
+    };
+    let unresolved_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM (
+                 SELECT 1 FROM core.match
+                  WHERE status <> 'canceled'
+                    AND ($1::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                    AND ($2::date IS NULL OR (kickoff_at AT TIME ZONE 'UTC')::date <= $2)
+                  GROUP BY LEAST(home_team_id, away_team_id),
+                           GREATEST(home_team_id, away_team_id), (kickoff_at AT TIME ZONE 'UTC')::date
+                 HAVING count(*) > 1
+                    AND count(DISTINCT competition_id) > 1
+              ) x",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_one(pool)
+        .await
+        .context("feloldatlan cross-source duplikátumok számlálása")
+    };
+    let stale_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM core.match m
+              WHERE m.status = 'scheduled'
+                AND m.kickoff_at < now() - interval '3 hours'
+                AND ($1::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                AND ($2::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date <= $2)
+                AND NOT EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id)
+                AND NOT EXISTS (SELECT 1 FROM ops.editorial_hold h
+                                 WHERE h.match_id = m.id AND h.reason = 'S317_unresolved_result')",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_one(pool)
+        .await
+        .context("lejárt, eredmény nélküli meccsek számlálása")
+    };
+    let missing_finished_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM core.match m
+              WHERE m.status IN ('finished','awarded')
+                AND NOT EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id)
+                AND NOT EXISTS (SELECT 1 FROM ops.editorial_hold h
+                                 WHERE h.match_id = m.id AND h.reason = 'S317_unresolved_result')",
+        )
+        .fetch_one(pool)
+        .await
+        .context("lezárt, eredmény nélküli meccsek számlálása")
+    };
+    let orphan_provenance_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM fact.provenance p
+              WHERE p.subject_kind='match'
+                AND NOT EXISTS (SELECT 1 FROM core.match m WHERE m.id=p.subject_id)",
+        )
+        .fetch_one(pool)
+        .await
+        .context("árva provenance számlálása")
+    };
+    let merged_refs_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM identity.source_entity_ref r
+              JOIN core.entity e ON e.id=r.entity_id
+              WHERE r.status='active' AND e.merged_into_id IS NOT NULL",
+        )
+        .fetch_one(pool)
+        .await
+        .context("összevont entitásra mutató aktív refek számlálása")
+    };
+    let orphan_match_refs_f = async {
+        active_match_refs_without_match(pool)
+            .await
+            .context("meccs nélküli aktív match-refek")
+    };
+    let pending_f = async {
         sqlx::query_scalar("SELECT count(*) FROM identity.review_queue WHERE status='pending'")
             .fetch_one(pool)
-            .await?;
-
-    let withheld: i64 =
+            .await
+            .context("függő review-k számlálása")
+    };
+    let withheld_f = async {
         sqlx::query_scalar("SELECT count(*) FROM ops.publish_gate WHERE state='withheld'")
             .fetch_one(pool)
-            .await?;
-
-    let failed: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM ops.job
-          WHERE status='failed'
-            AND ($1::date IS NULL OR time_window >= $1::text)
-            AND ($2::date IS NULL OR time_window <= $2::text)",
-    )
-    .bind(from.map(|d| d.to_string()))
-    .bind(to.map(|d| d.to_string()))
-    .fetch_one(pool)
-    .await?;
-
-    let open_breakers: i64 =
+            .await
+            .context("withheld gate-ek számlálása")
+    };
+    let failed_f = async {
+        sqlx::query_scalar(
+            "SELECT count(*) FROM ops.job
+              WHERE status='failed'
+                AND ($1::date IS NULL OR time_window >= $1::text)
+                AND ($2::date IS NULL OR time_window <= $2::text)",
+        )
+        .bind(from.map(|d| d.to_string()))
+        .bind(to.map(|d| d.to_string()))
+        .fetch_one(pool)
+        .await
+        .context("failed job-ok számlálása")
+    };
+    let open_breakers_f = async {
         sqlx::query_scalar("SELECT count(*) FROM ops.breaker_state WHERE state <> 'closed'")
             .fetch_one(pool)
-            .await?;
+            .await
+            .context("nyitott breakerek számlálása")
+    };
+    let same_instant_f = async {
+        if !include_same_day {
+            return Ok::<i64, anyhow::Error>(0);
+        }
+        sqlx::query_scalar(
+            "SELECT count(*) FROM (
+                SELECT 1
+                  FROM core.match m
+                  JOIN core.team ht ON ht.id = m.home_team_id
+                  JOIN core.entity he ON he.id = ht.entity_id
+                  JOIN core.team at ON at.id = m.away_team_id
+                  JOIN core.entity ae ON ae.id = at.entity_id
+                 WHERE m.status <> 'canceled'
+                   AND ($1::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date >= $1)
+                   AND ($2::date IS NULL OR (m.kickoff_at AT TIME ZONE 'UTC')::date <= $2)
+                 GROUP BY identity.fold_name(he.canonical_name),
+                          identity.fold_name(ae.canonical_name),
+                          m.kickoff_at
+                HAVING count(*) > 1
+             ) x",
+        )
+        .bind(from)
+        .bind(to)
+        .fetch_one(pool)
+        .await
+        .context("azonos csapatpár azonos pillanatban duplikátumok számlálása")
+    };
+    let same_day_f = async {
+        if !include_same_day {
+            return Ok::<i64, anyhow::Error>(0);
+        }
+        crate::repositories::dedupe::same_day_pair_group_count(
+            pool,
+            from.unwrap_or_else(|| {
+                chrono::NaiveDate::from_ymd_opt(1900, 1, 1).expect("érvényes alsó dátum")
+            }),
+            to.unwrap_or_else(|| {
+                chrono::NaiveDate::from_ymd_opt(2100, 12, 31).expect("érvényes felső dátum")
+            }),
+        )
+        .await
+        .context("azonos csapatpár azonos napon jelzések számlálása")
+    };
 
-    // S97: cross-source névváltozat duplikátum — a két sor külön csapat-entitást
-    // használ (ezért az id-alapú kulcs nem látja), de a foldolt nevek és a nap
-    // ugyanaz. Egy klub egy napon egyszer játszhat, ezért ez review-jelzés.
-    let same_pair_same_day: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (
-            SELECT 1
-              FROM core.match m
-              JOIN core.team ht ON ht.id = m.home_team_id
-              JOIN core.entity he ON he.id = ht.entity_id
-              JOIN core.team at ON at.id = m.away_team_id
-              JOIN core.entity ae ON ae.id = at.entity_id
-             WHERE m.status <> 'canceled'
-               AND ($1::date IS NULL OR m.kickoff_at::date >= $1)
-               AND ($2::date IS NULL OR m.kickoff_at::date <= $2)
-             GROUP BY identity.fold_name(he.canonical_name),
-                      identity.fold_name(ae.canonical_name),
-                      m.kickoff_at::date
-            HAVING count(*) > 1
-         ) x",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_one(pool)
-    .await
-    .context("azonos csapatpár azonos napon duplikátumok számlálása")?;
-
-    // S97: cross-competition duplikátum — ugyanaz a csapatpár ugyanabban a
-    // kickoff-pillanatban, de más verseny-entitáson (pl. U17-es csoport két
-    // versenyre szakadva). A versenyre szűkítő kulcsok ezt nem látják.
-    let same_pair_same_instant: i64 = sqlx::query_scalar(
-        "SELECT count(*) FROM (
-            SELECT 1
-              FROM core.match m
-              JOIN core.team ht ON ht.id = m.home_team_id
-              JOIN core.entity he ON he.id = ht.entity_id
-              JOIN core.team at ON at.id = m.away_team_id
-              JOIN core.entity ae ON ae.id = at.entity_id
-             WHERE m.status <> 'canceled'
-               AND ($1::date IS NULL OR m.kickoff_at::date >= $1)
-               AND ($2::date IS NULL OR m.kickoff_at::date <= $2)
-             GROUP BY identity.fold_name(he.canonical_name),
-                      identity.fold_name(ae.canonical_name),
-                      m.kickoff_at
-            HAVING count(*) > 1
-         ) x",
-    )
-    .bind(from)
-    .bind(to)
-    .fetch_one(pool)
-    .await
-    .context("azonos csapatpár azonos pillanatban duplikátumok számlálása")?;
+    let (
+        dup_kickoff,
+        dup_fixture,
+        unresolved_duplicates,
+        stale_scheduled,
+        missing_finished,
+        orphan_prov,
+        merged_refs,
+        orphan_match_refs,
+        pending,
+        withheld,
+        failed,
+        open_breakers,
+        same_pair_same_instant,
+        same_pair_same_day,
+    ) = tokio::try_join!(
+        dup_kickoff_f,
+        dup_fixture_f,
+        unresolved_f,
+        stale_f,
+        missing_finished_f,
+        orphan_provenance_f,
+        merged_refs_f,
+        orphan_match_refs_f,
+        pending_f,
+        withheld_f,
+        failed_f,
+        open_breakers_f,
+        same_instant_f,
+        same_day_f,
+    )?;
 
     Ok(IntegrityReport {
         duplicate_kickoff_groups: dup_kickoff,
@@ -271,6 +352,7 @@ pub async fn report(
         same_pair_same_day_groups: same_pair_same_day,
         orphan_provenance: orphan_prov,
         active_refs_to_merged: merged_refs,
+        active_match_refs_without_match: orphan_match_refs,
         pending_reviews: pending,
         withheld_gates: withheld,
         failed_jobs: failed,

@@ -9,7 +9,7 @@
 use anyhow::Result;
 use chrono::{DateTime, Utc};
 use football_domain::identity::{
-    canonical_country_code, fold_keep_separators, fold_name, names_likely_same,
+    NameKey, canonical_country_code, fold_keep_separators, fold_name, names_likely_same,
     names_strictly_same, normalize_name,
 };
 use sqlx::PgPool;
@@ -142,7 +142,7 @@ pub(crate) async fn match_rows(
 ) -> Result<Vec<DuplicateMatchRow>> {
     let sql = format!(
         "{MATCH_ROW_SELECT}
-         WHERE m.kickoff_at::date BETWEEN $1 AND $2
+         WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
            AND (
              NOT $3
              OR EXISTS (
@@ -240,6 +240,602 @@ pub async fn variant_duplicate_groups_between(
             }
         })
         .collect())
+}
+
+/// S270: verseny-független, azonos napos csapatpár-jelölt erőssége.
+///
+/// A sorrend szándékos: a `Weak` az első változat (legkisebb), így a
+/// csoporton belüli `max()` a `Strong`-ot adja vissza.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum PairConfidence {
+    /// Az egyik csapatnév egyezik, a másik csak megkülönböztető tokent oszt
+    /// (pl. „Slavia Praha” / „Slavia Prague” — fordítás, nem elgépelés).
+    Weak,
+    /// Azonos csapat-azonosító, vagy mindkét csapatnév foldoltan/prefixben/
+    /// token-részhalmazként egyezik (pl. „Feyenoord” / „Feyenoord Rotterdam”).
+    Strong,
+}
+
+/// Egy napon előforduló, verseny-független csapatpár-jelölt csoport.
+///
+/// **Jelzés, nem merge:** a csoport tagjait semmi nem vonja össze automatikusan,
+/// a döntés a `dedupe variants` / `dedupe pair` / emberi review kezében marad.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct SameDayPairGroup {
+    pub day: chrono::NaiveDate,
+    pub key: String,
+    pub confidence: PairConfidence,
+    pub matches: Vec<DuplicateMatchRow>,
+}
+
+/// Ugyanaz a csapatpár ugyanazon a napon, versenytől függetlenül?
+///
+/// A szigorú `duplicate_groups` azonos kickoff + azonos csapat-azonosító alapján
+/// keres, a `variant_pair` pedig verseny-kompatibilitást és 12 órás ablakot kér.
+/// Ez a detektor szándékosan lazabb: **bármely verseny-entitás** alatti sorok
+/// párosíthatók, ha a nap azonos, a csapat-kontextus (gender/age_group/branch)
+/// egyezik, és a nevek foldoltan/prefixben (vagy egy megkülönböztető tokenben)
+/// összetartoznak. Csak jelzésre szolgál.
+pub fn same_day_pair_confidence(
+    a: &DuplicateMatchRow,
+    b: &DuplicateMatchRow,
+) -> Option<PairConfidence> {
+    let keys_a = (NameKey::of(&a.home_name), NameKey::of(&a.away_name));
+    let keys_b = (NameKey::of(&b.home_name), NameKey::of(&b.away_name));
+    let view_a = SameDayView::from_full(a);
+    let view_b = SameDayView::from_full(b);
+    same_day_pair_confidence_keys(
+        &view_a,
+        (&keys_a.0, &keys_a.1),
+        &view_b,
+        (&keys_b.0, &keys_b.1),
+    )
+}
+
+/// A same-day detektorhoz szükséges minimális nézet: a teljes
+/// `DuplicateMatchRow` helyett elég a futás közbeni blokkoláshoz (S328).
+#[derive(Debug, Clone, Copy)]
+struct SameDayView<'a> {
+    match_id: Uuid,
+    competition_id: Uuid,
+    kickoff_at: DateTime<Utc>,
+    home_team_id: Uuid,
+    away_team_id: Uuid,
+    home_gender: &'a str,
+    away_gender: &'a str,
+    home_age_group: &'a str,
+    away_age_group: &'a str,
+    home_branch: &'a str,
+    away_branch: &'a str,
+}
+
+impl<'a> SameDayView<'a> {
+    fn from_full(row: &'a DuplicateMatchRow) -> Self {
+        Self {
+            match_id: row.match_id,
+            competition_id: row.competition_id,
+            kickoff_at: row.kickoff_at,
+            home_team_id: row.home_team_id,
+            away_team_id: row.away_team_id,
+            home_gender: &row.home_gender,
+            away_gender: &row.away_gender,
+            home_age_group: &row.home_age_group,
+            away_age_group: &row.away_age_group,
+            home_branch: &row.home_branch,
+            away_branch: &row.away_branch,
+        }
+    }
+
+    fn from_day(lite: &SameDayMatchLite, home: &'a TeamCache, away: &'a TeamCache) -> Self {
+        Self {
+            match_id: lite.match_id,
+            competition_id: lite.competition_id,
+            kickoff_at: lite.kickoff_at,
+            home_team_id: lite.home_team_id,
+            away_team_id: lite.away_team_id,
+            home_gender: &home.gender,
+            away_gender: &away.gender,
+            home_age_group: &home.age_group,
+            away_age_group: &away.age_group,
+            home_branch: &home.branch,
+            away_branch: &away.branch,
+        }
+    }
+}
+
+/// A same-day blokkoláshoz szükséges könnyű meccs-sor (S328).
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct SameDayMatchLite {
+    match_id: Uuid,
+    competition_id: Uuid,
+    home_team_id: Uuid,
+    away_team_id: Uuid,
+    kickoff_at: DateTime<Utc>,
+}
+
+#[derive(Debug, Clone, sqlx::FromRow)]
+struct TeamInfo {
+    id: Uuid,
+    name: String,
+    gender: String,
+    age_group: String,
+    branch: String,
+}
+
+/// Csapatonként egyszer számolt név-jellemzők és blokkoló kulcsok (S328).
+struct TeamCache {
+    gender: String,
+    age_group: String,
+    branch: String,
+    key: NameKey,
+    /// A `blocking_keys` stabil hash-e; ütközés csak extra jelöltet ad, a
+    /// végleges döntést a `same_day_pair_confidence_keys` hozza.
+    block_keys: Vec<u64>,
+}
+
+fn stable_block_hash(value: &str) -> u64 {
+    use std::hash::{Hash, Hasher};
+    let mut hasher = std::collections::hash_map::DefaultHasher::new();
+    value.hash(&mut hasher);
+    hasher.finish()
+}
+
+struct SameDayMemberGroup {
+    day: chrono::NaiveDate,
+    confidence: PairConfidence,
+    member_ids: Vec<Uuid>,
+}
+
+/// Napon belüli blokk-index érték: az esetek túlnyomó részében egyetlen
+/// előfordulás, ezért nem foglalunk külön Vec-et minden kulcshoz (S328).
+enum DayIndex {
+    One(usize),
+    Many(Vec<usize>),
+}
+
+impl DayIndex {
+    fn push(&mut self, index: usize) {
+        match self {
+            DayIndex::One(first) => {
+                let first = *first;
+                *self = DayIndex::Many(vec![first, index]);
+            }
+            DayIndex::Many(list) => list.push(index),
+        }
+    }
+
+    fn extend_set(&self, set: &mut std::collections::HashSet<usize>) {
+        match self {
+            DayIndex::One(index) => {
+                set.insert(*index);
+            }
+            DayIndex::Many(list) => set.extend(list.iter().copied()),
+        }
+    }
+
+    fn insert_after(
+        &self,
+        x: usize,
+        first_side: &std::collections::HashSet<usize>,
+        candidates: &mut std::collections::HashSet<usize>,
+    ) {
+        match self {
+            DayIndex::One(index) => {
+                if *index > x && first_side.contains(index) {
+                    candidates.insert(*index);
+                }
+            }
+            DayIndex::Many(list) => {
+                for &y in list {
+                    if y > x && first_side.contains(&y) {
+                        candidates.insert(y);
+                    }
+                }
+            }
+        }
+    }
+}
+
+/// [`same_day_pair_confidence`] előre számolt név-jellemzőkkel (S307).
+///
+/// A napi detektor a nap minden sorpárjára meghívja ezt; a foldolás és a
+/// tokenizálás ezért soronként egyszer fut, nem páronként nyolcszor. A
+/// szabály változatlan: a név-jellemzők ugyanazokból a domain-függvényekből
+/// jönnek, amelyeket a kulcs nélküli út is használ.
+fn same_day_pair_confidence_keys(
+    a: &SameDayView<'_>,
+    keys_a: (&NameKey, &NameKey),
+    b: &SameDayView<'_>,
+    keys_b: (&NameKey, &NameKey),
+) -> Option<PairConfidence> {
+    if a.match_id == b.match_id {
+        return None;
+    }
+    if a.kickoff_at.date_naive() != b.kickoff_at.date_naive() {
+        return None;
+    }
+    // Az azonos versenyen belüli, azonos kickoffú pár a `duplicate_groups`
+    // hatásköre; itt nem duplázzuk a jelzést.
+    if a.competition_id == b.competition_id && a.kickoff_at == b.kickoff_at {
+        return None;
+    }
+
+    // Az orientációt a nevek döntik el, nem a kontextus: a kontextus-mezők
+    // gyakran mindkét oldalon azonosak (senior/male), ezért mindkét irányt
+    // meg kell vizsgálni.
+    let same_ids = (a.home_team_id == b.home_team_id && a.away_team_id == b.away_team_id)
+        || (a.home_team_id == b.away_team_id && a.away_team_id == b.home_team_id);
+    let mut best: Option<PairConfidence> = None;
+
+    for flipped in [false, true] {
+        // Az azonos csapat-azonosító is csak egyező kontextussal erős jel: a
+        // felnőtt és az U19 sor ugyanarra a csapatra mutathat.
+        if !context_compatible(a, b, flipped) {
+            continue;
+        }
+        if same_ids {
+            best = Some(PairConfidence::Strong);
+            continue;
+        }
+        let (b_home, b_away) = if flipped {
+            (keys_b.1, keys_b.0)
+        } else {
+            (keys_b.0, keys_b.1)
+        };
+        let home_same = keys_a.0.likely_same(b_home);
+        let away_same = keys_a.1.likely_same(b_away);
+        let found = if home_same && away_same {
+            Some(PairConfidence::Strong)
+        } else if (home_same && shares_distinctive_lead(keys_a.1, b_away))
+            || (away_same && shares_distinctive_lead(keys_a.0, b_home))
+        {
+            Some(PairConfidence::Weak)
+        } else {
+            None
+        };
+        if let Some(c) = found {
+            best = Some(best.map_or(c, |x| x.max(c)));
+        }
+    }
+    best
+}
+
+/// A csapat-kontextus (gender/age_group/branch) egyezik-e a megfelelő oldalakon?
+fn context_compatible(a: &SameDayView<'_>, b: &SameDayView<'_>, flipped: bool) -> bool {
+    if flipped {
+        b.home_gender == a.away_gender
+            && b.away_gender == a.home_gender
+            && b.home_age_group == a.away_age_group
+            && b.away_age_group == a.home_age_group
+            && b.home_branch == a.away_branch
+            && b.away_branch == a.home_branch
+    } else {
+        b.home_gender == a.home_gender
+            && b.away_gender == a.away_gender
+            && b.home_age_group == a.home_age_group
+            && b.away_age_group == a.away_age_group
+            && b.home_branch == a.home_branch
+            && b.away_branch == a.away_branch
+    }
+}
+
+/// A két név **vezető** tokenje azonos és megkülönböztető?
+///
+/// Ez a gyenge jelzés fogja meg a fordított városnevet („Slavia Praha” /
+/// „Slavia Prague”), ahol a fold/prefix szabály nem segít. Csak a vezető token
+/// számít, és a generikus klub-/földrajzi szavak nem: különben a „Missouri
+/// State” / „Iowa State” vagy a „Real Madrid” / „Real Betis” párok tévesen
+/// jelzést kapnának.
+fn shares_distinctive_lead(a: &NameKey, b: &NameKey) -> bool {
+    const GENERIC: [&str; 21] = [
+        "club",
+        "fc",
+        "cf",
+        "sc",
+        "ac",
+        "afc",
+        "the",
+        "de",
+        "del",
+        "cd",
+        "state",
+        "city",
+        "united",
+        "deportivo",
+        "atletico",
+        "sporting",
+        "sport",
+        "athletic",
+        "racing",
+        "real",
+        "union",
+    ];
+    // Tartalékcsapat-jelölő („KFUM 2”, „Bærum II”, „… B”): nem ugyanaz a csapat.
+    let reserve = |k: &NameKey| -> bool {
+        k.tail()
+            .is_some_and(|t| matches!(t, "2" | "3" | "ii" | "b" | "reserves"))
+    };
+    if reserve(a) || reserve(b) {
+        return false;
+    }
+    match (a.lead(), b.lead()) {
+        (Some(x), Some(y)) => x == y && x.len() >= 4 && !GENERIC.contains(&x),
+        _ => false,
+    }
+}
+
+/// Azonos napos, verseny-független csapatpár-jelöltek egy tartományban.
+///
+/// Napra bontva, union-finddel csoportosít; a csoport erőssége a legerősebb
+/// éle. A `canceled` sorokat kihagyja (azok nem játszott fixture-ök).
+///
+/// S328: a teljes történeti futás nem terheli O(n²)-tel a táblát. A nap
+/// sorait név-/csapat-blokkok (fold, token, monogram, átfedő név-részlet)
+/// alapján szűrjük elő; a végleges döntést változatlanul a
+/// `same_day_pair_confidence_keys` hozza. A teljes `DuplicateMatchRow`-okat
+/// csak a ténylegesen jelölt csoportok tagjaira töltjük be.
+pub async fn same_day_pair_groups(
+    pool: &PgPool,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<Vec<SameDayPairGroup>> {
+    let groups = same_day_member_groups(pool, from, to).await?;
+    if groups.is_empty() {
+        return Ok(Vec::new());
+    }
+    let ids: Vec<Uuid> = groups
+        .iter()
+        .flat_map(|g| g.member_ids.iter().copied())
+        .collect();
+    let sql = format!("{MATCH_ROW_SELECT} WHERE m.id = ANY($1)");
+    let rows: Vec<DuplicateMatchRow> = sqlx::query_as(&sql).bind(&ids).fetch_all(pool).await?;
+    let mut by_id: std::collections::HashMap<Uuid, DuplicateMatchRow> =
+        rows.into_iter().map(|r| (r.match_id, r)).collect();
+
+    let mut out = Vec::with_capacity(groups.len());
+    for group in groups {
+        let mut members = Vec::with_capacity(group.member_ids.len());
+        for id in group.member_ids {
+            if let Some(row) = by_id.remove(&id) {
+                members.push(row);
+            }
+        }
+        if members.len() < 2 {
+            continue;
+        }
+        let first = &members[0];
+        out.push(SameDayPairGroup {
+            day: group.day,
+            key: format!(
+                "same_day|{}|{}|{}",
+                first.competition_name, first.home_name, first.away_name
+            ),
+            confidence: group.confidence,
+            matches: members,
+        });
+    }
+    Ok(out)
+}
+
+/// A same-day review-jelzés darabszáma a teljes részlet betöltése nélkül (S328).
+pub async fn same_day_pair_group_count(
+    pool: &PgPool,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<i64> {
+    Ok(same_day_member_groups(pool, from, to).await?.len() as i64)
+}
+
+/// A naponkénti blokkoló előszűrés és union-find közös magja.
+async fn same_day_member_groups(
+    pool: &PgPool,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<Vec<SameDayMemberGroup>> {
+    // Csak a szükséges oszlopok: nincs per-sor correlated subquery, és a
+    // csapatneveket a kis csapat-táblából mapeljük.
+    let rows: Vec<SameDayMatchLite> = sqlx::query_as(
+        "SELECT m.id AS match_id, m.competition_id,
+                m.home_team_id, m.away_team_id, m.kickoff_at
+           FROM core.match m
+          WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
+            AND m.status <> 'canceled'
+          ORDER BY m.kickoff_at, m.id",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+    if rows.len() < 2 {
+        return Ok(Vec::new());
+    }
+    let team_rows: Vec<TeamInfo> =
+        sqlx::query_as("SELECT id, name, gender, age_group, branch FROM core.team")
+            .fetch_all(pool)
+            .await?;
+    let teams: std::collections::HashMap<Uuid, TeamCache> = team_rows
+        .into_iter()
+        .map(|team| {
+            let key = NameKey::of(&team.name);
+            let mut block_keys: Vec<u64> = key
+                .blocking_keys()
+                .into_iter()
+                .map(|k| stable_block_hash(&k))
+                .collect();
+            block_keys.push(stable_block_hash(&format!("team:{}", team.id)));
+            block_keys.sort_unstable();
+            block_keys.dedup();
+            (
+                team.id,
+                TeamCache {
+                    gender: team.gender,
+                    age_group: team.age_group,
+                    branch: team.branch,
+                    key,
+                    block_keys,
+                },
+            )
+        })
+        .collect();
+
+    let mut out = Vec::new();
+    let mut start = 0usize;
+    while start < rows.len() {
+        let day = rows[start].kickoff_at.date_naive();
+        let mut end = start + 1;
+        while end < rows.len() && rows[end].kickoff_at.date_naive() == day {
+            end += 1;
+        }
+        if end - start >= 2 {
+            process_same_day_slice(day, &rows[start..end], &teams, &mut out)?;
+        }
+        start = end;
+    }
+    Ok(out)
+}
+
+fn process_same_day_slice(
+    day: chrono::NaiveDate,
+    day_rows: &[SameDayMatchLite],
+    teams: &std::collections::HashMap<Uuid, TeamCache>,
+    out: &mut Vec<SameDayMemberGroup>,
+) -> Result<()> {
+    let n = day_rows.len();
+    let mut views = Vec::with_capacity(n);
+    let mut home_caches: Vec<&TeamCache> = Vec::with_capacity(n);
+    let mut away_caches: Vec<&TeamCache> = Vec::with_capacity(n);
+    for row in day_rows {
+        let home = teams
+            .get(&row.home_team_id)
+            .ok_or_else(|| anyhow::anyhow!("hiányzó home csapat: {}", row.home_team_id))?;
+        let away = teams
+            .get(&row.away_team_id)
+            .ok_or_else(|| anyhow::anyhow!("hiányzó away csapat: {}", row.away_team_id))?;
+        home_caches.push(home);
+        away_caches.push(away);
+        views.push(SameDayView::from_day(row, home, away));
+    }
+
+    // A blokkoló kulcsok a TeamCache-ből kölcsönzöttek: naponként nincs
+    // kulcs-újraépítés és -klónozás soronként.
+    let mut by_home: std::collections::HashMap<u64, DayIndex> = std::collections::HashMap::new();
+    let mut by_away: std::collections::HashMap<u64, DayIndex> = std::collections::HashMap::new();
+    for (i, home) in home_caches.iter().enumerate() {
+        for key in &home.block_keys {
+            by_home
+                .entry(*key)
+                .and_modify(|entry| entry.push(i))
+                .or_insert(DayIndex::One(i));
+        }
+    }
+    for (i, away) in away_caches.iter().enumerate() {
+        for key in &away.block_keys {
+            by_away
+                .entry(*key)
+                .and_modify(|entry| entry.push(i))
+                .or_insert(DayIndex::One(i));
+        }
+    }
+
+    let mut parent: Vec<usize> = (0..n).collect();
+    fn find(parent: &mut [usize], mut i: usize) -> usize {
+        while parent[i] != i {
+            parent[i] = parent[parent[i]];
+            i = parent[i];
+        }
+        i
+    }
+    let mut confidence: std::collections::HashMap<usize, PairConfidence> =
+        std::collections::HashMap::new();
+    let mut edges = 0usize;
+    let mut first_side: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    let mut candidates: std::collections::HashSet<usize> = std::collections::HashSet::new();
+    for x in 0..n {
+        candidates.clear();
+        let home_blocks = &home_caches[x].block_keys;
+        let away_blocks = &away_caches[x].block_keys;
+        // Normál orientáció: home↔home, away↔away.
+        first_side.clear();
+        for key in home_blocks {
+            if let Some(list) = by_home.get(key) {
+                list.extend_set(&mut first_side);
+            }
+        }
+        for key in away_blocks {
+            if let Some(list) = by_away.get(key) {
+                list.insert_after(x, &first_side, &mut candidates);
+            }
+        }
+        // Fordított orientáció: home↔away, away↔home.
+        first_side.clear();
+        for key in home_blocks {
+            if let Some(list) = by_away.get(key) {
+                list.extend_set(&mut first_side);
+            }
+        }
+        for key in away_blocks {
+            if let Some(list) = by_home.get(key) {
+                list.insert_after(x, &first_side, &mut candidates);
+            }
+        }
+        for &y in &candidates {
+            if let Some(c) = same_day_pair_confidence_keys(
+                &views[x],
+                (&home_caches[x].key, &away_caches[x].key),
+                &views[y],
+                (&home_caches[y].key, &away_caches[y].key),
+            ) {
+                let rx = find(&mut parent, x);
+                let ry = find(&mut parent, y);
+                if rx != ry {
+                    parent[rx] = ry;
+                }
+                let root = find(&mut parent, x);
+                confidence
+                    .entry(root)
+                    .and_modify(|e| *e = (*e).max(c))
+                    .or_insert(c);
+                edges += 1;
+            }
+        }
+    }
+    if edges == 0 {
+        return Ok(());
+    }
+    let mut root_confidence: std::collections::HashMap<usize, PairConfidence> =
+        std::collections::HashMap::new();
+    for (k, c) in confidence.iter() {
+        let root = find(&mut parent, *k);
+        root_confidence
+            .entry(root)
+            .and_modify(|e| *e = (*e).max(*c))
+            .or_insert(*c);
+    }
+    let mut order: Vec<usize> = Vec::new();
+    let mut by_root: std::collections::HashMap<usize, Vec<Uuid>> = std::collections::HashMap::new();
+    for (x, row) in day_rows.iter().enumerate() {
+        let root = find(&mut parent, x);
+        if !by_root.contains_key(&root) {
+            order.push(root);
+        }
+        by_root.entry(root).or_default().push(row.match_id);
+    }
+    for root in order {
+        let member_ids = by_root.remove(&root).unwrap_or_default();
+        if member_ids.len() < 2 {
+            continue;
+        }
+        out.push(SameDayMemberGroup {
+            day,
+            confidence: root_confidence
+                .get(&root)
+                .copied()
+                .unwrap_or(PairConfidence::Weak),
+            member_ids,
+        });
+    }
+    Ok(())
 }
 
 /// Két sor név-variáns párja-e (<=12 óra, név-egyezés)?
@@ -599,6 +1195,45 @@ pub async fn is_same_match(pool: &PgPool, survivor: Uuid, duplicate: Uuid) -> Re
     Ok(same)
 }
 
+/// A megadott meccsre mutató aktív match-refek lezárása (`rejected`),
+/// refenként `match_ref_close` audit-eseménnyel. Akkor kell, ha a meccs sora
+/// törlődik: aktív, nem létező meccsre mutató híd nem maradhat.
+/// Visszatérés: a lezárt refek száma.
+pub async fn close_match_refs(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    match_id: Uuid,
+    reason: &str,
+) -> Result<usize> {
+    let rows: Vec<(Uuid, Uuid, String)> = sqlx::query_as(
+        "UPDATE identity.source_entity_ref
+            SET status = 'rejected'
+          WHERE entity_kind = 'match' AND entity_id = $1 AND status = 'active'
+         RETURNING id, source_id, source_entity_id",
+    )
+    .bind(match_id)
+    .fetch_all(&mut **tx)
+    .await?;
+
+    for (ref_id, source_id, source_entity_id) in &rows {
+        sqlx::query(
+            "INSERT INTO ops.audit_event (id, actor, action, subject_kind, subject_id, detail)
+             VALUES ($1, 'cli', 'match_ref_close', 'source_entity_ref', $2, $3)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(ref_id)
+        .bind(serde_json::json!({
+            "match_id": match_id,
+            "source_id": source_id,
+            "source_entity_id": source_entity_id,
+            "reason": reason,
+        }))
+        .execute(&mut **tx)
+        .await?;
+    }
+
+    Ok(rows.len())
+}
+
 /// Az áldozat teljes sorainak archiválása (`ops.dedupe_archive`) majd a
 /// merge + törlés egy tranzakcióban. Visszatérés: audit-id.
 pub async fn merge_duplicate(
@@ -607,6 +1242,13 @@ pub async fn merge_duplicate(
     duplicate: Uuid,
     note: &str,
 ) -> Result<Uuid> {
+    // 0a. Őr: a túlélő nem lehet az áldozat. Ha a két id azonos, a lépések
+    //     egymást írnák felül, a végén pedig a kanonikus sor tűnne el — ez a
+    //     2026-12-08-i 22:39-es téves merge osztálya. Fail-closed: hiba.
+    if survivor == duplicate {
+        anyhow::bail!("a túlélő és az áldozat ugyanaz a meccs (survivor = duplicate)");
+    }
+
     let mut tx = pool.begin().await?;
 
     // 0. Tükrözött pár: az eredmény/orientáció-érzékeny blokkok nem másolhatók.
@@ -797,6 +1439,25 @@ pub async fn merge_duplicate(
 
     // 6. Az áldozat gyermeksorai: a publish_gate NEM kaszkádol, ezért
     //    explicit törlés (archívumban megvan); a maradék provenance is megy.
+    //    Előbb a hiányzó napi gate-eket átvisszük a túlélőre: enélkül a merge
+    //    után a túlélő kiesne a napi feedből (a gate a napra szól). A meglévő
+    //    túlélő-gate-et nem írjuk felül (a withheld állapot fail-closed marad).
+    sqlx::query(
+        "INSERT INTO ops.publish_gate
+           (id, match_id, publish_date, state, rule_set_version, blockers, evaluated_at)
+         SELECT gen_random_uuid(), $2, g.publish_date, g.state, g.rule_set_version,
+                g.blockers, g.evaluated_at
+           FROM ops.publish_gate g
+          WHERE g.match_id = $1
+            AND NOT EXISTS (
+                SELECT 1 FROM ops.publish_gate s
+                 WHERE s.match_id = $2 AND s.publish_date = g.publish_date
+            )",
+    )
+    .bind(duplicate)
+    .bind(survivor)
+    .execute(&mut *tx)
+    .await?;
     sqlx::query("DELETE FROM ops.publish_gate WHERE match_id = $1")
         .bind(duplicate)
         .execute(&mut *tx)
@@ -824,6 +1485,12 @@ pub async fn merge_duplicate(
     .bind(duplicate)
     .execute(&mut *tx)
     .await?;
+    // 6c. Őr a törlés előtt: ha bármely aktív match-ref mégis az áldozatra
+    //     mutat (az 5b áthelyezés után elvileg nem marad ilyen), azt nem
+    //     hagyjuk lógva: lezárjuk, auditáltan. Így nem keletkezhet aktív,
+    //     meccs nélküli híd a törléssel.
+    close_match_refs(&mut tx, duplicate, "merge: az áldozat meccs törlése").await?;
+
     sqlx::query("DELETE FROM core.match WHERE id = $1")
         .bind(duplicate)
         .execute(&mut *tx)
@@ -896,7 +1563,7 @@ pub async fn duplicate_fixture_groups(
                    m.kickoff_at, m.created_at,
                    LEAST(m.home_team_id, m.away_team_id) AS lo,
                    GREATEST(m.home_team_id, m.away_team_id) AS hi,
-                   m.kickoff_at::date AS kd
+                   (m.kickoff_at AT TIME ZONE 'UTC')::date AS kd
               FROM core.match m
         ),
         grp AS (
@@ -992,7 +1659,7 @@ pub async fn is_same_fixture(pool: &PgPool, survivor: Uuid, duplicate: Uuid) -> 
              WHERE s.id = $1
                AND s.competition_id = d.competition_id
                AND s.season_id = d.season_id
-               AND s.kickoff_at::date = d.kickoff_at::date
+               AND (s.kickoff_at AT TIME ZONE 'UTC')::date = (d.kickoff_at AT TIME ZONE 'UTC')::date
                AND s.home_team_id = d.home_team_id
                AND s.away_team_id = d.away_team_id
                AND (rs.match_id IS NULL OR rd.match_id IS NULL
@@ -1052,7 +1719,7 @@ pub async fn same_fixture_identity(pool: &PgPool, survivor: Uuid, duplicate: Uui
              WHERE s.id=$1
                AND s.competition_id=d.competition_id
                AND s.season_id=d.season_id
-               AND s.kickoff_at::date=d.kickoff_at::date
+               AND (s.kickoff_at AT TIME ZONE 'UTC')::date=(d.kickoff_at AT TIME ZONE 'UTC')::date
                AND s.home_team_id=d.home_team_id
                AND s.away_team_id=d.away_team_id
         )",
@@ -1670,7 +2337,7 @@ const CROSS_SOURCE_ALIAS_ROW_SELECT: &str = "SELECT
          JOIN core.entity he ON he.id = h.entity_id
          JOIN core.entity ae ON ae.id = a.entity_id
          LEFT JOIN core.match_result r ON r.match_id = m.id
-         WHERE m.kickoff_at::date BETWEEN $1 AND $2
+         WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
            AND he.merged_into_id IS NULL
            AND ae.merged_into_id IS NULL
          ORDER BY m.kickoff_at, m.id";
@@ -1970,6 +2637,97 @@ mod tests {
         d.competition_id = Uuid::from_u128(200);
         d.home_branch = "reserve".to_string();
         assert!(!variant_pair(&a, &d, true));
+    }
+
+    /// S270 regresszió: a ma bizonyított 4 BL-duplikátum-pár, verseny-független
+    /// detektorral. A 3 azonos nevű/prefixű pár `Strong`, a fordított városnevű
+    /// (Praha/Prague) `Weak` — utóbbit szándékosan csak jelezzük, nem vonjuk össze.
+    #[test]
+    fn same_day_pair_finds_four_champions_league_pairs() {
+        fn cl(id: u128, home: &str, away: &str, home_id: u128, away_id: u128) -> DuplicateMatchRow {
+            let mut r = row(id);
+            r.competition_id = Uuid::from_u128(if id.is_multiple_of(2) { 100 } else { 200 });
+            r.competition_name = if id.is_multiple_of(2) {
+                "Champions League".to_string()
+            } else {
+                "UEFA Champions League".to_string()
+            };
+            r.competition_country_code = Some("XX".to_string());
+            r.home_team_id = Uuid::from_u128(home_id);
+            r.away_team_id = Uuid::from_u128(away_id);
+            r.home_name = home.to_string();
+            r.away_name = away.to_string();
+            r.home_gender = "male".to_string();
+            r.away_gender = "male".to_string();
+            r.home_age_group = "senior".to_string();
+            r.away_age_group = "senior".to_string();
+            r.home_branch = "senior".to_string();
+            r.away_branch = "senior".to_string();
+            r.kickoff_at = at(8, 20);
+            r
+        }
+
+        // 1–2: azonos csapat-azonosító (Barcelona, Napoli).
+        let barca = cl(1, "Barcelona", "Manchester City", 10, 11);
+        let barca2 = cl(2, "Barcelona", "Manchester City", 10, 11);
+        assert_eq!(
+            same_day_pair_confidence(&barca, &barca2),
+            Some(PairConfidence::Strong)
+        );
+        let napoli = cl(3, "Napoli", "Club Brugge", 12, 13);
+        let napoli2 = cl(4, "Napoli", "Club Brugge", 12, 13);
+        assert_eq!(
+            same_day_pair_confidence(&napoli, &napoli2),
+            Some(PairConfidence::Strong)
+        );
+
+        // 3: prefix (Feyenoord / Feyenoord Rotterdam).
+        let viking = cl(5, "Viking", "Feyenoord", 14, 15);
+        let viking2 = cl(6, "Viking", "Feyenoord Rotterdam", 14, 16);
+        assert_eq!(
+            same_day_pair_confidence(&viking, &viking2),
+            Some(PairConfidence::Strong)
+        );
+
+        // 4: fordított városnév (Slavia Praha / Slavia Prague) → csak Weak.
+        let bayern = cl(7, "Bayern Munich", "Slavia Praha", 17, 18);
+        let bayern2 = cl(8, "Bayern Munich", "Slavia Prague", 17, 19);
+        assert_eq!(
+            same_day_pair_confidence(&bayern, &bayern2),
+            Some(PairConfidence::Weak)
+        );
+        // Fordított oldalakkal is ugyanaz.
+        let flipped = cl(10, "Slavia Prague", "Bayern Munich", 19, 17);
+        assert_eq!(
+            same_day_pair_confidence(&bayern, &flipped),
+            Some(PairConfidence::Weak)
+        );
+    }
+
+    /// A detektor nem jelöl: más nap, más korosztály, vagy semmi név-kapcsolat.
+    #[test]
+    fn same_day_pair_ignores_other_day_context_and_unrelated_names() {
+        let a = row(20);
+        let mut other_day = a.clone();
+        other_day.match_id = Uuid::from_u128(21);
+        other_day.competition_id = Uuid::from_u128(200);
+        other_day.kickoff_at = at(21, 18);
+        assert_eq!(same_day_pair_confidence(&a, &other_day), None);
+
+        let mut u19 = a.clone();
+        u19.match_id = Uuid::from_u128(22);
+        u19.competition_id = Uuid::from_u128(200);
+        u19.away_age_group = "u19".to_string();
+        assert_eq!(same_day_pair_confidence(&a, &u19), None);
+
+        let mut unrelated = a.clone();
+        unrelated.match_id = Uuid::from_u128(23);
+        unrelated.competition_id = Uuid::from_u128(200);
+        unrelated.home_name = "Zrinjski".to_string();
+        unrelated.away_name = "Borac".to_string();
+        unrelated.home_team_id = Uuid::from_u128(500);
+        unrelated.away_team_id = Uuid::from_u128(501);
+        assert_eq!(same_day_pair_confidence(&a, &unrelated), None);
     }
 
     #[test]

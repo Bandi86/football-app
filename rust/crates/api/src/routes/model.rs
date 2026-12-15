@@ -109,11 +109,23 @@ async fn latest_model_version(pool: &PgPool) -> Result<String, AppError> {
     )
     .fetch_optional(pool)
     .await
-    .map_err(|e| AppError::internal(e.to_string()))?
+    .map_err(crate::routes::model_internal)?
     .ok_or_else(|| AppError::internal("Nincs rögzített predikció".to_string()))
 }
 
 /// Összkép: aktív modellverzió, predikciók száma, mérési ablak.
+#[utoipa::path(
+    get,
+    path = "/v1/model/overview",
+    tag = "modell",
+    summary = "Aktív modellverzió, predikciószám és mérési ablak",
+    responses(
+        (status = 200, body = ModelOverview),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn overview(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -123,13 +135,13 @@ pub async fn overview(
     let predictions_total: i64 = sqlx::query_scalar("SELECT count(*) FROM analytics.prediction")
         .fetch_one(&state.pool)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(crate::routes::model_internal)?;
     let (from, to, markets): (Option<NaiveDate>, Option<NaiveDate>, i64) = sqlx::query_as(
         "SELECT min(date_from), max(date_to), count(DISTINCT market) FROM analytics.measurement",
     )
     .fetch_one(&state.pool)
     .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
+    .map_err(crate::routes::model_internal)?;
     Ok(Json(ModelOverview {
         model_version,
         predictions_total,
@@ -192,10 +204,22 @@ async fn top1_hits(pool: &PgPool, model_version: &str, market: &str) -> Result<i
         .bind(model_version)
         .fetch_one(pool)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))
+        .map_err(crate::routes::model_internal)
 }
 
 /// Piaconkénti teljesítmény a legfrissebb mérésből, bázishoz és piachoz képest.
+#[utoipa::path(
+    get,
+    path = "/v1/model/markets",
+    tag = "modell",
+    summary = "Piaconkénti modell-teljesítmény és verdikt",
+    responses(
+        (status = 200, body = Vec<ModelMarket>),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn markets(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -226,7 +250,7 @@ pub async fn markets(
     .bind(&model_version)
     .fetch_all(&state.pool)
     .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
+    .map_err(crate::routes::model_internal)?;
     let mut out = Vec::new();
     for r in rows {
         let base_beaten = r.difference < 0.0 && r.ci_high < 0.0;
@@ -261,6 +285,20 @@ pub async fn markets(
 }
 
 /// Kalibráció: jósolt valószínűség vs. tényleges gyakoriság, 10 sávban.
+#[utoipa::path(
+    get,
+    path = "/v1/model/calibration",
+    tag = "modell",
+    summary = "Kalibrációs sávok piaconként",
+    params(("market" = Option<String>, Query, description = "1x2 | ou | btts (alap: 1x2)")),
+    responses(
+        (status = 200, body = Vec<ModelCalibration>),
+        (status = 400, body = crate::error::ApiError),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn calibration(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -305,7 +343,7 @@ pub async fn calibration(
         .bind(&q.market)
         .fetch_all(&state.pool)
         .await
-        .map_err(|e| AppError::internal(e.to_string()))?;
+        .map_err(crate::routes::model_internal)?;
     Ok(Json(
         rows.into_iter()
             .map(|r| ModelCalibration {
@@ -320,6 +358,23 @@ pub async fn calibration(
 }
 
 /// Potenciális value betek: a modell által a piacnál magasabbra értékelt kimenetek.
+#[utoipa::path(
+    get,
+    path = "/v1/model/value-bets",
+    tag = "modell",
+    summary = "Potenciális value betek egy napra",
+    params(
+        ("date" = String, Query, description = "Naptári nap, YYYY-MM-DD"),
+        ("min_edge" = Option<f64>, Query, description = "Minimális edge (alap: 0.05)")
+    ),
+    responses(
+        (status = 200, body = Vec<ModelValueBet>),
+        (status = 400, body = crate::error::ApiError),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn value_bets(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -365,7 +420,7 @@ pub async fn value_bets(
     .bind(q.min_edge)
     .fetch_all(&state.pool)
     .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
+    .map_err(crate::routes::model_internal)?;
     Ok(Json(
         rows.into_iter()
             .map(|r| {
@@ -406,6 +461,23 @@ pub async fn value_bets(
 }
 
 /// Lefedettség: lezárt meccsek vs. rögzített predikciók piaconként.
+#[utoipa::path(
+    get,
+    path = "/v1/model/coverage",
+    tag = "modell",
+    summary = "Lezárt meccsek és predikciók lefedettsége",
+    params(
+        ("from" = String, Query, description = "Kezdő nap, YYYY-MM-DD"),
+        ("to" = String, Query, description = "Záró nap, YYYY-MM-DD")
+    ),
+    responses(
+        (status = 200, body = Vec<ModelCoverage>),
+        (status = 400, body = crate::error::ApiError),
+        (status = 401, body = crate::error::ApiError),
+        (status = 500, body = crate::error::ApiError)
+    ),
+    security(("bearer" = []))
+)]
 pub async fn coverage(
     State(state): State<AppState>,
     headers: HeaderMap,
@@ -439,7 +511,7 @@ pub async fn coverage(
     .bind(&model_version)
     .fetch_all(&state.pool)
     .await
-    .map_err(|e| AppError::internal(e.to_string()))?;
+    .map_err(crate::routes::model_internal)?;
     Ok(Json(
         rows.into_iter()
             .map(|r| ModelCoverage {

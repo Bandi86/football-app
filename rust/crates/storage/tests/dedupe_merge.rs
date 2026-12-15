@@ -248,6 +248,59 @@ async fn merge_moves_provenance_and_archives_duplicate() {
     assert_eq!(audit, 1);
 }
 
+/// A merge után a túlélő nem eshet ki a napi feedből: a hiányzó napi
+/// publish_gate-et át kell venni az áldozattól.
+#[tokio::test]
+async fn merge_carries_missing_publish_gate_to_survivor() {
+    let pool = test_pool().await;
+    let (survivor, duplicate) = seed_pair(&pool).await;
+    sqlx::query("DELETE FROM ops.publish_gate WHERE match_id=$1")
+        .bind(survivor)
+        .execute(&pool)
+        .await
+        .unwrap();
+    merge_duplicate(&pool, survivor, duplicate, "gate átvétel teszt")
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM ops.publish_gate
+          WHERE match_id=$1 AND publish_date='2026-11-17'",
+    )
+    .bind(survivor)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(state, "verified_publish", "a hiányzó gate átkerül");
+}
+
+/// A meglévő withheld gate fail-closed marad: a merge nem engedheti át a
+/// meccset a feedbe egy másik sor engedélyező gate-je miatt.
+#[tokio::test]
+async fn merge_does_not_override_existing_withheld_gate() {
+    let pool = test_pool().await;
+    let (survivor, duplicate) = seed_pair(&pool).await;
+    sqlx::query("UPDATE ops.publish_gate SET state='withheld' WHERE match_id=$1")
+        .bind(survivor)
+        .execute(&pool)
+        .await
+        .unwrap();
+    merge_duplicate(&pool, survivor, duplicate, "withheld gate teszt")
+        .await
+        .unwrap();
+    let state: String = sqlx::query_scalar(
+        "SELECT state FROM ops.publish_gate
+          WHERE match_id=$1 AND publish_date='2026-11-17'",
+    )
+    .bind(survivor)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        state, "withheld",
+        "a meglévő withheld gate nem íródik felül"
+    );
+}
+
 /// Fordított oldalú (home/away csere) pár: azonos meccs, azonos kickoff.
 async fn seed_mirrored(pool: &PgPool, with_result: bool) -> (Uuid, Uuid) {
     let country = Uuid::now_v7();
@@ -535,4 +588,95 @@ async fn merge_carries_over_the_only_match_insight() {
     assert_eq!(rows.len(), 1, "egy insight sor maradt");
     assert_eq!(rows[0].0, survivor, "a túlélőnél");
     assert_eq!(rows[0].1, serde_json::json!({"hu": "victim"}));
+}
+
+/// Őr: a túlélő nem lehet az áldozat. Azonos id esetén hiba, a sorok érintetlenek.
+#[tokio::test]
+async fn merge_duplicate_rejects_identical_survivor_and_duplicate() {
+    let pool = test_pool().await;
+    let (survivor, _duplicate) = seed_pair(&pool).await;
+
+    let err = merge_duplicate(&pool, survivor, survivor, "önmagára merge")
+        .await
+        .unwrap_err();
+    assert!(
+        format!("{err:#}").contains("survivor = duplicate"),
+        "ehelyett: {err:#}"
+    );
+
+    let count: i64 = sqlx::query_scalar("SELECT count(*) FROM core.match")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(count, 2, "hibánál nincs törlés");
+}
+
+/// A törléshez tartozó ref-lezárás: csak az aktív refek zárulnak le, és
+/// mindegyik kap `match_ref_close` audit-eseményt.
+#[tokio::test]
+async fn close_match_refs_rejects_active_refs_and_writes_audit() {
+    let pool = test_pool().await;
+    let (_survivor, duplicate) = seed_pair(&pool).await;
+    let source_id: Uuid = sqlx::query_scalar("SELECT id FROM ops.source WHERE code='dedupe-test'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    let active_ref = Uuid::now_v7();
+    let already_closed = Uuid::now_v7();
+    for (id, ext, status) in [
+        (active_ref, "m-active", "active"),
+        (already_closed, "m-closed", "rejected"),
+    ] {
+        sqlx::query(
+            "INSERT INTO identity.source_entity_ref
+               (id, source_id, entity_kind, source_entity_id, entity_id, method, status)
+             VALUES ($1,$2,'match',$3,$4,'exact_external_id',$5)",
+        )
+        .bind(id)
+        .bind(source_id)
+        .bind(ext)
+        .bind(duplicate)
+        .bind(status)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+
+    let mut tx = pool.begin().await.unwrap();
+    let closed = football_storage::repositories::dedupe::close_match_refs(
+        &mut tx,
+        duplicate,
+        "teszt: törölt meccs",
+    )
+    .await
+    .unwrap();
+    tx.commit().await.unwrap();
+    assert_eq!(closed, 1, "csak az aktív ref zárul le");
+
+    let statuses: Vec<(String, String)> = sqlx::query_as(
+        "SELECT source_entity_id, status FROM identity.source_entity_ref WHERE entity_id=$1
+          ORDER BY source_entity_id",
+    )
+    .bind(duplicate)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        statuses,
+        vec![
+            ("m-active".to_string(), "rejected".to_string()),
+            ("m-closed".to_string(), "rejected".to_string()),
+        ]
+    );
+
+    let audits: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM ops.audit_event
+          WHERE action='match_ref_close' AND subject_id=$1",
+    )
+    .bind(active_ref)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(audits, 1, "a lezárás auditált");
 }

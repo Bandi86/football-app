@@ -26,6 +26,7 @@ pub mod note;
 pub mod ops_audit;
 pub mod player;
 pub mod raw;
+pub mod referee_merge;
 pub mod round_labels;
 pub mod search;
 pub mod team;

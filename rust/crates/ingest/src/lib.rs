@@ -18,6 +18,7 @@ pub mod observe;
 pub mod openfoot;
 pub mod referee_relink;
 pub mod research;
+pub mod research_events;
 pub mod research_insight;
 pub mod research_players;
 pub mod soccerway;

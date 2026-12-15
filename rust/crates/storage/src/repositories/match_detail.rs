@@ -305,7 +305,7 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
              SELECT e.elo::double precision AS elo
              FROM fact.club_elo e
              WHERE e.club_entity_id = m.home_team_id
-               AND e.as_of <= m.kickoff_at::date
+               AND e.as_of <= (m.kickoff_at AT TIME ZONE 'UTC')::date
              ORDER BY e.as_of DESC
              LIMIT 1
          ) he ON true
@@ -313,7 +313,7 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
              SELECT e.elo::double precision AS elo
              FROM fact.club_elo e
              WHERE e.club_entity_id = m.away_team_id
-               AND e.as_of <= m.kickoff_at::date
+               AND e.as_of <= (m.kickoff_at AT TIME ZONE 'UTC')::date
              ORDER BY e.as_of DESC
              LIMIT 1
          ) ae ON true
@@ -326,15 +326,33 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
                     ms.home_yellow, ms.away_yellow,
                     ms.home_red, ms.away_red,
                     ms.home_fouls, ms.away_fouls,
-                    ms.home_xg::double precision AS home_xg,
-                    ms.away_xg::double precision AS away_xg
+                    -- S322: az xG mezőnként coalesce-olható bármely forrásból
+                    -- (pl. a történelmi Understat-archívumból), miközben a
+                    -- többi statisztika a preferált sorból jön. Így a
+                    -- footballdata/research shots/fouls nem vész el, ha az
+                    -- understat külön sorban hozza az xG-t.
+                    COALESCE(
+                        ms.home_xg,
+                        (SELECT x.home_xg FROM fact.match_stats x
+                          WHERE x.match_id = m.id AND x.home_xg IS NOT NULL
+                          ORDER BY x.captured_at DESC LIMIT 1)
+                    )::double precision AS home_xg,
+                    COALESCE(
+                        ms.away_xg,
+                        (SELECT x.away_xg FROM fact.match_stats x
+                          WHERE x.match_id = m.id AND x.away_xg IS NOT NULL
+                          ORDER BY x.captured_at DESC LIMIT 1)
+                    )::double precision AS away_xg
              FROM fact.match_stats ms
              JOIN ops.source src ON src.id = ms.source_id
              WHERE ms.match_id = m.id
              -- S82: determinisztikus forrás-preferencia: a research (esemény-
              -- és statisztika-forrás) előbb, azon belül a legfrissebb rögzítés.
-             -- Így a két forrás nem villog, ha mindkettő ír statisztikát.
-             ORDER BY (src.code = 'research') DESC, ms.captured_at DESC
+             -- S322: az understat csak xG-t hoz, ezért a teljes statisztikát
+             -- adó sorok mögé kerül; a hiányzó xG-t a fenti COALESCE pótolja.
+             ORDER BY (src.code = 'research') DESC,
+                      (src.code = 'understat') ASC,
+                      ms.captured_at DESC
              LIMIT 1
          ) st ON true
          -- S90: meccs-környezet (stadion + időjárás) ugyanazzal a

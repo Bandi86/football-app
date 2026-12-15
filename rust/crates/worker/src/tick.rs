@@ -199,6 +199,19 @@ fn research_refresh_target(job: &FetchJob) -> Option<NaiveDate> {
 /// forrásnál a site csak az aktuális napot szolgálja, így a tegnapi slot már
 /// soha nem teljesíthető. A helyi fájl-forrásnál (research) a régi nap is
 /// olvasható, ezért ott nem érvénytelenítünk.
+/// Csak a napon belüli `slot-*` refresh igényel friss forrásfájlt.
+///
+/// A `catchup-<dátum>` job szándékosan a korábbi napok fájlját olvassa újra,
+/// hogy a lezárt eredmények bekerüljenek. A frissesség-kapu rá alkalmazva
+/// 6 órára elhalasztotta a tegnapi eredményeket (mért: 12-11 eredményei csak
+/// 13:30 után érkeztek volna meg). A slotnál marad a kapu: ott a forrásnak
+/// a job létrehozása után kell frissülnie.
+fn research_refresh_requires_fresh_file(job: &FetchJob) -> bool {
+    job.source_slug == "research"
+        && job.event_type == "refresh"
+        && job.entity_key.starts_with("slot-")
+}
+
 fn stale_slot_job(job: &FetchJob, transport: Transport, now: DateTime<Utc>) -> bool {
     if !job.entity_key.starts_with("slot-") || transport == Transport::LocalFile {
         return false;
@@ -322,7 +335,9 @@ async fn process_job(
     // job elavult `scheduled` státuszokat olvasott be, és az egyszeri
     // idempotencia miatt nem javult többé.
     // 6 óra után mégis feldolgozzuk (a forrás tartósan nem frissül).
-    if let Some(target) = research_refresh_target(job) {
+    if let Some(target) = research_refresh_target(job)
+        && research_refresh_requires_fresh_file(job)
+    {
         let created_at = repo::job_created_at(pool, job.id).await?;
         let rel = football_ingest::research::ResearchAdapter::daily_rel(target);
         let modified = fetchers
@@ -1498,8 +1513,8 @@ async fn auto_merge_pair(
 mod tests {
     use super::{
         BACKOFF_CAP_SECS, JobResult, backoff_delay, catchup_source_stale, next_quota_reset, repo,
-        research_refresh_target, run_job_with_heartbeat, scheduler, spawn_heartbeats,
-        stale_slot_job,
+        research_refresh_requires_fresh_file, research_refresh_target, run_job_with_heartbeat,
+        scheduler, spawn_heartbeats, stale_slot_job,
     };
     use chrono::{DateTime, Duration, NaiveDate, SubsecRound, TimeZone, Utc};
     use football_domain::policy::{FetchJob, SourceMode, SourcePolicy, Transport};
@@ -1780,5 +1795,35 @@ mod tests {
             ..slot
         };
         assert_eq!(research_refresh_target(&broken), None);
+    }
+
+    /// A catch-up szándékosan régi fájlt olvas újra: a frissesség-kapu csak a
+    /// napi slotra vonatkozik, különben a tegnapi eredmények 6 órát késnek.
+    #[test]
+    fn only_slot_refresh_requires_a_fresh_research_file() {
+        let job = |entity_key: &str, event_type: &str| FetchJob {
+            id: Uuid::nil(),
+            source_slug: "research".into(),
+            domain: "day".into(),
+            entity_key: entity_key.into(),
+            event_type: event_type.into(),
+            time_window: "2026-12-12".into(),
+            due_at: Utc::now(),
+            priority: 0,
+        };
+        assert!(research_refresh_requires_fresh_file(&job(
+            "slot-02", "refresh"
+        )));
+        assert!(!research_refresh_requires_fresh_file(&job(
+            "catchup-2026-12-11",
+            "refresh"
+        )));
+        assert!(!research_refresh_requires_fresh_file(&job(
+            "slot-02",
+            "discovery"
+        )));
+        assert!(!research_refresh_requires_fresh_file(&job(
+            "all", "refresh"
+        )));
     }
 }

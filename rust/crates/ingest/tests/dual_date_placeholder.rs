@@ -1,13 +1,11 @@
 //! S-S261 kutatás: két dátumú, ugyanazon (home, away, competition, season)
 //! triplettel rendelkező fixture — a `date_only` placeholder és a korábbi
-//! `exact` pár nem olvad össze a jelenlegi natural-key kereséssel.
+//! `exact` pár ne olvadjon két sorba a natural-key keresésnél.
 //!
-//! A teszt külön fájlban él, hogy a `canonicalize.rs` és
-//! `cross_source_bridge.rs` idegen uncommitted diffjét ne érintsük.
-//! Jelenleg ez a JELENLEGI viselkedést rögzíti: a `date_only` placeholder
-//! a beadott napra keres, ezért új sort kap. Amikor a keresés ±2 napra és
-//! az `exact` meglévő sorra is kiterjed, a `links_to_existing_exact` állítás
-//! igaz lesz, és ez a teszt a javítás regresziós kapujává válik.
+//! S289: a keresés ±2 napra és a meglévő `exact` sorra is kiterjed, ezért
+//! a helyőrző már nem hoz létre második sort. Ez a teszt a javítás
+//! regressziós kapuja: a linkelésnek megtörténnie kell, a valódi kickoff és
+//! a pontosság pedig nem változhat.
 
 use chrono::{DateTime, TimeZone, Utc};
 use football_ingest::canonicalize::Canonicalizer;
@@ -197,12 +195,10 @@ fn dual_date_day(
 
 /// Külön dátumú exact pár → a `date_only` placeholder NEM hoz létre új sort.
 ///
-/// JELENLEGI ÁLLAPOT: a keresés a beadott napra szűr, így a teszt a
-/// `current_behavior_*` állításokat méri. A kívánt javítás után ezeket kell
-/// `links_to_existing_exact`-ra cserélni (a `canonicalize.rs:1312-1318`
-/// idegen hunk gazdájának jóváhagyásával).
+/// S289: a ±2 napos keresés óta a helyőrző a meglévő exact sorra linkel;
+/// a valódi kickoff és a pontosság nem változhat.
 #[tokio::test]
-async fn dual_date_placeholder_vs_exact_same_triple_current_behavior() {
+async fn dual_date_placeholder_links_to_existing_exact() {
     let pool = test_pool().await;
     let source = seed_source(&pool, "s261").await;
     let country = Uuid::now_v7();
@@ -224,20 +220,15 @@ async fn dual_date_placeholder_vs_exact_same_triple_current_behavior() {
     let day = dual_date_day("s261", home, away, placeholder_kickoff);
     let materialized = Canonicalizer::materialize(&pool, &day).await.unwrap();
 
-    let links_to_existing_exact = materialized.matches[0].match_id == existing;
-    let rows_after = count(&pool, "SELECT count(*) FROM core.match").await;
-    // A kívánt gyökérok-javítás elfogadásáig ezek a JELENLEGI viselkedést rögzítik.
     assert_eq!(
-        rows_after,
-        if links_to_existing_exact { 1 } else { 2 },
-        "a linkelt eredménytől függetlenül pontosan ennyi sort kell látni"
+        materialized.matches[0].match_id, existing,
+        "a date_only helyőrző a meglévő exact sorra linkel"
     );
-    if !links_to_existing_exact {
-        eprintln!(
-            "S261 NEM ELLENŐRZÖTT: a 12-06-os date_only placeholder nem linkel a \
-             12-04-es exact párra (jelenlegi viselkedés, új sor keletkezett)"
-        );
-    }
+    let rows_after = count(&pool, "SELECT count(*) FROM core.match").await;
+    assert_eq!(
+        rows_after, 1,
+        "nem keletkezhet második sor ugyanarra a fixture-re"
+    );
     let (precision, kickoff): (String, DateTime<Utc>) =
         sqlx::query_as("SELECT kickoff_precision, kickoff_at FROM core.match WHERE id=$1")
             .bind(existing)

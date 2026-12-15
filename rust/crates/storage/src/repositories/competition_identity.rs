@@ -333,15 +333,17 @@ async fn competition_by_alias(
            AND a.status = 'reviewed'
            AND identity.fold_name(a.alias) = $1
            AND (
-                 $2::text IS NULL
-                 OR a.country_code = $2
-                 OR (a.country_code IS NULL
-                     AND ($3::uuid IS NULL OR c.country_id IS NULL OR c.country_id = $3))
-                 -- S261: azonos országkodú reviewed alias akkor is feloldja a
-                 -- versenyt, ha a meglévő entitás country_id-je NULL.
-                 OR (a.country_code IS NOT NULL
-                     AND a.country_code = $2
-                     AND c.country_id IS NULL)
+                 -- S317: ha a forrás országa ismert, az alias országának
+                 -- egyeznie kell. Ha csak a verseny országa ismert, a
+                 -- verseny országához kell illeszkedni. Korábban a $2 IS NULL
+                 -- ág az egész ország-szűrést kikapcsolta, ezért a semleges
+                 -- INT/XX forrásországú általános nevek (Première Ligue,
+                 -- Serie C) a legtöbb meccses, más országú/szintű versenyre
+                 -- oldódtak.
+                 ($2::text IS NOT NULL AND a.country_code = $2)
+                 -- Nincs ország-kontextus: a régi semleges wildcard marad.
+                 OR ($2::text IS NULL AND $3::uuid IS NULL)
+                 OR ($3::uuid IS NOT NULL AND (c.country_id = $3 OR c.country_id IS NULL))
                )
          ORDER BY (a.country_code = $2) DESC NULLS LAST,
                   (SELECT count(*) FROM core.match m WHERE m.competition_id = c.id) DESC,
