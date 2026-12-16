@@ -26,7 +26,7 @@ pub async fn run(pool: &PgPool, store: &ObjectStore, action: BackfillAction) -> 
         } => {
             run_v1_import(
                 &pool,
-                &store,
+                store,
                 tournament,
                 from_year,
                 to_year,
