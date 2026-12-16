@@ -16,36 +16,43 @@ majd a 6. pontban egy tiszta új ág a teljes app-reformhoz.
 - [ ] Branch-stratégia a 6. ponthoz: rövid életű `feat/` ágak a `main`-ről,
       zöld kapu után merge/push, beépült ág azonnal törölve.
 
-## 2. Mappák és fájlok rendezése — FELMÉRÉS
+## 2. Mappák és fájlok rendezése — KÉSZ
 
 Kiinduló számok:
 
 - Gyökér: csak a szükséges belépő fájlok (`.env.example`, `.gitignore`,
   `AGENTS.md`, `README.md`, `rust-toolchain.toml`) — rendben.
 - `scripts/`: 204 fájl laposan (147 SQL, 32 shell, 14 Python, 6 Swift).
-  Ebből 98 `corrections-*`, 25 `rollback-*`, 28 `check-*`, 9 `run-*`,
-  4 `replay-*`, 4 `audit-*`, 2 `verify-*`, 2 `.obsolete`.
-- `docs/`: 213 fájl; 2 kifejezetten régi, dátumozott gyökér-dokumentum
-  (`2026-12-04-adatlefedettseg.md`, `2026-12-04-v1-project-offboarding.md`).
-- `docs/superpowers/plans/`: 79 fájl, `specs/`: 27 fájl.
-- Törékeny pontok: CI (`.github/workflows/ci.yml`) és a launchd agentek
-  (`~/Library/LaunchAgents/hu.bandi86.football.v2.plist`) konkrét scriptutakat
-  használnak; a dokumentációkban 185 scriptútvonal-hivatkozás van.
-- Néhány dokumentált scriptútvonal nem létezik (`check-toolchain.sh`,
-  `collect-only.sh`, `run-footballd.sh`, `swift-env.sh`, `team_dup_groups.py`,
-  `probe_obscura_transport.py`) — a következő szeletben ellenőrizni kell.
+- `docs/`: 213 fájl; 2 gyökér-dokumentum.
+- Törékeny pontok: CI és a launchd agentek konkrét scriptutakat használnak;
+  a dokumentációkban 185 scriptútvonal-hivatkozás volt.
 
-Tervezett szeletek:
+Elvégzett szeletek:
 
-- [ ] 2a: `scripts/` kategorizálása: állandó eszközök a `scripts/` gyökerében,
-      a dátumozott egyszeri adatjavító/ellenőrző/rollback artefaktumok
-      év-hónap mappákba (`scripts/fixes/2026-12/` stb.); minden hivatkozás
-      frissítése, elavult/hiányzó hivatkozások jelölése.
-- [ ] 2b: `docs/` rendezése: a két gyökér-dokumentum besorolása, elavult
-      dokumentumok jelölése (tartalom törlése nélkül), index/olvasmányrend.
-- [ ] 2c: gyökér és ignorált fájlok ellenőrzése, generált/ideiglenes
-      maradványok listázása (törlés csak külön jóváhagyással).
-
+- [x] 2a: `scripts/` kategorizálása: az állandó eszközök (38 fájl + `archive/`
+      mappa) a `scripts/` gyökerében maradtak; a 167 dátumozott egyszeri
+      artefaktum (`corrections-*`, `rollback-*`, `check-*`, `run-*`,
+      `replay-*`, `audit-*`, `verify-*`, `referee-bootstrap-*`,
+      `.obsolete`, `verify-laliga2-uy-merge.sql`) a
+      `scripts/archive/2026-11/` és `scripts/archive/2026-12/` alá került
+      (`git mv`), minden hivatkozás frissítve (168 fájl).
+      Ellenőrzés: archív scriptek belső hivatkozásai 0 hibásak; a maradó
+      hiányzó `scripts/...` hivatkozások (14 db) történelmi tervek, külső
+      research/v1 scriptek vagy szándékos példák, nem futó útvonalak.
+- [x] 2b: `docs/` rendezése:
+      `docs/ORA-LEFEDETTSEG-2026-12-04.md` → `docs/research/2026-12-04-adatlefedettseg.md`;
+      `docs/v1-project-offboarding-2026-12-04.md` → `docs/decisions/2026-12-04-v1-project-offboarding.md`;
+      a hivatkozások frissítve. A korábban hiányzónak jelzett scriptek
+      (`check-toolchain.sh`, `run-footballd.sh`, `team_dup_groups.py`,
+      `probe_obscura_transport.py`) vagy törölt/átalakított v2-eszközök,
+      vagy külső (research/v1) scriptek, vagy tervezett, meg nem valósított
+      fájlok — hibás futó hivatkozás nincs.
+- [x] 2c: gyökér és helyi fájlok: a gitignore-olt, regenerálható
+      gyorsítótárak törölve (felhasználói jóváhagyással): `rust/target`
+      (17 GB), `apps/.build` (282 MB), generált `apps/FootballApp.xcodeproj`.
+      A szabad lemezterület 9,2 GiB → 26 GiB. `backups/`, `data/`, `notes/`
+      érintetlen; a futó daemon a saját agent-binárjét használja, nem a
+      törölt targetet.
 ## 3. Egyszerűsítés, refactor, kódjavítás, gyorsítás — TERVEZÉS
 
 - [ ] 3a: statikus felmérés: clippy, halott kód, duplikált helperek, nagy

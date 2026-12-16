@@ -368,3 +368,23 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
     `main` = `origin/main` = `bdc0730`.
 - Dokumentáció: `docs/superpowers/plans/2026-12-16-rendezes-es-refaktor-terv.md`.
 - Következő döntési pont: a 2. feladat (mappák/fájlok) szeleteinek jóváhagyása.
+
+## 9. Rendezési kör — 2. szelet: Mappák és fájlok rendezése (2026-12-16)
+
+- [x] `scripts/`: 167 dátumozott egyszeri artefaktum `git mv`-vel
+      `scripts/archive/2026-12/` (166) és `scripts/archive/2026-11/` (1) alá;
+      a 38 állandó eszköz a `scripts/` gyökérben maradt. Hivatkozás-frissítés
+      168 fájlban (dokumentációk + archív scriptek).
+- [x] Ellenőrzés: `scripts/archive` belső `scripts/...` hivatkozásai közül
+      0 nem létezik; `README.md` scripthivatkozásai mind léteznek; a maradó
+      14 nem létező hivatkozás történelmi terv / külső v1-research script /
+      példa, nem futó parancs.
+- [x] `docs/`: `ORA-LEFEDETTSEG-2026-12-04.md` → `docs/research/2026-12-04-adatlefedettseg.md`;
+      `v1-project-offboarding-2026-12-04.md` → `docs/decisions/2026-12-04-v1-project-offboarding.md`;
+      hivatkozások frissítve.
+- [x] Regenerálható helyi gyorsítótárak törölve (jóváhagyással):
+      `rust/target` (17 GB), `apps/.build` (282 MB), `apps/FootballApp.xcodeproj`.
+      Szabad hely: 9,2 GiB → 26 GiB. A futó `footballd` (PID 25106) az agent-binárból
+      fut, érintetlen; `backups/`, `data/`, `notes/` érintetlen.
+- Dokumentáció: a rendezési terv 2. pontja KÉSZ-re állítva.
+- Következő döntési pont: 3. feladat (egyszerűsítés/refactor) felmérésének jóváhagyása.
