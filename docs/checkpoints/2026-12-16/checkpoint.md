@@ -105,6 +105,23 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
       (verified 695 327 / provisional 537 315 / withheld 2 522), a FOREIGN
       blokkoló maradt 2 (a C-csoportos meccsek), azaz a besorolás nem hozott
       új blokkolót.
+- [x] S28 A 2 maradó ellentmondó eredményű dátumon-átnyúló pár lezárása
+      forrás-ellenőrzéssel:
+      - **Stabæk–Lyn 2026-08-08**: 5 független forrás (stabak.no, sbkscores.com,
+        scoreslive.co.uk, scoreninety.com, footypulse.org) a **4-3**-at igazolja.
+        A v1-import date_only sor (08-09 14:00, 2-0) hibás dátumú/eredményű
+        duplikátum → `dedupe pair` a research sorba (survivor 16:00 exact, 4-3).
+      - **AmaZulu–Milford 2026-11-28**: a meccset félidőben (0-2) leállították
+        (eső, használhatatlan pálya), a PSL szabálya szerint 2026-12-09-én
+        teljes egészében újrajátszották (AmaZulu 1-0 Milford) — kickoff.com,
+        africasoccer.com, republictimes.co.za, thesouthafrican.com, sabcsport.com.
+        A 11-28-i sor `finished` 0-2-ről `abandoned` + eredmény-sor törölve
+        (auditált `match_status_fix`, old_row+old_result_row; rollback script).
+        Az ESPN-kulcs dátumváltásából keletkezett 11-29-i research-sor a 12-09-i
+        replay duplikátuma → `dedupe pair` a replay sorba (survivor 12-09 17:30,
+        1-0, manual-ui+openfoot+research).
+      Reverify 5 érintett nap (08-08, 08-09, 11-28, 11-29, 12-09), 0 hiba;
+      `dedupe fixtures` 2026: 0 csoport, 0 biztonságos, **0 kockázatos** pár.
 - [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
@@ -220,14 +237,14 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
 
 ### Záró mérések (S16–S26 után)
 
-- Meccs: **1 235 728** (a C7 duplikátum-köteg 554 sorral csökkentette: 439
+- Meccs: **1 235 726** (a C7 duplikátum-köteg 554 sorral csökkentette: 439
   azonos-napos, 144 dátumon-átnyúló, 5 kézi pár, 1 limit-próba; a korábbi
   19 merge ezen felül van).
-- Publish gate: **695 327** `verified_publish`, **537 315**
+- Publish gate: **695 325** `verified_publish`, **537 315**
   `provisional_publish`, **2 522** `withheld`.
 - Duplikátum: `duplikált kickoff-csoport: 0`, `duplikált fixture-csoport: 0`,
   `feloldatlan cross-source duplikátum: 0`; a `dedupe fixtures` dry-run
-  legfeljebb **2** kockázatos párt lát (ellentmondó eredmény, lásd S24).
+  **0** kockázatos párt lát (a 2 ellentmondó pár S28-ban forrással lezárva).
 - Függő identitás-review: **18 → 0**. FOREIGN-blokkolt withheld: **2** (a két
   forrás-ellenőrzést igénylő C-csoportos meccs).
 - `XX` országú csapat: 1 727 → **725** (S27: 956 csapat ország-pótlás; a

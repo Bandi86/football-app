@@ -89,9 +89,17 @@ A fixture-duplikátum csak akkor vonható össze, ha az azonosság bizonyított:
 3. **Leállított (`canceled`) és archivált placeholder sor nem jelölt** — sem
    túlélőként, sem áldozatként. Korábban egy placeholder győztes az élő sort is
    leállította, és a fixture mindkét sorból eltűnt.
-4. **Ellentmondó eredmény → nincs merge.** Két pár maradt ilyen
-   (Stabæk–Lyn 2026-08-08: 4-3 vs 2-0; AmaZulu–Milford 2026-11-28: 0-2 vs 1-0);
-   ezekhez forrás-ellenőrzés kell, kitalált eredmény nem kerülhet be.
+4. **Ellentmondó eredmény → nincs merge, amíg forrás nem dönt.** A két
+   maradó pár (S28) forrás-ellenőrzéssel lezárult:
+   - Stabæk–Lyn 2026-08-08: több független forrás (stabak.no, sbkscores.com,
+     scoreslive.co.uk, scoreninety.com, footypulse.org) a 4-3-at igazolja; a
+     v1-import date_only sor (08-09, 2-0) hibás dátumú és eredményű duplikátum
+     → merge a research sorba.
+   - AmaZulu–Milford 2026-11-28: a meccset félidőben (0-2) leállították (eső,
+     használhatatlan pálya), a PSL szabályai szerint 2026-12-09-én teljesen
+     újrajátszották (AmaZulu 1-0 Milford) — a 11-28-i sor `abandoned`, eredmény
+     nélkül; az ESPN idény-kulcs dátumváltásából keletkezett 11-29-i sor a
+     12-09-i replay duplikátuma → merge a replay sorba.
 5. **Fordított orientációjú, de azonos eredményű v1-sor** (3 AFCON-selejtező,
    ukrán Premier League) kézi merge, jegyzettel: a v1-sor eredménye a kanonikus
    irányban szerepel, tehát a csapat-orientáció a hiba, nem az eredmény. A
