@@ -350,3 +350,21 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
   közötti meccs (a hét utolsó napjai), a források még nem publikáltak
   eredményt rájuk. Kitalált eredmény nem kerül be; a pótlás forrásból
   (`result-fill`) vagy a következő ingest-kör dolga.
+
+---
+
+## 8. Rendezési kör — 1. szelet: Git rendezés (2026-12-16)
+
+- Kiinduló: a `feat/v1-gapfill-2026-08-elott` ág 88 committal a `main`/az
+  `origin/main` előtt; minden más branch (7 helyi, 21 távoli) be volt épülve.
+  Időközben a `bdc0730` commit (`scripts/v2-imports.sh`) a jelenlegi ágra került.
+- Végrehajtva (felhasználói jóváhagyással):
+  - [x] `main` fast-forward `1179288` → `bdc0730`, push `origin/main`-re.
+  - [x] Új munkaág: `chore/rendezes-2026-12-16` a `main` tetejéről.
+  - [x] 7 helyi branch törölve (csak a `main` és a `chore/rendezes-2026-12-16` maradt).
+  - [x] 20 távoli branch törölve (`feat/*`); `origin/main` maradt, `git fetch --prune` után
+    `git branch -a` csak `main` + `chore/rendezes-2026-12-16` + `origin/main`.
+  - [x] Ellenőrzés: `git status --short --branch` tiszta;
+    `main` = `origin/main` = `bdc0730`.
+- Dokumentáció: `docs/superpowers/plans/2026-12-16-rendezes-es-refaktor-terv.md`.
+- Következő döntési pont: a 2. feladat (mappák/fájlok) szeleteinek jóváhagyása.
