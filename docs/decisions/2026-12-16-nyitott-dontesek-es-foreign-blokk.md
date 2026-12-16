@@ -104,3 +104,28 @@ A fixture-duplikátum csak akkor vonható össze, ha az azonosság bizonyított:
    ukrán Premier League) kézi merge, jegyzettel: a v1-sor eredménye a kanonikus
    irányban szerepel, tehát a csapat-orientáció a hiba, nem az eredmény. A
    túlélő mindig a pontos idejű, provenance-szel bíró research sor.
+
+## 6. Iker- és névvariáns-csapatok (S29–S30) — mi miért egy csapat
+
+- **Tartalékcsapat-jelölések ekvivalensek**: `B`, `II`, `2` és `Jong …`
+  ugyanannak a klubnak a tartalékcsapatát jelöli (pl. Villarreal B = Villarreal II,
+  Ajax II = Jong Ajax, PSV II = Jong PSV, Portland Timbers 2 = Portland Timbers II).
+  A névvariánsok merge-elve, a meglévő szabály szerinti azonos kontextussal
+  (ország/nem/korosztály/ág) és `--via-alias` bizonyítékkal; az áldozat neve
+  reviewed aliasként marad a túlélőn, így a forrás-linker továbbra is megtalálja.
+- **Női névvariánsok**: `W`, `(W)`, `(női)` ugyanazt a női csapatot jelöli
+  (Arsenal W = Arsenal (női), Burnley FC Women (W) = Burnley (női), FC Köln (W)
+  = Köln (női) stb.). Az azonos nevu, de két forrásból külön létrejött angol női
+  kupacsapatok szintén merge-elve.
+- **Burnley FC = Burnley** (a v1 1960–67-es európai kupa-meccsei), **Al Fateh FC =
+  Al Fateh**, **Petrojet-Suez = Petrojet**. Az `Arsenal W` országa GB-ENG → GB,
+  hogy az angol klubok konvenciójához (GB, 1462 klub) illeszkedjen.
+- **Merge utáni duplikátum-meccsek**: a merge-ek azonossá teszik a két érintett
+  csapat v1-data_only és research exact sorait ugyanarra a napra; ezeket a
+  `dedupe fixtures` (eredmény-egyezés mellett) rendezte. Ahol a verseny-entitás
+  is eltért (Liga F vs Primera División Femenina), kézi `dedupe pair` döntött a
+  research (kanonikus nevű) Liga F sor javára.
+- **Nyitva**: a Primera División Femenina 2026/27 maradék 21 v1-meccse a Liga F
+  research soraival szemben (eltérő csapatnévvariánsok, pl. Logroño (női) vs
+  Logroño United (W), Badalona (női) vs Levante Badalona W, Madrid (női) vs
+  Madrid CFF W) — külön női-liga konszolidációs szelet.
