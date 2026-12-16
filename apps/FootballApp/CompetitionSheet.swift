@@ -12,6 +12,10 @@ struct CompetitionSheet: View {
     let competitionId: UUID
     let name: String
     var date: Date = Date()
+    /// Jobb oldali inspectorba ágyazva (nincs saját fejléc/keret/bezárás).
+    var embedded = false
+    var onOpenMatch: ((UUID) -> Void)? = nil
+    var onOpenTeam: ((UUID, String) -> Void)? = nil
     @State private var model = CompetitionDetailModel()
     @State private var tab: CompetitionTab = .matches
     @State private var selectedMatch: SelectedMatch?
@@ -29,27 +33,33 @@ struct CompetitionSheet: View {
     }
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(name.uppercased())
-                    .font(.appLabel(11))
-                    .tracking(2)
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .accessibilityIdentifier("competition.detail")
-                Spacer()
-                Button("Bezárás") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(AppTheme.secondaryText)
-            }
-            .padding(.horizontal, AppTheme.Spacing.xl)
-            .padding(.vertical, 14)
+        Group {
+            if embedded {
+                content
+            } else {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(name.uppercased())
+                            .font(.appLabel(11))
+                            .tracking(2)
+                            .foregroundStyle(AppTheme.secondaryText)
+                            .accessibilityIdentifier("competition.detail")
+                        Spacer()
+                        Button("Bezárás") { dismiss() }
+                            .keyboardShortcut(.cancelAction)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(AppTheme.secondaryText)
+                    }
+                    .padding(.horizontal, AppTheme.Spacing.xl)
+                    .padding(.vertical, 14)
 
-            Rectangle().fill(AppTheme.hairline).frame(height: 1)
-            content
+                    Rectangle().fill(AppTheme.hairline).frame(height: 1)
+                    content
+                }
+                .frame(minWidth: 760, minHeight: 620)
+                .background(AppTheme.background)
+            }
         }
-        .frame(minWidth: 760, minHeight: 620)
-        .background(AppTheme.background)
         .task(id: competitionId) { await model.load(id: competitionId, date: date) }
         .sheet(item: $selectedMatch) { item in
             MatchDetailSheet(matchId: item.id)
@@ -104,7 +114,7 @@ struct CompetitionSheet: View {
                     focusedMatch: nil
                 ) { id in
                     if let uuid = UUID(uuidString: id) {
-                        selectedMatch = SelectedMatch(id: uuid)
+                        if let onOpenMatch { onOpenMatch(uuid) } else { selectedMatch = SelectedMatch(id: uuid) }
                     }
                 }
             case .standings:
@@ -350,7 +360,7 @@ struct CompetitionSheet: View {
                         Rectangle().fill(AppTheme.hairline).frame(height: 1)
                         ForEach(rows) { row in
                           Button {
-                            selectedTeam = EntityTarget(id: row.teamId, name: row.name, kind: "team")
+                            openTeam(row.teamId, row.name)
                           } label: {
                             HStack(spacing: AppTheme.Spacing.s) {
                                 Text("\(row.position)")
@@ -425,7 +435,7 @@ struct CompetitionSheet: View {
 
     private func teamRow(_ team: CompetitionTeam) -> some View {
         Button {
-            selectedTeam = EntityTarget(id: team.teamId, name: team.name, kind: "team")
+            openTeam(team.teamId, team.name)
         } label: {
         HStack(spacing: AppTheme.Spacing.m) {
             TeamMark(path: team.logo, store: model.logos)
@@ -461,6 +471,10 @@ struct CompetitionSheet: View {
                 .foregroundStyle(AppTheme.secondaryText)
         }
         .frame(width: 42, alignment: .trailing)
+    }
+
+    private func openTeam(_ id: UUID, _ name: String) {
+        if let onOpenTeam { onOpenTeam(id, name) } else { selectedTeam = EntityTarget(id: id, name: name, kind: "team") }
     }
 }
 

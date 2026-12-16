@@ -1,0 +1,53 @@
+# Főoldal és inspector UX-audit / redesign (2026-12-16)
+
+## Kiindulás és minta
+A Football Manager 27 / modern sportadat-appok (FotMob, Sofascore) közös tanulsága:
+- **egy képernyő = egy fő történet**: bal oldalon a böngészhető lista, jobb oldalon
+  a kijelölt elem részletes kontextusa;
+- a részletek nem modális ablakokban nyílnak, hanem **ugyanabban a jobb oldali
+  panelben navigálnak** (meccs → csapat → verseny → meccs), visszaúttal;
+- a widgetek egységesek: minden kártya egy kérdésre válaszol (mikor? kik? mi az
+  esély? mi a forma? mi történt? mi hiányzik?);
+- a felső sáv a navigációé, a tartalom a listáé és az inspectoré.
+
+## Mi volt jó a jelenlegi főoldalon
+- bal lista / jobb részletező kiosztás már megvolt széles ablakban;
+- napi KPI-sáv, érdekességek, értékjelölt szűrő, kompakt/kártyás nézet;
+- a meccs-részletező 10 szekciója és az Elemzés/Összefüggések tartalom gazdag;
+- a keresés, kedvencek, összecsukható ligák jó alapot adnak.
+
+## Mi zavaró / mi hiányzott
+- a csapat- és versenyhivatkozások a meccs-részletezőből **modális sheetet**
+  nyitottak, elveszítve a bal oldali listát és a kontextust;
+- a jobb panel üres állapota csak ennyi volt: „Válassz meccset”;
+- nem volt navigációs útvonal (honnan jöttem, hogyan megyek vissza);
+- a jobb panel egyetlen nézetet mutatott, nem tudott csapatot/versenyt váltani;
+- a meccs-részletező hosszú volt, de az Elemzés már külön szekcióba került.
+
+## Új működés (most beépítve)
+- **Inspector stack** a jobb oldali panelen:
+  - `match → team / competition / match` célpontok,
+  - a meccs-részletező csapat-, verseny- és meccslinkjei nem sheetet nyitnak,
+    hanem a panelen belül navigálnak;
+  - vissza gomb (⌘[), útvonal-felirat (pl. „Meccs / Csapat”), bezárás;
+  - a `TeamSheet` és `CompetitionSheet` beágyazható módban (`embedded`) fut,
+    saját fejléc/keret nélkül, ugyanazokkal az adatokkal és fülökkel;
+  - a bal oldali lista kijelölése megmarad, a jobb panel vált.
+- **Üres állapot** magyarázattal: válassz meccset, a részletezőből csapatra és
+  versenyre is ugorhatsz.
+
+## Következő widget-ötletek (a minta alapján, későbbi szeletekre)
+1. Csapat-adatlap a jobb panelen widget-rácsban: forma, következő 3 meccs,
+   Elo-trend, hazai/idegen mérleg, keret, sérülések.
+2. Verseny-adatlap: tabella + következő forduló + legnagyobb value-jelek.
+3. Meccs-kártyán közvetlen csapat/liga link (kattintható címer/név), hogy a
+   listából is lehessen váltani.
+4. Panel összecsukható szekciói és „kedvenc widgetek” beállítás.
+5. Kanonikus piac-nevek egységesítése az odds-mátrixban (dc/double_chance stb.).
+
+## Érintett fájlok
+- `MatchDetailPanel.swift` — inspector stack, útvonal-sáv, beágyazott nézetek.
+- `MatchDetailSheet.swift` — `MatchDetailPane` külső link-callbackjei.
+- `TeamSheet.swift`, `CompetitionSheet.swift` — `embedded` mód és navigációs
+  callbackek (`onOpenMatch`, `onOpenTeam`, `onOpenPlayer`).
+- `ReformComponents.swift`, `ReformMatchVisuals.swift` — korábbi reform-widgetek.

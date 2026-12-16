@@ -13,6 +13,10 @@ struct TeamSheet: View {
 
     let teamId: UUID
     let name: String
+    /// Jobb oldali inspectorba ágyazva (nincs saját fejléc/keret/bezárás).
+    var embedded = false
+    var onOpenMatch: ((UUID) -> Void)? = nil
+    var onOpenPlayer: ((UUID) -> Void)? = nil
     @State private var model = TeamDetailModel()
     @State private var selectedMatch: SelectedMatch?
     @State private var selectedPlayer: SelectedPlayer?
@@ -20,27 +24,33 @@ struct TeamSheet: View {
     @Environment(\.dismiss) private var dismiss
 
     var body: some View {
-        VStack(spacing: 0) {
-            HStack {
-                Text(name.uppercased())
-                    .font(.appLabel(11))
-                    .tracking(2)
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .accessibilityIdentifier("team.detail")
-                Spacer()
-                Button("Bezárás") { dismiss() }
-                    .keyboardShortcut(.cancelAction)
-                    .buttonStyle(.plain)
-                    .foregroundStyle(AppTheme.secondaryText)
-            }
-            .padding(.horizontal, 24)
-            .padding(.vertical, 14)
+        Group {
+            if embedded {
+                content
+            } else {
+                VStack(spacing: 0) {
+                    HStack {
+                        Text(name.uppercased())
+                            .font(.appLabel(11))
+                            .tracking(2)
+                            .foregroundStyle(AppTheme.secondaryText)
+                            .accessibilityIdentifier("team.detail")
+                        Spacer()
+                        Button("Bezárás") { dismiss() }
+                            .keyboardShortcut(.cancelAction)
+                            .buttonStyle(.plain)
+                            .foregroundStyle(AppTheme.secondaryText)
+                    }
+                    .padding(.horizontal, 24)
+                    .padding(.vertical, 14)
 
-            Rectangle().fill(AppTheme.hairline).frame(height: 1)
-            content
+                    Rectangle().fill(AppTheme.hairline).frame(height: 1)
+                    content
+                }
+                .frame(minWidth: 760, minHeight: 600)
+                .background(AppTheme.background)
+            }
         }
-        .frame(minWidth: 760, minHeight: 600)
-        .background(AppTheme.background)
         .task(id: teamId) { await model.load(id: teamId) }
         .sheet(item: $selectedMatch) { item in
             MatchDetailSheet(matchId: item.id)
@@ -123,7 +133,7 @@ struct TeamSheet: View {
                         Group {
                             if let playerId = player.playerEntityId {
                                 Button {
-                                    selectedPlayer = SelectedPlayer(id: playerId)
+                                    if let onOpenPlayer { onOpenPlayer(playerId) } else { selectedPlayer = SelectedPlayer(id: playerId) }
                                 } label: {
                                     Text(playerLabel(player))
                                 }
@@ -152,7 +162,7 @@ struct TeamSheet: View {
                     focusedMatch: nil
                 ) { id in
                     if let uuid = UUID(uuidString: id) {
-                        selectedMatch = SelectedMatch(id: uuid)
+                        if let onOpenMatch { onOpenMatch(uuid) } else { selectedMatch = SelectedMatch(id: uuid) }
                     }
                 }
             }

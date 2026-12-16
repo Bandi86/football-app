@@ -35,6 +35,11 @@ struct MatchDetailPane: View {
     /// A tartalom maximális szélessége. A sheet a régi 860 pt-et használja,
     /// a széles jobb panel viszont kihasználja a rendelkezésre álló helyet.
     var contentMaxWidth: CGFloat? = nil
+    /// Inspector-navigáció: ha meg van adva, a csapat/verseny/meccs linkek
+    /// nem sheetet nyitnak, hanem a jobb oldali panel rétegébe navigálnak.
+    var onOpenTeam: ((UUID, String) -> Void)? = nil
+    var onOpenCompetition: ((UUID, String) -> Void)? = nil
+    var onOpenMatch: ((UUID) -> Void)? = nil
 
     @State private var model = MatchDetailModel()
     @State private var overlay: DetailOverlay?
@@ -130,12 +135,14 @@ struct MatchDetailPane: View {
                 logos: model.logos,
                 contentMaxWidth: contentMaxWidth,
                 accessibilityPrefix: accessibilityPrefix,
-                onSelectMatch: { overlay = .match(SelectedMatch(id: $0)) },
+                onSelectMatch: { id in
+                    if let onOpenMatch { onOpenMatch(id) } else { overlay = .match(SelectedMatch(id: id)) }
+                },
                 onSelectTeam: { id, name in
-                    overlay = .entity(EntityTarget(id: id, name: name, kind: "team"))
+                    if let onOpenTeam { onOpenTeam(id, name) } else { overlay = .entity(EntityTarget(id: id, name: name, kind: "team")) }
                 },
                 onSelectCompetition: { id, name in
-                    overlay = .entity(EntityTarget(id: id, name: name, kind: "competition"))
+                    if let onOpenCompetition { onOpenCompetition(id, name) } else { overlay = .entity(EntityTarget(id: id, name: name, kind: "competition")) }
                 },
                 onSelectPlayer: { overlay = .player($0) }
             )
