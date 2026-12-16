@@ -166,6 +166,6 @@ csak a nagyobb, egyoldalú külföldi klasszterek):
 - Vitez [HR] a Premijer Liga [BA] versenyben (154).
 
 Ezek külön, forrás-ellenőrzött relink-szeletet igényelnek (a helyes cél-entitás
-azonosítása + a meccsek átkötése; a Budapest-országkódoktól eltekintve a
+azonosítása + a meccsek átkötése; a brit országkódoktól eltekintve a
 GB-*/skót/norvég stb. sorok legitim kivételek: Derry City [IE], Toronto/Vancouver/
 Montreal [MLS US], Wellington Phoenix [AU], Eschen/Balzers [CH 1. Liga]).
