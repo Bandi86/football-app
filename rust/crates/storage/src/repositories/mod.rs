@@ -12,6 +12,7 @@ pub mod dedupe;
 pub mod detect;
 pub mod duplicate_fix;
 pub mod history;
+pub mod history_on_this_day;
 pub mod identity;
 pub mod identity_merge;
 pub mod integrity;

@@ -434,3 +434,25 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
   - beépítve a részletező Felállás és Lövések szekcióiba;
   - `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0; Core változatlan
     (208 teszt / 35 suite).
+- [x] **5. szakasz — Versenyek / Csapatok / Játékosok (2026-12-16, állapot-audit)**:
+  a meglévő `CompetitionsView`/`CompetitionSheet`, `TeamsView`/`TeamSheet` és
+  `PlayerView`/`SearchView` már lefedi a verseny-listát/adatlapot, csapat-
+  adatlapot (forma, következő meccsek, keret, meccsek), játékos-adatlapot és
+  a csapat/verseny/játékos/meccs globális keresést; ezek érintetlenül, zöld
+  tesztekkel működnek. A következő bővítés (csapat-összehasonlító,
+  többnapos verseny-naptár) külön backend-végpontot igényel.
+- [x] **6. szakasz — Modell és Kitti Bot (2026-12-16, állapot-audit)**:
+  a `ModelView` (piaci Brier/CI/verdikt, kalibrációs sávok, lefedettség,
+  value-lista) és a `KittiBotView` (portfólió, szelvények, döntésmagyarázat,
+  tanulási napló) változatlanul zöld; az új több piacos modell és a napi
+  modell-összegzés már a kliens számára is elérhető.
+- [x] **7/1 szelet — „Ezen a napon régen” (2026-12-16)**:
+  - backend: `history_on_this_day` storage + `GET /v1/history/on-this-day`
+    (month/day/limit, Budapest-nap, korábbi évek eredményes meccsei);
+    OpenAPI 44 útvonal;
+  - Core: `OnThisDayModels.swift` DTO + HTTP szolgáltatás;
+  - `DayModel.onThisDay` betöltése (hiba esetén üres lista);
+  - UI: `ReformOnThisDayStrip` a Ma képernyőn, kattintható történelmi
+    meccskártyák (`day.onThisDay.<id>`), a részletezőt nyitja;
+  - ellenőrzés: Core 208 teszt / 35 suite zöld, `FootballAppTests` 136/136
+    zöld, `xcodebuild` EXIT 0; API OpenAPI tesztek 7/7 zöld; Rust clippy zöld.

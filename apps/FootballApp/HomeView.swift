@@ -341,6 +341,11 @@ struct HomeView: View {
                     selected = SelectedMatch(id: id)
                 }, valueOnly: $valueOnly, compactMode: $compactList)
             }
+            if !model.onThisDay.isEmpty {
+                ReformOnThisDayStrip(matches: model.onThisDay) { id in
+                    selected = SelectedMatch(id: id)
+                }
+            }
 
             FilterBar(filter: $filter, country: $country, division: $division,
                       featuredOnly: $featuredOnly, womensOnly: $womensOnly,

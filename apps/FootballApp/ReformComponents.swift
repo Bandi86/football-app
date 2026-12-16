@@ -428,3 +428,53 @@ struct ReformContextFactsCard: View {
         }
     }
 }
+
+/// „Ezen a napon régen” sáv (7. szakasz): korábbi évek azonos naptári napjának
+/// eredménnyel rendelkező meccsei; kattintásra a részletező nyílik.
+struct ReformOnThisDayStrip: View {
+    let matches: [OnThisDayMatchDTO]
+    let onSelectMatch: (UUID) -> Void
+
+    private static let yearFormatter: DateFormatter = {
+        let f = DateFormatter()
+        f.locale = Locale(identifier: "hu_HU")
+        f.dateFormat = "yyyy"
+        return f
+    }()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 5) {
+            Text("Ezen a napon régen").sectionLabel()
+            ScrollView(.horizontal, showsIndicators: false) {
+                HStack(spacing: 8) {
+                    ForEach(matches) { match in
+                        Button { onSelectMatch(match.matchId) } label: {
+                            VStack(alignment: .leading, spacing: 2) {
+                                Text(Self.yearFormatter.string(from: match.kickoffAt))
+                                    .font(.appLabel(8))
+                                    .foregroundStyle(AppTheme.accent)
+                                Text("\(match.homeName) – \(match.awayName)")
+                                    .font(.appText(11, weight: .medium))
+                                    .foregroundStyle(AppTheme.primaryText)
+                                    .lineLimit(1)
+                                Text("\(match.homeFt.map(String.init) ?? "–") – \(match.awayFt.map(String.init) ?? "–") · \(match.competitionName)")
+                                    .font(.system(size: 10, weight: .medium).monospacedDigit())
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                    .lineLimit(1)
+                            }
+                            .padding(.horizontal, 10)
+                            .padding(.vertical, 6)
+                            .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                            .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous).strokeBorder(AppTheme.hairline))
+                        }
+                        .buttonStyle(.plain)
+                        .accessibilityLabel("Ezen a napon régen: \(Self.yearFormatter.string(from: match.kickoffAt)), \(match.homeName) – \(match.awayName), \(match.homeFt ?? 0)-\(match.awayFt ?? 0), \(match.competitionName)")
+                        .accessibilityIdentifier("day.onThisDay.\(match.matchId.uuidString)")
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 4)
+    }
+}

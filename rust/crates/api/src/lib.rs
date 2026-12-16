@@ -101,6 +101,10 @@ pub fn router(state: AppState) -> Router {
             "/v1/ops/verification/gates",
             get(routes::verification::gates),
         )
+        .route(
+            "/v1/history/on-this-day",
+            get(routes::on_this_day::on_this_day),
+        )
         .route("/v1/ops/status", get(routes::ops::status))
         .route("/v1/ops/audit", get(routes::audit::audit))
         .route("/v1/ops/summary", get(routes::summary::summary))

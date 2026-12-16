@@ -22,6 +22,8 @@ final class DayModel {
     var state: State = .idle
     /// Napi modell-összegzés (meccsenkénti 1X2/O2.5/BTTS); hiány esetén nil.
     var summary: DaySummaryResponseDTO?
+    /// „Ezen a napon régen” történelmi meccsek; hiba esetén üres lista.
+    var onThisDay: [OnThisDayMatchDTO] = []
     /// Háttér-frissítés hibája: a már megjelenített tartalmat nem törli.
     private(set) var lastRefreshFailed = false
     let logos = LogoStore()
@@ -29,6 +31,7 @@ final class DayModel {
     private let loader: any RuntimeInfoLoading
     private let serviceFactory: (RuntimeInfo) throws -> DayService
     private let summaryServiceFactory: (RuntimeInfo) throws -> DaySummaryService
+    private let onThisDayServiceFactory: (RuntimeInfo) throws -> OnThisDayService
 
     /// Minden `load()` saját generációt kap; csak a legfrissebb generáció
     /// eredménye írhatja felül a `state`-et.
@@ -38,11 +41,13 @@ final class DayModel {
         loader: any RuntimeInfoLoading = RuntimeInfoLoader(),
         serviceFactory: ((RuntimeInfo) throws -> DayService)? = nil,
         summaryServiceFactory: ((RuntimeInfo) throws -> DaySummaryService)? = nil,
+        onThisDayServiceFactory: ((RuntimeInfo) throws -> OnThisDayService)? = nil,
         now: @escaping () -> Date = { Date() }
     ) {
         self.loader = loader
         self.serviceFactory = serviceFactory ?? DayModel.makeService
         self.summaryServiceFactory = summaryServiceFactory ?? DayModel.makeSummaryService
+        self.onThisDayServiceFactory = onThisDayServiceFactory ?? DayModel.makeOnThisDayService
         self.now = now
         let today = now()
         self.selectedDate = today
@@ -66,6 +71,7 @@ final class DayModel {
         if showingLoading {
             state = .loading
             summary = nil
+            onThisDay = []
         }
         let requestedDate = selectedDate
         do {
@@ -85,6 +91,22 @@ final class DayModel {
             } else {
                 guard currentGeneration == generation else { return }
                 summary = nil
+            }
+            if let service = try? onThisDayServiceFactory(info) {
+                var calendar = Calendar(identifier: .gregorian)
+                calendar.timeZone = DayBoundary.timeZone
+                let parts = calendar.dateComponents([.month, .day], from: requestedDate)
+                if let month = parts.month, let day = parts.day,
+                   let loaded = try? await service.load(month: month, day: day, limit: 5) {
+                    guard currentGeneration == generation else { return }
+                    onThisDay = loaded.matches
+                } else {
+                    guard currentGeneration == generation else { return }
+                    onThisDay = []
+                }
+            } else {
+                guard currentGeneration == generation else { return }
+                onThisDay = []
             }
         } catch is CancellationError {
             // Megszakított betöltés: nem hiba, a frissebb betöltés veszi át.
@@ -133,6 +155,13 @@ final class DayModel {
             selectedDate = now()
         }
         knownToday = now()
+    }
+
+    private static func makeOnThisDayService(_ info: RuntimeInfo) throws -> OnThisDayService {
+        guard let baseURL = URL(string: "http://127.0.0.1:\(info.port)") else {
+            throw APIError.runtimeMissing
+        }
+        return HTTPOnThisDayService(baseURL: baseURL, readToken: info.readToken)
     }
 
     private static func makeSummaryService(_ info: RuntimeInfo) throws -> DaySummaryService {

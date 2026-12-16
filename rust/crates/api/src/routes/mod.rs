@@ -19,6 +19,7 @@ pub mod match_micro;
 pub mod match_prediction;
 pub mod model;
 pub mod notes;
+pub mod on_this_day;
 pub mod ops;
 pub mod player;
 pub mod search;
