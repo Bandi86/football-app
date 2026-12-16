@@ -344,3 +344,47 @@ A modell még mindig a piac ALATT van (0.2080 vs 0.1927). A következő
 lépés: a gólmodell valószínűségi felülvizsgálata (a Brier-gap nagy része
 a kalibrációé), vagy olyan bemenet, ami a piacon kivulrol jon (sérülés,
 forma) — az xG-ből mérhetően nem jon many extra.
+
+### 11. 2026-12-16 — mi van még a modellben? (utánamérés)
+
+Az IPF bevezetése után a következő lépések mind mérve lettek (naponkénti
+as-of fit, ugyanaz a minta):
+
+| kísérlet | eredmény | döntés |
+|---|---|---|
+| xG a gólok helyett (nov) | 0.2044 -> 0.2041 | elvetve (dec: 0 xG) |
+| liga-specifikus bázis (kc=10/30/100) | 0.2048 -> 0.2045 | elvetve (zaj) |
+| Platt-kalibráció per kimenet (train 12-01..10, valid 12-11..14) | valid 0.2051 -> 0.2041 | **+0.001**, gyenge; nem épült be |
+| hőmérséklet per kimenet | 0.2051 -> 0.2049 | nincs |
+| half-life / k sweep | 0.2044-0.2057 | érzéketlen (180/8 marad) |
+| sérülés-jel | 0 pre-match sor (mind kickoff UTÁN), dec 0 | **lookahead**, nem használható |
+| FA/Kupa típusú kiugró ligák | liga-gólátlag szór (2.31 vs 3.46) | a liga-bázis sem segített |
+
+### A legfontosabb eredmény: a modell-eltérés a piaccal szemben NEGATÍV
+
+`corr(model_p − market_p, y − market_p)` 2026-12-01..15, mindhárom piac:
+  1x2 −0.0300 (t=−1.85), btts −0.0103, ou −0.0267
+Vagyis amikor a modell „eltér" a piactól, az inkább ROSSZABB, mint a
+piac. Nincs a piacon túli információ. A >0.05 eltérésű sávban (n=1080):
+hit 0.204 vs piac 0.219. Ez lezárja a „csak a kalibrációt kell hangolni"
+út: hiába hangoljuk a görbét, ha a görbe a piacén kívül nem tud
+mást mondani.
+
+### A BTTS/OU piacok rosszabbak, mint az 1X2
+
+Ugyanaz a minta: 1x2 gap 0.0123, btts 0.0199, ou 0.0171. A BTTS/OU a
+gólmodellből (Poisson + rho) származik, a 1x2-nél sokkal többet veszít
+a gólmodell hibájából. A `rho` a fit-elt érték (−0.0246) vs a fix −0.05:
+a mérés szerint nincs különbség (btts 0.2472 vs 0.2464; ou 0.2396 vs 0.2407).
+
+### Következtetés
+
+A modell jelenleg a piac ALATT van mindhárom piacon (1x2 0.2075 vs 0.1952;
+btts 0.2485 vs 0.2286; ou 0.2440 vs 0.2269), és a modell-eltérés a piac
+hibájával negatívan korrelál. A további javítás csak ÚJ BEMENETTEL lehetséges
+(olyan, ami nincs az árban) — a rendelkezésre álló adatokban ilyen nincs:
+  - xG: részleges (2026-08..11), hatás 0.0003
+  - sérülés: csak kickoff után rögzített (lookahead)
+  - forma/tabella: az ellenfél-korrekció részben absorbálja
+Ami marad: a piaccal szembeni edge-keresés más úton (pl. árválasztás,
+in-play), nem a pre-match modell finomhangolása.
