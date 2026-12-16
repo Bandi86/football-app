@@ -49,6 +49,8 @@ struct HomeView: View {
     @State private var featuredOnly = false
     /// Csak a modell–piac értékjelölt meccsek (az új modell-összegzésből).
     @State private var valueOnly = false
+    /// Kártyás / kompakt lista sűrűség (megőrződik a következő indításig).
+    @AppStorage("home.compactMode") private var compactList = false
     @State private var selected: SelectedMatch? = {
         // Valódi adatos ellenőrzési belépési pont: a futó API-ból olvas,
         // nem fixture-szerverről. Az UI-teszt a saját fixture-ét használja.
@@ -337,7 +339,7 @@ struct HomeView: View {
             if let overview = loadedOverview {
                 ReformDayOverviewStrip(overview: overview, onSelectMatch: { id in
                     selected = SelectedMatch(id: id)
-                }, valueOnly: $valueOnly)
+                }, valueOnly: $valueOnly, compactMode: $compactList)
             }
 
             FilterBar(filter: $filter, country: $country, division: $division,
@@ -367,6 +369,7 @@ struct HomeView: View {
                     leagues: leagues,
                     logos: model.logos,
                     matchSummaries: loadedMatchSummaries,
+                    isCompact: compactList,
                     focusedMatch: focusedMatchID,
                     selectedMatchID: selected?.id,
                     onClearSelection: { selected = nil },

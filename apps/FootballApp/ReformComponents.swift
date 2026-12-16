@@ -270,6 +270,7 @@ struct ReformDayOverviewStrip: View {
     let overview: DayOverview
     let onSelectMatch: (UUID) -> Void
     var valueOnly: Binding<Bool>? = nil
+    var compactMode: Binding<Bool>? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -297,6 +298,20 @@ struct ReformDayOverviewStrip: View {
                     .help("Csak a legalább 3%-os modell-eltéréssel rendelkező meccsek")
                     .accessibilityIdentifier("day.valueOnly")
                     .accessibilityLabel("Értékjelölt szűrő")
+                }
+                if let compactMode {
+                    HStack(spacing: 0) {
+                        densityButton("Kártyás", active: !compactMode.wrappedValue, id: "cards") {
+                            compactMode.wrappedValue = false
+                        }
+                        densityButton("Kompakt", active: compactMode.wrappedValue, id: "compact") {
+                            compactMode.wrappedValue = true
+                        }
+                    }
+                    .background(AppTheme.surface, in: Capsule())
+                    .overlay(Capsule().strokeBorder(AppTheme.hairline))
+                    .accessibilityElement(children: .contain)
+                    .accessibilityLabel("Nézet sűrűsége")
                 }
                 Spacer(minLength: 0)
             }
@@ -338,6 +353,23 @@ struct ReformDayOverviewStrip: View {
         }
         .padding(.horizontal, 20)
         .padding(.vertical, 8)
+    }
+
+
+    private func densityButton(_ title: String, active: Bool, id: String,
+                               action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            Text(title)
+                .font(.system(size: 10, weight: .semibold))
+                .foregroundStyle(active ? AppTheme.primaryText : AppTheme.secondaryText)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+                .background(active ? AppTheme.surfaceElevated : Color.clear, in: Capsule())
+        }
+        .buttonStyle(.plain)
+        .accessibilityLabel(title)
+        .accessibilityAddTraits(active ? [.isSelected] : [])
+        .accessibilityIdentifier("day.view.\(id)")
     }
 
     private func kpi(_ label: String, value: Int, tint: Color, id: String) -> some View {

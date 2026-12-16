@@ -182,6 +182,7 @@ struct MatchListView: View {
     let logos: LogoStore
     /// Meccsenkénti modell-összegzés az új /day/{date}/summary végpontról.
     var matchSummaries: [UUID: DayMatchPredictionSummaryDTO] = [:]
+    var isCompact: Bool = false
     let focusedMatch: String?
     /// S220: a kijelölt meccs a jobb oldali részletező panelhez. `nil` esetén
     /// a panel üres állapotot mutat (később más tartalom jöhet ide).
@@ -296,6 +297,7 @@ struct MatchListView: View {
                                         logos: logos,
                                         now: now,
                                         summaries: matchSummaries,
+                                        isCompact: isCompact,
                                         isWide: isWide,
                                         focusedMatch: focusedMatch,
                                         onSelect: onSelect,
@@ -356,6 +358,7 @@ private struct LeagueSectionView: View {
     let logos: LogoStore
     let now: Date
     let summaries: [UUID: DayMatchPredictionSummaryDTO]
+    let isCompact: Bool
     let isWide: Bool
     let focusedMatch: String?
     let onSelect: (String) -> Void
@@ -443,7 +446,8 @@ private struct LeagueSectionView: View {
                     ForEach(Array(sortedMatches.enumerated()), id: \.element.id) { index, match in
                     MatchItemRow(match: match, logos: logos, now: now, isWide: isWide,
                                  focusedMatch: focusedMatch, onSelect: onSelect,
-                                 summary: UUID(uuidString: match.id).flatMap { summaries[$0] })
+                                 summary: UUID(uuidString: match.id).flatMap { summaries[$0] },
+                                 isCompact: isCompact)
                         .id(match.id)
                         if index < sortedMatches.count - 1 {
                             Rectangle().fill(AppTheme.hairline).frame(height: 1).padding(.leading, 14)
@@ -472,6 +476,7 @@ struct MatchItemRow: View {
     let focusedMatch: String?
     let onSelect: (String) -> Void
     var summary: DayMatchPredictionSummaryDTO? = nil
+    var isCompact: Bool = false
     @State private var hover = false
 
     /// S213: a kártya tartalmi szélessége pontosan kiszámolható a fix
@@ -509,8 +514,8 @@ struct MatchItemRow: View {
                     stackedLayout
                 }
             }
-            .padding(.horizontal, 14)
-            .padding(.vertical, 10)
+            .padding(.horizontal, isCompact ? 10 : 14)
+            .padding(.vertical, isCompact ? 5 : 10)
             // Az egér fölé vitelén a sor finoman kiemelkedik: enyhe borostyán
             // tónus, hajszál szegély és mikro-skálázás. A billentyűfókusz saját,
             // vastagabb borostyán kerete ettől függetlenül látszik.
@@ -584,7 +589,7 @@ struct MatchItemRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 scoreColumn
             }
-            if match.hasOdds || modelSummaryLine != nil {
+            if match.hasOdds || (!isCompact && modelSummaryLine != nil) || valueSignal != nil {
                 oddsBlock
                     .padding(.leading, Self.kickoffWidth + 16)
             }
@@ -716,9 +721,9 @@ struct MatchItemRow: View {
 
     private func teamLine(_ name: String, logo: String?, weight: Font.Weight) -> some View {
         HStack(spacing: 8) {
-            CrestLogo(name: name, path: logo, store: logos, size: 22)
+            CrestLogo(name: name, path: logo, store: logos, size: isCompact ? 18 : 22)
             Text(name)
-                .font(.appText(14, weight: weight))
+                .font(.appText(isCompact ? 13 : 14, weight: weight))
                 .foregroundStyle(AppTheme.primaryText.opacity(weight == .semibold ? 1 : 0.9))
         }
     }
@@ -726,7 +731,7 @@ struct MatchItemRow: View {
     private var scoreColumn: some View {
         VStack(alignment: .trailing, spacing: 1) {
             Text(match.scoreText)
-                .font(.scoreboard(19, weight: .bold))
+                .font(.scoreboard(isCompact ? 17 : 19, weight: .bold))
                 .foregroundStyle(match.finalScore == nil ? AppTheme.secondaryText : AppTheme.primaryText)
                 .lineLimit(1)
             if let note = match.scoreNote {
@@ -766,7 +771,7 @@ struct MatchItemRow: View {
     @ViewBuilder
     private var oddsBlock: some View {
         let pills = match.listOddsPills
-        if !pills.isEmpty || modelSummaryLine != nil {
+        if !pills.isEmpty || (!isCompact && modelSummaryLine != nil) || valueSignal != nil {
             VStack(alignment: .trailing, spacing: 3) {
                 if !pills.isEmpty {
                     HStack(spacing: 6) {
@@ -776,7 +781,7 @@ struct MatchItemRow: View {
                     }
                     .fixedSize(horizontal: true, vertical: false)
                 }
-                if let line = modelSummaryLine {
+                if !isCompact, let line = modelSummaryLine {
                     Text(line)
                         .font(.system(size: 9.5, weight: .medium).monospacedDigit())
                         .foregroundStyle(AppTheme.secondaryText)

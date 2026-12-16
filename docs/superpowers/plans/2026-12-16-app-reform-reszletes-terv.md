@@ -392,3 +392,15 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
     zöld, `xcodebuild` EXIT 0.
 - [ ] Következő: 3a/4 (nézetváltó kompakt/kártyás, teljes szűrőpanel-átdolgozás)
   és 4 (meccs-részletező további szekciói).
+- [x] **3a/4 szelet — nézetváltó, kompakt lista és szűrő-tisztítás (2026-12-16)**:
+  - a KPI-sávban Kártyás/Kompakt nézetváltó (`day.view.cards`,
+    `day.view.compact`), a választás `@AppStorage("home.compactMode")`-ban
+    megőrződik;
+  - kompakt módban a kártya kisebb paddinget, kisebb címert/betűt és
+    kisebb eredményt használ, a modell-szöveg elrejtve, az értékjelző pill
+    és minden meglévő AX-azonosító megmarad;
+  - a FilterBar „Szűrők törlése” gombot (`filter.clear`) kap, ha bármely
+    szűrő/kereső aktív (állapot, ország, osztály, kiemelt, női, kedvenc,
+    keresés egy lépésben törölve);
+  - `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0; Core változatlan
+    (208 teszt / 35 suite).

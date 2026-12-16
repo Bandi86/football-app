@@ -74,6 +74,7 @@ struct FilterBar: View {
                         featuredButton
                         womensButton
                         favoritesButton
+                        if hasActiveFilters { clearFiltersButton }
                         Spacer(minLength: 8)
                     }
                     menus
@@ -84,12 +85,39 @@ struct FilterBar: View {
         .padding(.bottom, 10)
     }
 
+    private var hasActiveFilters: Bool {
+        filter != .all || country != nil || division != nil || featuredOnly
+            || womensOnly || favoritesOnly || !searchText.isEmpty
+    }
+
+    private var clearFiltersButton: some View {
+        Button {
+            filter = .all
+            country = nil
+            division = nil
+            featuredOnly = false
+            womensOnly = false
+            favoritesOnly = false
+            searchText = ""
+        } label: {
+            Image(systemName: "xmark.circle")
+                .font(.system(size: 12, weight: .semibold))
+                .foregroundStyle(AppTheme.secondaryText)
+                .frame(width: 26, height: 26)
+        }
+        .buttonStyle(.plain)
+        .help("Szűrők törlése")
+        .accessibilityLabel("Szűrők törlése")
+        .accessibilityIdentifier("filter.clear")
+    }
+
     private var controlsRow: some View {
         HStack(spacing: 8) {
             searchField
             featuredButton
             womensButton
             favoritesButton
+            if hasActiveFilters { clearFiltersButton }
             Spacer(minLength: 8)
             menus
         }
