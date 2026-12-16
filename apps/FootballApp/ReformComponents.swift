@@ -263,3 +263,79 @@ struct ReformAnalysisPanel: View {
         }
     }
 }
+
+/// Napi KPI-sáv + determinisztikus érdekességek (3a szelet). A HomeView
+/// fejléce alatt jelenik meg, a napi feed meglévő adataiból számolva.
+struct ReformDayOverviewStrip: View {
+    let overview: DayOverview
+    let onSelectMatch: (UUID) -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            HStack(spacing: 8) {
+                kpi("Összes", value: overview.total, tint: AppTheme.primaryText, id: "total")
+                kpi("Élő", value: overview.live, tint: AppTheme.liveGreen, id: "live")
+                kpi("Következik", value: overview.upcoming, tint: AppTheme.accent, id: "upcoming")
+                kpi("Lezárt", value: overview.finished, tint: AppTheme.secondaryText, id: "finished")
+                kpi("Oddsos", value: overview.withOdds, tint: AppTheme.info, id: "odds")
+                Spacer(minLength: 0)
+            }
+            if !overview.insights.isEmpty {
+                ScrollView(.horizontal, showsIndicators: false) {
+                    HStack(spacing: 8) {
+                        ForEach(overview.insights) { insight in
+                            Button {
+                                onSelectMatch(insight.matchId)
+                            } label: {
+                                HStack(spacing: 8) {
+                                    Image(systemName: insight.kind.symbol)
+                                        .font(.system(size: 11, weight: .semibold))
+                                        .foregroundStyle(AppTheme.accent)
+                                    VStack(alignment: .leading, spacing: 1) {
+                                        Text(insight.title)
+                                            .font(.system(size: 10, weight: .semibold))
+                                            .foregroundStyle(AppTheme.primaryText)
+                                        Text(insight.detail)
+                                            .font(.appText(10))
+                                            .foregroundStyle(AppTheme.secondaryText)
+                                            .lineLimit(1)
+                                    }
+                                }
+                                .padding(.horizontal, 10)
+                                .padding(.vertical, 6)
+                                .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+                                .overlay(RoundedRectangle(cornerRadius: 10, style: .continuous)
+                                    .strokeBorder(AppTheme.hairline))
+                            }
+                            .buttonStyle(.plain)
+                            .help(insight.detail)
+                            .accessibilityLabel("\(insight.title): \(insight.detail)")
+                            .accessibilityIdentifier("day.insight.\(insight.kind.rawValue)")
+                        }
+                    }
+                }
+            }
+        }
+        .padding(.horizontal, 20)
+        .padding(.vertical, 8)
+    }
+
+    private func kpi(_ label: String, value: Int, tint: Color, id: String) -> some View {
+        HStack(spacing: 5) {
+            Text("\(value)")
+                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .foregroundStyle(tint)
+            Text(label)
+                .font(.appLabel(8))
+                .foregroundStyle(AppTheme.secondaryText)
+                .textCase(.uppercase)
+        }
+        .padding(.horizontal, 9)
+        .padding(.vertical, 5)
+        .background(AppTheme.surface, in: Capsule())
+        .overlay(Capsule().strokeBorder(AppTheme.hairline))
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(label): \(value)")
+        .accessibilityIdentifier("day.overview.kpi.\(id)")
+    }
+}

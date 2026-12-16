@@ -351,3 +351,15 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
   - Tesztek: Core 203 teszt / 33 suite zöld (új: `MatchAnalysisModelsTests`,
     4 teszt); `FootballAppTests` 136/136 zöld az új komponensekkel és a
     beépített panellel; az `xcodebuild` EXIT 0.
+- [x] **3a/1 szelet — Ma képernyő első látható rétege (2026-12-16)**:
+  - `FootballAppCore/DayInsights.swift`: determinisztikus napi áttekintés
+    (`DayOverviewBuilder`): összes/élő/következő/lezárt/oddsos KPI-k és
+    4 féle érdekesség (élő most, következő kezdés, legnagyobb Elo-különbség,
+    legtöbb piac) — csak meglévő DayMatch mezőkből, találgatás nélkül.
+  - `ReformDayOverviewStrip` a HomeView fejléc alatt: KPI chipek +
+    kattintható érdekességek (a részletezőt nyitja), VoiceOver-címkékkel és
+    AX-azonosítókkal (`day.overview.kpi.*`, `day.insight.*`).
+  - Tesztek: Core 205 teszt / 34 suite zöld (új: `DayInsightsTests`, 2 teszt);
+    `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0.
+  - Következő: 3a/2 — szűrőpanel/gyorsszűrők, nézetváltó és gazdag kártyák
+    (ehhez a nap-összesítő backend aggregáció is jöhet).

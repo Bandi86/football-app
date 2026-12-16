@@ -332,6 +332,12 @@ struct HomeView: View {
                 onRefresh: { Task { await model.load() } }
             )
 
+            if let overview = loadedOverview {
+                ReformDayOverviewStrip(overview: overview) { id in
+                    selected = SelectedMatch(id: id)
+                }
+            }
+
             FilterBar(filter: $filter, country: $country, division: $division,
                       featuredOnly: $featuredOnly, womensOnly: $womensOnly,
                       favoritesOnly: $favoritesOnly,
@@ -391,6 +397,11 @@ struct HomeView: View {
     private var loadedNextRefreshAt: Date? {
         if case .loaded(let feed) = model.state { return feed.nextRefreshAt }
         return nil
+    }
+
+    private var loadedOverview: DayOverview? {
+        guard case .loaded(let feed) = model.state else { return nil }
+        return DayOverviewBuilder.build(matches: feed.matches)
     }
 
     private var loadedCount: Int? {
