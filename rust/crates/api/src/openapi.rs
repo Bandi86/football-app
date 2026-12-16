@@ -68,6 +68,7 @@ use crate::error::ApiError;
         crate::routes::match_markets::match_markets,
 
         crate::routes::match_prediction::match_prediction,
+        crate::routes::match_analysis::match_analysis,
         crate::routes::verification::gates,
         crate::routes::ops::status,
         crate::routes::audit::audit,
@@ -154,6 +155,13 @@ use crate::error::ApiError;
 
         football_storage::repositories::analytics::PredictionRow,
         crate::routes::match_prediction::PredictionResponse,
+        football_storage::repositories::match_analysis::MatchAnalysis,
+        football_storage::repositories::match_analysis::AnalysisModel,
+        football_storage::repositories::match_analysis::AnalysisMarketOutcome,
+        football_storage::repositories::match_analysis::AnalysisForm,
+        football_storage::repositories::match_analysis::AnalysisH2H,
+        football_storage::repositories::match_analysis::AnalysisPrematch,
+        football_storage::repositories::match_analysis::AnalysisTableContext,
         crate::routes::asset_upload::UploadResponse,
         football_storage::repositories::match_detail::MatchIncidentRow,
         football_storage::repositories::match_detail::VenueRow,
@@ -214,7 +222,8 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 41, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 42, "dokumentált útvonalak: {paths:?}");
+        assert!(paths.contains_key("/v1/match/{id}/analysis"));
         for (path, item) in paths {
             let methods: Vec<(&str, &serde_json::Value)> = ["get", "post", "put", "patch"]
                 .into_iter()

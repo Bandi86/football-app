@@ -1,0 +1,95 @@
+{
+  "match_id": "00000000-0000-0000-0000-000000000001",
+  "kickoff_at": "2026-12-16T18:00:00Z",
+  "kickoff_precision": "exact",
+  "status": "scheduled",
+  "competition_id": "00000000-0000-0000-0000-000000000002",
+  "competition_name": "Liga",
+  "round_label": "1. forduló",
+  "home_team_id": "00000000-0000-0000-0000-000000000003",
+  "away_team_id": "00000000-0000-0000-0000-000000000004",
+  "home_name": "Home",
+  "away_name": "Away",
+  "home_logo": null,
+  "away_logo": null,
+  "home_elo": 1500.0,
+  "away_elo": 1450.0,
+  "home_ft": null,
+  "away_ft": null,
+  "home_ht": null,
+  "away_ht": null,
+  "referee": null,
+  "venue": null,
+  "weather": null,
+  "model": {
+    "model_version": "dixon-coles-eb-v2",
+    "as_of": "2026-12-16T10:00:00Z",
+    "quality": "ok",
+    "inputs_hash": "abc",
+    "outcomes": 1
+  },
+  "predictions": [
+    {
+      "model_version": "dixon-coles-eb-v2",
+      "market": "1x2",
+      "outcome": "home",
+      "line": 0.0,
+      "probability": 0.5,
+      "fair_odds": 2.0,
+      "edge": 0.0,
+      "quality": "ok",
+      "inputs_hash": "abc",
+      "as_of": "2026-12-16T10:00:00Z"
+    }
+  ],
+  "market_outcomes": [
+    {
+      "market": "1x2",
+      "outcome": "home",
+      "line": 0.0,
+      "best_price": 2.2,
+      "bookmaker": "book-b",
+      "phase": "closing",
+      "source_code": "tipplap",
+      "captured_at": "2026-12-16T12:00:00Z",
+      "raw_implied": 0.4545454545,
+      "market_probability": 0.4394552362,
+      "model_probability": 0.5,
+      "model_fair_odds": 2.0,
+      "edge": 0.0605447638,
+      "expected_value": 0.1,
+      "group_overround": 0.0343843844
+    }
+  ],
+  "form": { "home": [], "away": [] },
+  "h2h": { "recent": [], "summary": null },
+  "prematch": {
+    "home": {
+      "matches": 0, "with_stats": 0, "xg_matches": 0, "shots_matches": 0,
+      "corners_matches": 0, "cards_matches": 0, "fouls_matches": 0,
+      "goals_for": null, "goals_against": null, "goals_for_avg": null,
+      "goals_against_avg": null, "xg_for": null, "xg_against": null,
+      "xg_for_avg": null, "xg_against_avg": null, "shots_for_avg": null,
+      "shots_against_avg": null, "shots_on_target_for_avg": null,
+      "corners_for_avg": null, "corners_against_avg": null,
+      "yellow_for_avg": null, "yellow_against_avg": null, "red_for_avg": null,
+      "fouls_for_avg": null, "btts_pct": null, "over25_pct": null,
+      "clean_sheet_pct": null
+    },
+    "away": {
+      "matches": 0, "with_stats": 0, "xg_matches": 0, "shots_matches": 0,
+      "corners_matches": 0, "cards_matches": 0, "fouls_matches": 0,
+      "goals_for": null, "goals_against": null, "goals_for_avg": null,
+      "goals_against_avg": null, "xg_for": null, "xg_against": null,
+      "xg_for_avg": null, "xg_against_avg": null, "shots_for_avg": null,
+      "shots_against_avg": null, "shots_on_target_for_avg": null,
+      "corners_for_avg": null, "corners_against_avg": null,
+      "yellow_for_avg": null, "yellow_against_avg": null, "red_for_avg": null,
+      "fouls_for_avg": null, "btts_pct": null, "over25_pct": null,
+      "clean_sheet_pct": null
+    }
+  },
+  "table": { "home_position": null, "away_position": null, "table_slice": [] },
+  "missing": ["form", "h2h", "prematch", "table", "insight"],
+  "generated_at": "2026-12-16T13:00:00Z"
+}

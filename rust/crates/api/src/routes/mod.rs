@@ -11,6 +11,7 @@ pub mod issue_action;
 pub mod issues;
 pub mod kittibot;
 pub mod manual;
+pub mod match_analysis;
 pub mod match_detail;
 pub mod match_markets;
 pub mod match_micro;

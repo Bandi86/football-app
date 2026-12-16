@@ -326,3 +326,14 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
   (OU vonalankénti) kalibráció/renormálás, minden piac a meglévő
   `analytics.prediction` táblába kerül. Tesztek: `football-prediction`
   34/34 zöld (új piac-összeg/konzisztencia és érvénytelen-mátrix teszt).
+- [x] **2b szelet — elemzés-végpont (2026-12-16)**:
+  `GET /v1/match/{id}/analysis` — `football-storage::match_analysis::fetch_match_analysis`
+  aggregátum: modell-piacok (`predictions` + `model`), kanonikus piaci
+  oddsok legjobb árral (1x2, dc, dnb, btts, ou, home/away_clean_sheet),
+  raw és normalizált implied esély, csoport-overround, modell–piac edge és
+  expected value, forma, H2H + összesítő, pre-match mutatók, tabella-kontextus,
+  hiánylista (`missing`). Read scope, 404/400 hibakezelés, OpenAPI-ban
+  dokumentálva (42 útvonal), szerződésfixture:
+  `tests/fixtures/contract/match-analysis-response.json`. Teszt:
+  `football-api --test match_analysis` 2/2 zöld, OpenAPI 7/7 zöld
+  (séma-fixture egyezés is); teljes Rust kapu: 140 bináris, 938 teszt, 0 bukás.

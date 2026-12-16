@@ -256,6 +256,20 @@ fn match_edit_schema_matches_contract_fixture() {
     );
 }
 
+#[test]
+fn match_analysis_schema_matches_contract_fixture() {
+    let doc = document();
+    let fixture: Value = serde_json::from_str(include_str!(
+        "../../../../tests/fixtures/contract/match-analysis-response.json"
+    ))
+    .expect("az elemzés szerződés-fixture érvényes JSON");
+    assert_eq!(
+        schema_properties(&doc, "MatchAnalysis"),
+        contract_keys(&fixture),
+        "a MatchAnalysis séma és a fixture felső szintű mezői eltérnek"
+    );
+}
+
 #[tokio::test]
 async fn openapi_json_is_served_without_token() {
     let pool = test_pool().await;
@@ -278,7 +292,8 @@ async fn openapi_json_is_served_without_token() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let doc: Value = serde_json::from_slice(&body).expect("a válasz JSON");
-    assert_eq!(doc["paths"].as_object().unwrap().len(), 41);
+    assert_eq!(doc["paths"].as_object().unwrap().len(), 42);
+    assert!(doc["paths"].get("/v1/match/{id}/analysis").is_some());
     assert!(
         doc["info"]["title"]
             .as_str()

@@ -66,6 +66,10 @@ pub fn router(state: AppState) -> Router {
             get(routes::match_prediction::match_prediction),
         )
         .route(
+            "/v1/match/{id}/analysis",
+            get(routes::match_analysis::match_analysis),
+        )
+        .route(
             "/v1/match/{id}/manual-result",
             put(routes::manual::manual_result),
         )
