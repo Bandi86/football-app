@@ -1565,6 +1565,15 @@ pub async fn duplicate_fixture_groups(
                    GREATEST(m.home_team_id, m.away_team_id) AS hi,
                    (m.kickoff_at AT TIME ZONE 'UTC')::date AS kd
               FROM core.match m
+             -- A nap-szűrő szándékosan ITT van, nem kívül: egy duplikátum-
+             -- csoport minden tagja ugyanarra a UTC-napra esik, ezért a
+             -- beszűkítés szemantikailag azonos, viszont az idx_match_kickoff
+             -- indexre támaszkodhat (a korábbi változat minden tickben az
+             -- egész core.match-et aggregálta: ~1,5 s / hívás).
+             WHERE ($1::date IS NULL
+                    OR m.kickoff_at >= (($1::date)::timestamp AT TIME ZONE 'UTC'))
+               AND ($2::date IS NULL
+                    OR m.kickoff_at < ((($2::date + 1))::timestamp AT TIME ZONE 'UTC'))
         ),
         grp AS (
             -- S97b: a szezon NEM része a duplikátum-kulcsnak. Ugyanaz a

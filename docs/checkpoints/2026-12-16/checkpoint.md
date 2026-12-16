@@ -34,6 +34,20 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
 - [x] S12 Cross-border allowlist kód + teszt (USL/NASL/NISA; CH–LI; SG–JP–MY), `TAI`→`TW`.
 - [x] S13 Két hibás v1 launchd job kikapcsolása (felhasználói döntés alapján).
 - [x] S14 Daemon újratelepítése az új binárissal + az install script titok-szivárgásának javítása.
+- [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
+      Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
+      forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
+      A nagy ikerpárok (Arsenal W / Arsenal (női), Köln W / Köln (női), Al Fateh FC /
+      Al Fateh, Mallorca B / Mallorca II, Villarreal B / Villarreal II, Petrojet-Suez /
+      Petrojet, Burnley FC Women) szándékosan külön szeletre maradtak.
+- [x] S18 Première Ligue (női): 15 duplikátum-csoport (v1 14:00 placeholder vs research
+      pontos idő, azonos eredmény) merge-elve a több forrású sorba. Integritás újra zöld.
+- [x] S19 Nem ISO országkódok megszüntetése: Rajasthan United IND→IN, Al Nassr KSA→SA,
+      majd IND/KSA/ROM/TAI sorok törlése (0 hivatkozás). Csak az `INT` maradt.
+- [x] S20 Lassú dedupe SQL javítása (`duplicate_fixture_groups`): a nap-szűrő a `keyed`
+      CTE-be került (szemantikailag azonos, mert egy duplikátum-csoport minden tagja
+      ugyanazon a napon van). Mért hatás: 1336,7 ms → **0,56 ms** (EXPLAIN ANALYZE,
+      2026-12-10; a régi terv az egész 1 236 301 soros `core.match`-et aggregálta).
 - [x] S16 Verseny-ország besorolás: 114 nemzetközi verseny NULL → `XX`, 17 hazai
       verseny NULL → valódi ország (Elite One CM, skót Ligakupa GB-SCT, Carabao GB-ENG,
       Serie C B/C IT, Copa Colombia CO, Copa Sudamericana XX, Torneo Federal AR,
@@ -128,3 +142,18 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
 - **v1 launchd jobok**: `hu.footballapp.hints` és `hu.footballapp.predictionreport`
   naponta hibára fut. A v1 repó csak olvasható referencia, ezért vagy a v1
   `node_modules` javítása (v1 írás), vagy a két agent kikapcsolása kell — külön döntés.
+
+### Záró mérések (S16–S20 után)
+
+- Meccs: **1 236 282** (a merge-ek 19-cel csökkentették: 15 Première Ligue + 4
+  természetes-kulcs duplikátum).
+- Publish gate: **696 171** `verified_publish`, **537 269** `provisional_publish`,
+  **2 842** `withheld`.
+- Függő identitás-review: **18 → 0**. FOREIGN-blokkolt withheld: **2** (a két
+  forrás-ellenőrzést igénylő C-csoportos meccs).
+- `XX` országú csapat: 1 727 → **1 681**; nem ISO országkód: 4 → **0** (csak `INT`).
+- `footballctl integrity`: hard hiba mind 0; `verdict: OK — de ADATHIÁNY`.
+  Maradó, tudatosan nyitott blokkolók: `MATCH_RESULT_REQUIRED` 2 524,
+  `RESULT_STATUS_INVARIANT` 225, `PENS_WITHOUT_ET` 73, `MATERIAL_SOURCE_CONFLICT` 6,
+  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2, `SAME_TEAM_BOTH_SIDES` 1,
+  `DUPLICATE_NATURAL_KEY` 2 (LaLiga 2, másik munkamenet szelete).
