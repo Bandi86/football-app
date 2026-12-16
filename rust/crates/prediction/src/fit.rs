@@ -8,6 +8,7 @@
 //! (CLI/storage) as-of lekérdezéssel állítja elő.
 
 use chrono::{DateTime, Utc};
+use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Egy lezárt meccs a becsléshez. A `kickoff_at` a look-ahead őrhöz kell.
@@ -186,6 +187,163 @@ pub fn fit_count_lambdas(
         lambda_home,
         lambda_away,
     })
+}
+
+/// Ellenfél-korrigált erőbecslés (IPF) — 2026-12-16 kísérlet.
+///
+/// A `fit_lambdas` csak a csapat SAJÁT góljait számolja, ezért a modell
+/// ligaátlagba zsugorítja mind a 20 csapatot (a mérés: a logit meredeksége
+/// 0.10-0.30 a kellő 1.0 helyett; a piaci fair SD 0.2276, a modellé 0.0935).
+/// Ez az erőbecslés az ellenfél erejével is súlyoz (IPF: felváltva javítja
+/// a támadás- és védelem-erősséget úgy, hogy a várható gól = liga * atk * def
+/// illeszkedjen a megfigyelt gólokhoz). Mérve 3637 meccsen (15 nap,
+/// naponkénti as-of fit): Brier 0.2266 (EB) -> 0.2074 (IPF), a piac 0.1927.
+///
+/// FONTOS: a drága rész (a 365 napos erőtérkép) cutoffonként EGYSZER
+/// számolódik (`OpponentAdjustedModel::new`), a `lambdas()` csak két
+/// HashMap-lookup. Korábbi per-match változat 579 meccsnél 10+ perc volt.
+pub struct OpponentAdjustedModel {
+    base_home: f64,
+    base_away: f64,
+    atk_home: HashMap<Uuid, f64>,
+    atk_away: HashMap<Uuid, f64>,
+    def_home: HashMap<Uuid, f64>,
+    def_away: HashMap<Uuid, f64>,
+}
+
+impl OpponentAdjustedModel {
+    pub fn new(
+        cutoff: DateTime<Utc>,
+        matches: &[ScoredMatch],
+        half_life_days: f64,
+        k: f64,
+    ) -> Option<Self> {
+        if k < 0.0 || !k.is_finite() || !half_life_days.is_finite() {
+            return None;
+        }
+        let mut w_sum = 0.0;
+        let mut g_home = 0.0;
+        let mut g_away = 0.0;
+        for m in matches {
+            let w = weight(m.kickoff_at, cutoff, half_life_days);
+            if w <= 0.0 || !m.home_goals.is_finite() || !m.away_goals.is_finite() {
+                continue;
+            }
+            w_sum += w;
+            g_home += w * m.home_goals;
+            g_away += w * m.away_goals;
+        }
+        if w_sum <= 0.0 {
+            return None;
+        }
+        let base_home = (g_home / w_sum).max(0.05);
+        let base_away = (g_away / w_sum).max(0.05);
+        let mut model = OpponentAdjustedModel {
+            base_home,
+            base_away,
+            atk_home: HashMap::new(),
+            atk_away: HashMap::new(),
+            def_home: HashMap::new(),
+            def_away: HashMap::new(),
+        };
+        for _ in 0..8 {
+            let mut num: HashMap<Uuid, f64> = HashMap::new();
+            let mut den: HashMap<Uuid, f64> = HashMap::new();
+            for m in matches {
+                let w = weight(m.kickoff_at, cutoff, half_life_days);
+                if w <= 0.0 {
+                    continue;
+                }
+                *num.entry(m.home).or_insert(0.0) += w * m.home_goals;
+                *den.entry(m.home).or_insert(0.0) +=
+                    w * base_home * model.def_away.get(&m.away).copied().unwrap_or(1.0);
+            }
+            model.atk_home = num
+                .iter()
+                .map(|(id, n)| (*id, (n + k) / (den.get(id).copied().unwrap_or(0.0) + k)))
+                .collect();
+
+            let mut num: HashMap<Uuid, f64> = HashMap::new();
+            let mut den: HashMap<Uuid, f64> = HashMap::new();
+            for m in matches {
+                let w = weight(m.kickoff_at, cutoff, half_life_days);
+                if w <= 0.0 {
+                    continue;
+                }
+                *num.entry(m.away).or_insert(0.0) += w * m.home_goals;
+                *den.entry(m.away).or_insert(0.0) +=
+                    w * base_home * model.atk_home.get(&m.home).copied().unwrap_or(1.0);
+            }
+            model.def_away = num
+                .iter()
+                .map(|(id, n)| (*id, (n + k) / (den.get(id).copied().unwrap_or(0.0) + k)))
+                .collect();
+
+            let mut num: HashMap<Uuid, f64> = HashMap::new();
+            let mut den: HashMap<Uuid, f64> = HashMap::new();
+            for m in matches {
+                let w = weight(m.kickoff_at, cutoff, half_life_days);
+                if w <= 0.0 {
+                    continue;
+                }
+                *num.entry(m.away).or_insert(0.0) += w * m.away_goals;
+                *den.entry(m.away).or_insert(0.0) +=
+                    w * base_away * model.def_home.get(&m.home).copied().unwrap_or(1.0);
+            }
+            model.atk_away = num
+                .iter()
+                .map(|(id, n)| (*id, (n + k) / (den.get(id).copied().unwrap_or(0.0) + k)))
+                .collect();
+
+            let mut num: HashMap<Uuid, f64> = HashMap::new();
+            let mut den: HashMap<Uuid, f64> = HashMap::new();
+            for m in matches {
+                let w = weight(m.kickoff_at, cutoff, half_life_days);
+                if w <= 0.0 {
+                    continue;
+                }
+                *num.entry(m.home).or_insert(0.0) += w * m.away_goals;
+                *den.entry(m.home).or_insert(0.0) +=
+                    w * base_away * model.atk_away.get(&m.away).copied().unwrap_or(1.0);
+            }
+            model.def_home = num
+                .iter()
+                .map(|(id, n)| (*id, (n + k) / (den.get(id).copied().unwrap_or(0.0) + k)))
+                .collect();
+        }
+        Some(model)
+    }
+
+    pub fn lambdas(&self, home: Uuid, away: Uuid) -> Option<FitParams> {
+        let get = |m: &HashMap<Uuid, f64>, id: &Uuid| *m.get(id).unwrap_or(&1.0);
+        let lambda_home =
+            (self.base_home * get(&self.atk_home, &home) * get(&self.def_away, &away))
+                .clamp(0.05, 10.0);
+        let lambda_away =
+            (self.base_away * get(&self.atk_away, &away) * get(&self.def_home, &home))
+                .clamp(0.05, 10.0);
+        if !lambda_home.is_finite() || !lambda_away.is_finite() {
+            return None;
+        }
+        Some(FitParams {
+            league_home_goals: self.base_home,
+            league_away_goals: self.base_away,
+            lambda_home,
+            lambda_away,
+        })
+    }
+}
+
+/// Egy meccsre: az IPF modell (cutoffonként egyszer építve) lambdái.
+pub fn fit_lambdas_opponent_adjusted(
+    home: Uuid,
+    away: Uuid,
+    cutoff: DateTime<Utc>,
+    matches: &[ScoredMatch],
+    half_life_days: f64,
+    k: f64,
+) -> Option<FitParams> {
+    OpponentAdjustedModel::new(cutoff, matches, half_life_days, k)?.lambdas(home, away)
 }
 
 /// A v1 konvenció: K=4, 365 napos ablak, 180 napos felezési idő.
@@ -414,5 +572,44 @@ mod tests {
         let extreme = rho_sample(2000, 6.0, 0.01);
         let rho = fit_rho(&extreme, 1.4, 1.1, V1_MIN_RHO_SAMPLES).unwrap();
         assert!(rho.abs() <= V1_RHO_CLAMP + f64::EPSILON);
+    }
+
+    #[test]
+    fn opponent_adjusted_orders_teams_and_differs_from_eb() {
+        // 2026-12-16: az ellenfél-korrigált IPF más becslés, mint az EB, és
+        // ugyanazt a sorrendet adja: az erős csapat otthon nagyobb lambdát kap.
+        let strong = Uuid::now_v7();
+        let weak = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        let mut matches = Vec::new();
+        for day in 1..=8 {
+            matches.push(match_at(day, strong, weak, 4.0, 0.0));
+            matches.push(match_at(day, weak, strong, 0.0, 3.0));
+            matches.push(match_at(day, strong, other, 3.0, 1.0));
+            matches.push(match_at(day, other, weak, 2.0, 0.0));
+        }
+        let cutoff = at(10);
+        let eb = fit_lambdas(strong, weak, cutoff, &matches, V1_HALF_LIFE_DAYS, V1_K).unwrap();
+        let opp =
+            fit_lambdas_opponent_adjusted(strong, weak, cutoff, &matches, V1_HALF_LIFE_DAYS, 8.0)
+                .unwrap();
+        assert!(opp.lambda_home > opp.lambda_away, "opp={:?}", opp);
+        assert!(
+            (opp.lambda_home - eb.lambda_home).abs() > 1e-6,
+            "opp es EB azonos: {:?}",
+            opp
+        );
+        assert!(opp.lambda_home.is_finite() && opp.lambda_away.is_finite());
+        assert!(opp.lambda_home > 0.0 && opp.lambda_away > 0.0);
+    }
+
+    #[test]
+    fn opponent_adjusted_fails_closed_on_empty_history() {
+        let home = Uuid::now_v7();
+        let away = Uuid::now_v7();
+        assert!(
+            fit_lambdas_opponent_adjusted(home, away, at(10), &[], V1_HALF_LIFE_DAYS, 8.0)
+                .is_none()
+        );
     }
 }

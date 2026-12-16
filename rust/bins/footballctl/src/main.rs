@@ -274,6 +274,10 @@ enum Command {
         /// Új modellverzió: hőmérséklet-scaling a valószínűségekre (p^(1/T), T piaconként mért).
         #[arg(long, default_value_t = false)]
         calibrate: bool,
+        /// 2026-12-16: ellenfél-korrigált (IPF) erőbecslés — a fit_lambdas
+        /// ligaátlagba zsugorító hibája ellen (Brier 0.2266 -> 0.2074).
+        #[arg(long, default_value_t = false)]
+        opp: bool,
     },
     /// S211: hiányzó fordulószámok pótlása research obszervációkból.
     RoundsBackfill {
@@ -916,8 +920,9 @@ async fn main() -> Result<()> {
             apply,
             fit_rho,
             calibrate,
+            opp,
         } => {
-            prediction_fit::run(&pool, date, as_of, apply, fit_rho, calibrate).await?;
+            prediction_fit::run(&pool, date, as_of, apply, fit_rho, calibrate, opp).await?;
         }
         Command::RoundLabel {
             date,

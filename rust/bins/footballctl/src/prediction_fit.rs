@@ -18,6 +18,7 @@ pub async fn run(
     apply: bool,
     fit_rho: bool,
     calibrate: bool,
+    opp: bool,
 ) -> Result<()> {
     let cutoff = match as_of {
         Some(day) => day
@@ -34,6 +35,11 @@ pub async fn run(
     // összehasonlíthatók maradnak (S232 mintájára).
     if calibrate {
         model_version.push_str("-temp");
+    }
+    // 2026-12-16: ellenfél-korrigált IPF erőbecslés — külön verzió, hogy a
+    // régi EB-s sorok változatlanul összehasonlíthatók maradjanak.
+    if opp {
+        model_version.push_str("-opp");
     }
     let history = analytics::scored_matches_before(pool, cutoff, 365).await?;
     let scored: Vec<fit::ScoredMatch> = history
@@ -70,6 +76,16 @@ pub async fn run(
         fit::V1_RHO_FALLBACK
     };
     let upcoming = analytics::upcoming_matches(pool, date, cutoff).await?;
+    // 2026-12-16: az IPF erőtérkép cutoffonként EGYSZER (a meccsenkénti
+    // újraszámolás 579 meccsnél 10+ perc volt).
+    let opp_model = if opp {
+        Some(
+            fit::OpponentAdjustedModel::new(cutoff, &scored, fit::V1_HALF_LIFE_DAYS, 8.0)
+                .context("ellensúlyozott modell felépítése")?,
+        )
+    } else {
+        None
+    };
     if upcoming.is_empty() {
         println!("Nincs jövőbeli meccs a(z) {date} napon.");
         return Ok(());
@@ -80,18 +96,22 @@ pub async fn run(
         history.len(),
         upcoming.len()
     );
-    println!("  rho={rho:.4} (illesztett: {fit_rho})");
+    println!("  rho={rho:.4} (illesztett: {fit_rho}) opp={opp}");
 
     let mut written = 0usize;
     for match_row in &upcoming {
-        let Some(params) = fit::fit_lambdas(
-            match_row.home,
-            match_row.away,
-            cutoff,
-            &scored,
-            fit::V1_HALF_LIFE_DAYS,
-            fit::V1_K,
-        ) else {
+        let fitted = match &opp_model {
+            Some(model) => model.lambdas(match_row.home, match_row.away),
+            None => fit::fit_lambdas(
+                match_row.home,
+                match_row.away,
+                cutoff,
+                &scored,
+                fit::V1_HALF_LIFE_DAYS,
+                fit::V1_K,
+            ),
+        };
+        let Some(params) = fitted else {
             println!("  {} — nincs elég as-of adat, kimarad", match_row.id);
             continue;
         };
