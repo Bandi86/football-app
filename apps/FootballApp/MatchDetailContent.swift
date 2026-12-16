@@ -521,6 +521,16 @@ struct MatchDetailContent: View {
                     .accessibilityIdentifier("\(accessibilityPrefix).stats")
                 }
             }
+            if hasStats {
+                DetailSectionCard(
+                    title: "Csapat-radar",
+                    symbol: "hexagon",
+                    accessibilityID: "\(accessibilityPrefix).block.radar"
+                ) {
+                    ReformTeamRadarView(detail: detail)
+                        .accessibilityIdentifier("\(accessibilityPrefix).radar")
+                }
+            }
         }
     }
 
@@ -548,11 +558,25 @@ struct MatchDetailContent: View {
     @ViewBuilder
     private var shotsContent: some View {
         if let micro, !micro.shots.isEmpty {
-            ReformShotMapView(
-                shots: micro.shots,
-                homeName: detail.homeName,
-                awayName: detail.awayName
-            )
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12)],
+                      alignment: .leading, spacing: 12) {
+                DetailSectionCard(title: "Lövéskép", symbol: "scope",
+                                  accessibilityID: "\(accessibilityPrefix).block.shots.map") {
+                    ReformShotMapView(
+                        shots: micro.shots,
+                        homeName: detail.homeName,
+                        awayName: detail.awayName
+                    )
+                }
+                DetailSectionCard(title: "xG-idővonal", symbol: "chart.xyaxis.line",
+                                  accessibilityID: "\(accessibilityPrefix).block.shots.xg") {
+                    ReformXgTimelineView(shots: micro.shots)
+                }
+                DetailSectionCard(title: "Lövés-hőtérkép", symbol: "square.grid.3x3.fill",
+                                  accessibilityID: "\(accessibilityPrefix).block.shots.heatmap") {
+                    ReformShotZoneHeatmap(shots: micro.shots)
+                }
+            }
         }
     }
 

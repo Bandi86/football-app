@@ -110,3 +110,14 @@ A teljes ablakos részletező a nagyobb felületet kihasználva widget-rácsot k
 - az Összefüggések/Elemzés/Elemzési piacok és az Összefüggések kártyák a
   valószínűségek/összehasonlítások mellett animáltan jelennek meg;
 - a régi „Saját predikció” kártya csak akkor látszik, ha nincs új Elemzés.
+
+## Frissítés — kreatív vizualizációk a meccs-részletezőben (2026-12-16)
+
+- **Csapat-radar**: ötszögletű Canvas-radar a lövés, kaput talált, szöglet,
+  szabálytalanság és xG arányokkal, animált megjelenéssel (Reduce Motion
+  esetén azonnali).
+- **xG-idővonal**: kumulatív hazai/vendég xG görbe a lövések percei alapján.
+- **Lövés-hőtérkép**: 3×2 zónás hőtérkép (kapu előtt / távolabb × bal/közép/jobb)
+  darabszámmal és intenzitással.
+- A Lövések szekció három kártyás adaptív rácsban jeleníti meg a lövésképet,
+  az xG-idővonalat és a hőtérképet.
