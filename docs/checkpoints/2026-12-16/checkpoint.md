@@ -32,6 +32,8 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
 - [x] S10 Öt névazonos ikercsoport: 5 országpótlás + 9 merge (Mjällby 4 → 1 entitás).
 - [x] S11 FOREIGN B csoport: 20 csapat országkódja (US 3, VG 3, SV 2, GD 2, YE 2, TAI→TW 8).
 - [x] S12 Cross-border allowlist kód + teszt (USL/NASL/NISA; CH–LI; SG–JP–MY), `TAI`→`TW`.
+- [x] S13 Két hibás v1 launchd job kikapcsolása (felhasználói döntés alapján).
+- [x] S14 Daemon újratelepítése az új binárissal + az install script titok-szivárgásának javítása.
 
 ## 4. Audit-bizonyíték (ops.audit_event, 2026-12-16)
 
@@ -78,7 +80,25 @@ pontos idejű sorai ugyanarra a napra). Mind az 5 pár összeolvasztva a pontos
 idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
 `duplikált fixture-csoport` 0.
 
-## 6. Nyitva maradt / következő döntési pont
+## 6. Üzemeltetési lépések (felhasználói jóváhagyással)
+
+- **v1 launchd jobok kikapcsolva.** `hu.footballapp.hints` és
+  `hu.footballapp.predictionreport`: `launchctl bootout`, a plistek átnevezve
+  `~/Library/LaunchAgents/<label>.plist.disabled-20261216`-ra. A napi
+  `Cannot find module 'pg'` hiba megszűnt. Visszaállítás: a plist
+  visszanevezése `.plist`-re, majd `launchctl bootstrap gui/$UID <plist>`.
+- **Daemon újratelepítve** (`scripts/install-footballd-agent.sh`): új bináris
+  sha256 `bc2521ed08448f97…`, a worker PID 25106, `/v1/health` ok. Ezzel a
+  cross-border szabály a napi tickekben is él; a korábbi PID 920-es példány a
+  régi binárist futtatta.
+- **Install script hiba javítva:** a `run.sh`-t generáló heredoc escape nélküli
+  `$(security find-generic-password …)`-t tartalmazott, ezért a telepítés
+  behelyettesítette az OpenFoot API-kulcsot a fájlba. Most escape-elt, a kulcs
+  futásidőben a Keychainből jön; a `run.sh`-ban nincs plaintext kulcs.
+  A repóban és a git historyban nincs benne a kulcs (ellenőrizve: csak az
+  `of_live_` prefix szerepel a dokumentációban).
+
+## 7. Nyitva maradt / következő döntési pont
 
 - C csoport 4 meccse forrás-ellenőrzést igényel (nem ország-hiba, hanem rossz
   csapat-hivatkozás): `Liga AUF` 2026-07-19 Cerro Porteño (PY) – Santander (ES),
