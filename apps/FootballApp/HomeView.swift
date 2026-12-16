@@ -364,6 +364,7 @@ struct HomeView: View {
                 MatchListView(
                     leagues: leagues,
                     logos: model.logos,
+                    matchSummaries: loadedMatchSummaries,
                     focusedMatch: focusedMatchID,
                     selectedMatchID: selected?.id,
                     onClearSelection: { selected = nil },
@@ -397,6 +398,14 @@ struct HomeView: View {
     private var loadedNextRefreshAt: Date? {
         if case .loaded(let feed) = model.state { return feed.nextRefreshAt }
         return nil
+    }
+
+    private var loadedMatchSummaries: [UUID: DayMatchPredictionSummaryDTO] {
+        var map: [UUID: DayMatchPredictionSummaryDTO] = [:]
+        for item in model.summary?.matches ?? [] {
+            map[item.matchId] = item
+        }
+        return map
     }
 
     private var loadedOverview: DayOverview? {

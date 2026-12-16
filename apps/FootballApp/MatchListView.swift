@@ -180,6 +180,8 @@ enum MatchFilter: String, CaseIterable, Identifiable {
 struct MatchListView: View {
     let leagues: [LeagueGroup]
     let logos: LogoStore
+    /// Meccsenkénti modell-összegzés az új /day/{date}/summary végpontról.
+    var matchSummaries: [UUID: DayMatchPredictionSummaryDTO] = [:]
     let focusedMatch: String?
     /// S220: a kijelölt meccs a jobb oldali részletező panelhez. `nil` esetén
     /// a panel üres állapotot mutat (később más tartalom jöhet ide).
@@ -293,6 +295,7 @@ struct MatchListView: View {
                                         league: league,
                                         logos: logos,
                                         now: now,
+                                        summaries: matchSummaries,
                                         isWide: isWide,
                                         focusedMatch: focusedMatch,
                                         onSelect: onSelect,
@@ -352,6 +355,7 @@ private struct LeagueSectionView: View {
     let league: LeagueGroup
     let logos: LogoStore
     let now: Date
+    let summaries: [UUID: DayMatchPredictionSummaryDTO]
     let isWide: Bool
     let focusedMatch: String?
     let onSelect: (String) -> Void
@@ -438,7 +442,8 @@ private struct LeagueSectionView: View {
                 VStack(spacing: 0) {
                     ForEach(Array(sortedMatches.enumerated()), id: \.element.id) { index, match in
                     MatchItemRow(match: match, logos: logos, now: now, isWide: isWide,
-                                 focusedMatch: focusedMatch, onSelect: onSelect)
+                                 focusedMatch: focusedMatch, onSelect: onSelect,
+                                 summary: UUID(uuidString: match.id).flatMap { summaries[$0] })
                         .id(match.id)
                         if index < sortedMatches.count - 1 {
                             Rectangle().fill(AppTheme.hairline).frame(height: 1).padding(.leading, 14)
@@ -466,6 +471,7 @@ struct MatchItemRow: View {
     let isWide: Bool
     let focusedMatch: String?
     let onSelect: (String) -> Void
+    var summary: DayMatchPredictionSummaryDTO? = nil
     @State private var hover = false
 
     /// S213: a kártya tartalmi szélessége pontosan kiszámolható a fix
@@ -578,7 +584,7 @@ struct MatchItemRow: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                 scoreColumn
             }
-            if match.hasOdds {
+            if match.hasOdds || modelSummaryLine != nil {
                 oddsBlock
                     .padding(.leading, Self.kickoffWidth + 16)
             }
@@ -741,16 +747,37 @@ struct MatchItemRow: View {
     /// (`MatchCardModel.listOddsPills`). A csoport szélessége a 180 pt-os
     /// oszlop alatt marad, ezért fix mérettel rajzoljuk — így a sor nem tud
     /// a kártyájánál szélesebbre nőni (S264).
+    private var modelSummaryLine: String? {
+        guard let summary, let home = summary.home, let draw = summary.draw, let away = summary.away else {
+            return nil
+        }
+        return "Modell \(AnalysisDisplay.percent(home)) · \(AnalysisDisplay.percent(draw)) · \(AnalysisDisplay.percent(away))"
+    }
+
     @ViewBuilder
     private var oddsBlock: some View {
         let pills = match.listOddsPills
-        if !pills.isEmpty {
-            HStack(spacing: 6) {
-                ForEach(pills) { pill in
-                    oddsPill(pill)
+        if !pills.isEmpty || modelSummaryLine != nil {
+            VStack(alignment: .trailing, spacing: 3) {
+                if !pills.isEmpty {
+                    HStack(spacing: 6) {
+                        ForEach(pills) { pill in
+                            oddsPill(pill)
+                        }
+                    }
+                    .fixedSize(horizontal: true, vertical: false)
+                }
+                if let line = modelSummaryLine {
+                    Text(line)
+                        .font(.system(size: 9.5, weight: .medium).monospacedDigit())
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.7)
+                        .help("Modell-valószínűség (1X2), nem ellenőrzött")
+                        .accessibilityLabel("Modell-valószínűség: \(line.replacingOccurrences(of: "Modell ", with: ""))")
+                        .accessibilityIdentifier("match.model.\(match.id)")
                 }
             }
-            .fixedSize(horizontal: true, vertical: false)
         }
     }
 

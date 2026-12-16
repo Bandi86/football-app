@@ -44,6 +44,7 @@ use crate::error::ApiError;
     paths(
         crate::routes::health::health,
         crate::routes::day::day,
+        crate::routes::day_summary::day_summary,
         crate::routes::search::search,
         crate::routes::match_detail::match_detail,
         crate::routes::manual::manual_result,
@@ -113,6 +114,8 @@ use crate::error::ApiError;
         football_storage::repositories::history::HistoryEntry,
         DayResponse,
         DayMatch,
+        football_storage::repositories::day_summary::DaySummary,
+        football_storage::repositories::day_summary::DayMatchPredictionSummary,
         CompetitionDetailResponse,
         TeamDetailResponse,
         GateRow,
@@ -222,8 +225,9 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 42, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 43, "dokumentált útvonalak: {paths:?}");
         assert!(paths.contains_key("/v1/match/{id}/analysis"));
+        assert!(paths.contains_key("/v1/day/{date}/summary"));
         for (path, item) in paths {
             let methods: Vec<(&str, &serde_json::Value)> = ["get", "post", "put", "patch"]
                 .into_iter()

@@ -363,3 +363,18 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
     `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0.
   - Következő: 3a/2 — szűrőpanel/gyorsszűrők, nézetváltó és gazdag kártyák
     (ehhez a nap-összesítő backend aggregáció is jöhet).
+- [x] **3a/2 szelet — napi modell-összegzés és kártya-modell sor (2026-12-16)**:
+  - backend: `GET /v1/day/{date}/summary` (`day_summary` storage+route),
+    meccsenként a legfrissebb modell 1X2 / O2.5 / BTTS valószínűségei és
+    top kimenetele; OpenAPI 43 útvonal, teszt `day_summary` 1/1 zöld;
+  - Core: `DaySummaryModels.swift`, `DaySummaryService` (HTTP kliens),
+    `DayModel.summary` betöltése (hiba esetén nil, a napi lista marad);
+  - UI: a `MatchListView`/`LeagueSectionView`/`MatchItemRow` megkapja a
+    meccsenkénti összegzést, a kártya odds-blokkja alatt megjelenik a
+    „Modell 50% · 25% · 25%” sor (`match.model.<id>` AX-azonosítóval),
+    odds nélküli meccsnél is; a meccs részletező Elemzés panelje továbbra is
+    a teljes `/analysis` választ használja.
+  - Tesztek: Swift Core 206 teszt / 34 suite zöld (új DaySummary dekódolás teszt),
+    `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0; Rust clippy zöld,
+    `cargo test -p football-api --test day_summary --test openapi -- --test-threads=1`
+    zöld (1/1 + 7/7).

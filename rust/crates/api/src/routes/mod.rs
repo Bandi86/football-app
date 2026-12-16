@@ -4,6 +4,7 @@ pub mod asset_upload;
 pub mod audit;
 pub mod competition;
 pub mod day;
+pub mod day_summary;
 pub mod edit;
 pub mod health;
 pub mod history;

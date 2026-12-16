@@ -7,6 +7,7 @@ pub mod competition_merge;
 pub mod core;
 pub mod coverage;
 pub mod day;
+pub mod day_summary;
 pub mod dedupe;
 pub mod detect;
 pub mod duplicate_fix;

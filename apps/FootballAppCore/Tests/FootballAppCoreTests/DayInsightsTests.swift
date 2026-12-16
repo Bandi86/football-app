@@ -38,4 +38,23 @@ import Testing
         #expect(overview.insights.isEmpty)
         #expect(overview.withOdds == 0)
     }
+
+    @Test func daySummaryDecodesModelProbabilities() throws {
+        let summaryJSON = """
+        {"date":"2026-12-16","timezone":"Europe/Budapest","model_version":"dixon-coles-eb-v2","matches":[
+          {"match_id":"00000000-0000-0000-0000-000000000001","model_version":"dixon-coles-eb-v2",
+           "home":0.5,"draw":0.25,"away":0.25,"over25":0.55,"btts_yes":0.6,
+           "top_outcome":"home","top_probability":0.5}
+        ]}
+        """
+        let dto = try APIDecoding.makeDecoder().decode(
+            DaySummaryResponseDTO.self, from: Data(summaryJSON.utf8)
+        )
+        #expect(dto.modelVersion == "dixon-coles-eb-v2")
+        #expect(dto.matches.count == 1)
+        #expect(dto.matches[0].id == UUID(uuidString: "00000000-0000-0000-0000-000000000001"))
+        #expect(dto.matches[0].home == 0.5)
+        #expect(dto.matches[0].topOutcome == "home")
+        #expect(dto.matches[0].over25 == 0.55)
+    }
 }
