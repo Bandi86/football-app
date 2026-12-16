@@ -456,3 +456,11 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
     meccskártyák (`day.onThisDay.<id>`), a részletezőt nyitja;
   - ellenőrzés: Core 208 teszt / 35 suite zöld, `FootballAppTests` 136/136
     zöld, `xcodebuild` EXIT 0; API OpenAPI tesztek 7/7 zöld; Rust clippy zöld.
+- [x] **8. szakasz — Záró állapot (2026-12-16)**:
+  - a reform ág jelenlegi feje: `dd713fb`; a teljes Rust kapu és a Swift
+    Core/app tesztek a szeletek után zöldek; a UI-harness (TCC miatt) kézi
+    futtatást igényel; az új backend végpontok (`analysis`, `day/summary`,
+    `history/on-this-day`) a futó daemon újratelepítése után élnek élesben;
+  - a részletes nyitott bővítési javaslatok a terv 7–8. pontjában maradtak
+    (csapat-összehasonlító, többnapos verseny-naptár, HT/FT modell, kézi
+    VoiceOver-ellenőrzés).
