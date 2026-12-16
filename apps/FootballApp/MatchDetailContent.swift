@@ -527,7 +527,7 @@ struct MatchDetailContent: View {
                 symbol: "soccerball",
                 accessibilityID: "\(accessibilityPrefix).block.lineups"
             ) {
-                LineupPitch(
+                ReformLineupPitchView(
                     lineups: micro.lineups,
                     homeName: detail.homeName,
                     awayName: detail.awayName,
@@ -543,7 +543,11 @@ struct MatchDetailContent: View {
     @ViewBuilder
     private var shotsContent: some View {
         if let micro, !micro.shots.isEmpty {
-            ShotMap(shots: micro.shots)
+            ReformShotMapView(
+                shots: micro.shots,
+                homeName: detail.homeName,
+                awayName: detail.awayName
+            )
         }
     }
 

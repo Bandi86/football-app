@@ -423,3 +423,14 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
     AX-azonosítókkal);
   - Core 208 teszt / 35 suite zöld, `FootballAppTests` 136/136 zöld,
     `xcodebuild` EXIT 0.
+- [x] **4/3 szelet — lövéskép és felállás-pálya újratervezése (2026-12-16)**:
+  - `ReformShotMapView`: pályarajz (félvonal, középkör, kapuk), xG-arányos
+    pontok, hazai/vendég szín és legenda, összesítő xG, meglévő
+    `match.shot.<no>` AX-azonosítók megőrzése;
+  - `ReformLineupPitchView`: kezdők pozíció szerinti sorokban (kapus, védők,
+    középpályások, támadók) pályarajzon, cserepad és hiányos pozíciójú
+    játékosok listája, kattintható játékosok és `match.lineup.<side>.<id>`
+    azonosítók megőrzése;
+  - beépítve a részletező Felállás és Lövések szekcióiba;
+  - `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0; Core változatlan
+    (208 teszt / 35 suite).
