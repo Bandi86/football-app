@@ -51,21 +51,32 @@
 
 BEGIN;
 
--- 1. Őr: a két szezon tulajdonosa és létezése.
+-- 1. Őr: a két szezon létezése, tulajdonosa, címkéje, a cél-szezon versenye,
+--    a jelölt-szám és a core.standing hivatkozás (döntési doksi 4.1).
 DO $$
 DECLARE
     v_old_owner text;
     v_new_owner text;
+    v_old_label text;
+    v_new_label text;
+    v_new_comp  uuid;
     v_cnt       int;
+    v_standing  int;
 BEGIN
-    SELECT c.name INTO v_old_owner
+    SELECT c.name, s.label INTO v_old_owner, v_old_label
       FROM core.season s JOIN core.competition c ON c.id = s.competition_id
      WHERE s.id = '01a1e933-6b8a-771b-ad14-028c852c8904';
-    SELECT c.name INTO v_new_owner
+    SELECT c.name, s.label, s.competition_id INTO v_new_owner, v_new_label, v_new_comp
       FROM core.season s JOIN core.competition c ON c.id = s.competition_id
      WHERE s.id = '01a1fb4c-cce7-714b-bfb7-a96af8e56bab';
     IF v_old_owner IS DISTINCT FROM 'LaLiga 2' OR v_new_owner IS DISTINCT FROM 'Segunda División' THEN
         RAISE EXCEPTION 'őr: a szezon-tulajdonos nem a várt (old=%, new=%)', v_old_owner, v_new_owner;
+    END IF;
+    IF v_old_label IS DISTINCT FROM '2026/27' OR v_new_label IS DISTINCT FROM '2026/27' THEN
+        RAISE EXCEPTION 'őr: a szezoncímke nem a várt (old=%, new=%)', v_old_label, v_new_label;
+    END IF;
+    IF v_new_comp IS DISTINCT FROM '01a1fb4c-cce7-714b-bfb7-a969244b438a' THEN
+        RAISE EXCEPTION 'őr: a cél-szezon nem a Segunda División [UY] versenyé (competition=%)', v_new_comp;
     END IF;
     SELECT count(*) INTO v_cnt
       FROM core.match m
@@ -73,6 +84,20 @@ BEGIN
        AND m.season_id = '01a1e933-6b8a-771b-ad14-028c852c8904';
     IF v_cnt NOT IN (27, 30) THEN
         RAISE EXCEPTION 'őr: a várt 30 (vagy dedupe után 27) sor helyett % sor van', v_cnt;
+    END IF;
+    -- A régi szezonban nem állhat olyan standing sor, amely az érintett
+    -- csapatokhoz tartozik (különben a szezon-váltás elárvítaná).
+    SELECT count(*) INTO v_standing
+      FROM core.standing st
+     WHERE st.season_id = '01a1e933-6b8a-771b-ad14-028c852c8904'
+       AND st.team_id IN (
+           SELECT t.id
+             FROM core.match m
+             JOIN core.team t ON t.id IN (m.home_team_id, m.away_team_id)
+            WHERE m.competition_id = '01a1fb4c-cce7-714b-bfb7-a969244b438a'
+              AND m.season_id = '01a1e933-6b8a-771b-ad14-028c852c8904');
+    IF v_standing <> 0 THEN
+        RAISE EXCEPTION 'őr: a régi szezonban % standing sor tartozik az érintett csapatokhoz', v_standing;
     END IF;
 END $$;
 

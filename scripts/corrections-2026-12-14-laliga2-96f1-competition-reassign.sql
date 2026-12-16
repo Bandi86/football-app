@@ -116,11 +116,14 @@ SELECT format('UPDATE core.match SET competition_id = %L, season_id = %L, round_
 
 -- 3. ÍRÁS
 \if :apply
+-- Megjegyzés (2026-12-16): a `FOR UPDATE OF m` itt NEM maradhat. A `before`
+-- zároló SELECT és a `moved` UPDATE egy utasításban (INSERT ... WITH) azt
+-- okozza, hogy az INSERT 0 sort kap, és az audit sor elveszik. A zárolást a
+-- `moved` UPDATE adja; a régi sor a `before` snapshotjából jön.
 WITH before AS (
     SELECT m.id, to_jsonb(m) AS old_row
       FROM core.match m JOIN cls k ON k.match_id = m.id
      WHERE k.verdict = 'javítandó'
-       FOR UPDATE OF m
 ), moved AS (
     UPDATE core.match m
        SET competition_id = k.new_competition_id,

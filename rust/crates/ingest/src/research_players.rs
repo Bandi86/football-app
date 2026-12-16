@@ -231,6 +231,11 @@ struct EspnRosterPlayer {
     #[serde(default)]
     jersey: Option<String>,
     athlete: EspnAthlete,
+    /// ESPN meccs-szintű játékos-statisztika (14 kulcs: totalGoals, totalShots,
+    /// shotsOnTarget, goalAssists, saves, foulsCommitted, yellowCards,
+    /// redCards, appearances, ...). 2026-12-16-ig a parser ezt ELDOBTA.
+    #[serde(default)]
+    stats: Vec<EspnStat>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -267,6 +272,22 @@ struct EspnStat {
     name: String,
     #[serde(default)]
     display_value: Option<String>,
+}
+
+/// ESPN stat -> JSON Value (szám, ha parse-olható; különben a nyers string).
+fn espn_stat_value(stat: &EspnStat) -> Option<Value> {
+    let text = stat.display_value.as_deref()?.trim();
+    if text.is_empty() {
+        return None;
+    }
+    if let Ok(number) = text.parse::<f64>() {
+        return Some(
+            serde_json::Number::from_f64(number)
+                .map(Value::Number)
+                .unwrap_or(Value::Null),
+        );
+    }
+    Some(Value::String(text.to_string()))
 }
 
 fn espn_stat(stats: &[EspnStat], name: &str) -> Option<f64> {
@@ -336,6 +357,45 @@ fn parse_espn(value: &Value) -> Result<ResearchPlayerDetail> {
             substitutes,
         });
     }
+    // ESPN: a rosters[].roster[].stats a játékos meccs-statisztikája. Itt
+    // fordítjuk át a PlayerStatistic sémára (stats: Map<name, Value>).
+    let mut player_statistics: Vec<PlayerStatistic> = Vec::new();
+    for roster in &detail.rosters {
+        let team_id = roster
+            .team
+            .as_ref()
+            .and_then(|t| t.id.as_deref())
+            .and_then(|s| s.trim().parse::<i64>().ok());
+        for player in &roster.roster {
+            let Some(id) = player
+                .athlete
+                .id
+                .as_deref()
+                .and_then(|s| s.trim().parse::<i64>().ok())
+            else {
+                continue;
+            };
+            let mut stats = std::collections::BTreeMap::new();
+            for stat in &player.stats {
+                if let Some(v) = espn_stat_value(stat) {
+                    stats.insert(stat.name.clone(), v);
+                }
+            }
+            if stats.is_empty() {
+                continue;
+            }
+            player_statistics.push(PlayerStatistic {
+                player_id: id,
+                name: player
+                    .athlete
+                    .display_name
+                    .clone()
+                    .or_else(|| player.athlete.full_name.clone()),
+                team_id,
+                stats,
+            });
+        }
+    }
     let mut team_stats = None;
     if let Some(boxscore) = &detail.boxscore {
         let mut stats = TeamStats::default();
@@ -361,7 +421,11 @@ fn parse_espn(value: &Value) -> Result<ResearchPlayerDetail> {
         id: Some(format!("espn:{}", detail.header.id)),
         meta: None,
         lineups: Some(lineups),
-        player_statistics: None,
+        player_statistics: if player_statistics.is_empty() {
+            None
+        } else {
+            Some(player_statistics)
+        },
         shotmap: None,
         source_prefix: Some("espn".into()),
         team_stats,
