@@ -275,9 +275,10 @@ enum Command {
         #[arg(long, default_value_t = false)]
         calibrate: bool,
         /// 2026-12-16: ellenfél-korrigált (IPF) erőbecslés — a fit_lambdas
-        /// ligaátlagba zsugorító hibája ellen (Brier 0.2266 -> 0.2074).
-        #[arg(long, default_value_t = false)]
-        opp: bool,
+        /// ligaátlagba zsugorító hibája ellen (Brier 0.2139 -> 0.2080).
+        /// ALAPBÓL BE: a méréssel igazolt jobb modell; `--no-opp`-tal kapcsolható ki.
+        #[arg(long = "no-opp", default_value_t = false)]
+        no_opp: bool,
     },
     /// S211: hiányzó fordulószámok pótlása research obszervációkból.
     RoundsBackfill {
@@ -920,9 +921,9 @@ async fn main() -> Result<()> {
             apply,
             fit_rho,
             calibrate,
-            opp,
+            no_opp,
         } => {
-            prediction_fit::run(&pool, date, as_of, apply, fit_rho, calibrate, opp).await?;
+            prediction_fit::run(&pool, date, as_of, apply, fit_rho, calibrate, !no_opp).await?;
         }
         Command::RoundLabel {
             date,
