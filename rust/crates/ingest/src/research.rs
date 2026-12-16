@@ -288,11 +288,35 @@ struct DetailMeta {
     generated_at: Option<DateTime<Utc>>,
 }
 
-/// A `team_statistics` blokk (period-groups-items); csak a `groups` kell.
+/// A `team_statistics` blokk két formátumban jön.
+///
+/// - FotMob: `{"groups":[{items:[{key,title,home,away}]}]}`
+/// - ESPN (2026-12-01 óta ez az egyetlen forrás, a FotMob 403 miatt):
+///   `{"home":[{name,label,value},...],"away":[...]}`
+///
+/// A régi struct csak a `groups`-t ismerte, ezért az ESPN-nél a `groups` üres
+/// lett -> `stats_observation` None -> 2026-12-01-tól egyetlen match_stats
+/// observation sem készült (a `fact.match_stats` xG-je aug..nov van, dec 0).
 #[derive(Debug, Deserialize)]
 struct TeamStatistics {
     #[serde(default)]
     groups: Vec<StatGroup>,
+    /// ESPN-forma: oldalankénti statisztika-lista.
+    #[serde(default)]
+    home: Vec<EspnStat>,
+    #[serde(default)]
+    away: Vec<EspnStat>,
+}
+
+/// ESPN boxscore egy statisztika-sora: `{"name":"totalShots","displayValue":"23"}`.
+#[derive(Debug, Deserialize)]
+struct EspnStat {
+    #[serde(default)]
+    name: Option<String>,
+    #[serde(default, rename = "displayValue")]
+    display_value: Option<serde_json::Value>,
+    #[serde(default)]
+    value: Option<serde_json::Value>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -725,9 +749,20 @@ impl ResearchAdapter {
         match_key: &str,
         captured_at: DateTime<Utc>,
     ) -> Option<Observation> {
-        let groups = &doc.team_statistics.as_ref()?.groups;
-        let home = team_stats_from_groups(groups, true);
-        let away = team_stats_from_groups(groups, false);
+        let ts = doc.team_statistics.as_ref()?;
+        let (home, away) = if !ts.groups.is_empty() {
+            (
+                team_stats_from_groups(&ts.groups, true),
+                team_stats_from_groups(&ts.groups, false),
+            )
+        } else if !ts.home.is_empty() || !ts.away.is_empty() {
+            (
+                team_stats_from_espn(&ts.home),
+                team_stats_from_espn(&ts.away),
+            )
+        } else {
+            return None;
+        };
         if home.is_empty() && away.is_empty() {
             return None;
         }
@@ -842,6 +877,59 @@ fn team_stats_from_groups(groups: &[StatGroup], is_home: bool) -> NormalizedTeam
         }
     }
     stats
+}
+
+/// ESPN boxscore-sor -> NormalizedTeamStats (2026-12-16).
+///
+/// Az ESPN `name` kulcsai: totalShots, shotsOnTarget, wonCorners,
+/// yellowCards, redCards, foulsCommitted, expectedGoals (ha adja).
+fn team_stats_from_espn(rows: &[EspnStat]) -> NormalizedTeamStats {
+    let mut stats = NormalizedTeamStats::default();
+    for row in rows {
+        let Some(name) = row.name.as_deref() else {
+            continue;
+        };
+        let folded: String = name
+            .chars()
+            .filter(|c| c.is_ascii_alphanumeric())
+            .flat_map(char::to_lowercase)
+            .collect();
+        let metric = match folded.as_str() {
+            "totalshots" => StatMetric::Shots,
+            "shotsontarget" => StatMetric::ShotsOnTarget,
+            "woncorners" | "corners" => StatMetric::Corners,
+            "yellowcards" => StatMetric::Yellow,
+            "redcards" => StatMetric::Red,
+            "foulscommitted" | "fouls" => StatMetric::Fouls,
+            "expectedgoals" | "expectedgoalsxg" => StatMetric::Xg,
+            _ => continue,
+        };
+        let text_value = row.display_value.clone().or_else(|| row.value.clone());
+        let Some(value) = text_value.as_ref().filter(|v| !v.is_null()) else {
+            continue;
+        };
+        match metric {
+            StatMetric::Shots => stats.shots = stats.shots.or_else(|| int_text(value)),
+            StatMetric::ShotsOnTarget => {
+                stats.shots_on_target = stats.shots_on_target.or_else(|| int_text(value))
+            }
+            StatMetric::Corners => stats.corners = stats.corners.or_else(|| int_text(value)),
+            StatMetric::Yellow => stats.yellow = stats.yellow.or_else(|| int_text(value)),
+            StatMetric::Red => stats.red = stats.red.or_else(|| int_text(value)),
+            StatMetric::Fouls => stats.fouls = stats.fouls.or_else(|| int_text(value)),
+            StatMetric::Xg => stats.xg = stats.xg.or_else(|| xg_value(value)),
+        }
+    }
+    stats
+}
+
+/// ESPN `displayValue` szöveges szám ("23") vagy JSON-szám: egész érték.
+fn int_text(value: &serde_json::Value) -> Option<i32> {
+    if let Some(number) = value.as_i64() {
+        return i32::try_from(number).ok();
+    }
+    let text = value.as_str()?.trim();
+    text.parse::<i32>().ok()
 }
 
 /// Egész statisztika-érték; csak JSON-szám, a formázott szöveg NULL marad.
@@ -1308,5 +1396,61 @@ mod tests {
         assert_eq!(canonical_status(&interrupted), "live");
         assert_eq!(terminal_status_from_label("Int."), None);
         assert_eq!(terminal_status_from_label("Int"), None);
+    }
+
+    #[test]
+    fn espn_team_statistics_is_parsed_not_dropped() {
+        // 2026-12-01 ota a FotMob 403, csak az ESPN megy: a team_statistics
+        // formaja {"home":[{name,displayValue}],"away":[...]}, NEM groups.
+        // A regi struct ezt eldobta -> 0 match_stats observation.
+        let raw = serde_json::json!({
+            "team_statistics": {
+                "home": [
+                    {"name": "foulsCommitted", "label": "Fouls", "displayValue": "11"},
+                    {"name": "yellowCards", "label": "Yellow Cards", "displayValue": "2"},
+                    {"name": "wonCorners", "label": "Corner Kicks", "displayValue": "9"},
+                    {"name": "totalShots", "label": "Shots", "displayValue": "23"},
+                    {"name": "shotsOnTarget", "label": "Shots on Target", "displayValue": "7"},
+                    {"name": "expectedGoals", "label": "Expected Goals", "displayValue": "1.85"}
+                ],
+                "away": [
+                    {"name": "foulsCommitted", "displayValue": "6"},
+                    {"name": "totalShots", "displayValue": "3"}
+                ]
+            }
+        });
+        let doc: DetailDoc = serde_json::from_value(raw).unwrap();
+        let ts = doc.team_statistics.as_ref().unwrap();
+        assert!(!ts.groups.is_empty() || !ts.home.is_empty());
+        let h = team_stats_from_espn(&ts.home);
+        let a = team_stats_from_espn(&ts.away);
+        assert_eq!(h.shots, Some(23));
+        assert_eq!(h.shots_on_target, Some(7));
+        assert_eq!(h.corners, Some(9));
+        assert_eq!(h.yellow, Some(2));
+        assert_eq!(h.fouls, Some(11));
+        assert_eq!(h.xg, Some(1.85));
+        assert_eq!(a.shots, Some(3));
+        assert!(h == h && !h.is_empty());
+    }
+
+    #[test]
+    fn fotmob_groups_format_still_parses() {
+        // A regi (FotMob) format ne toerjen el.
+        let raw = serde_json::json!({
+            "team_statistics": {
+                "groups": [{"items": [
+                    {"key": "totalShots", "title": "Total shots", "home": 10, "away": 5},
+                    {"key": "expectedGoals", "title": "Expected goals (xG)", "home": "1.20", "away": "0.80"}
+                ]}],
+                "home": [], "away": []
+            }
+        });
+        let doc: DetailDoc = serde_json::from_value(raw).unwrap();
+        let ts = doc.team_statistics.as_ref().unwrap();
+        assert!(!ts.groups.is_empty());
+        let h = team_stats_from_groups(&ts.groups, true);
+        assert_eq!(h.shots, Some(10));
+        assert_eq!(h.xg, Some(1.20));
     }
 }
