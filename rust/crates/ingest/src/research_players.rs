@@ -70,7 +70,11 @@ pub struct Lineups {
 pub struct LineupSide {
     #[serde(default)]
     pub name: Option<String>,
-    #[serde(default)]
+    // 2026-12-16: az ESPN-export a team_id-t NEMAZONOS tipusban adja
+    // ("131707" string az egyik fajlban, 5321 szam a masikban). Az i64
+    // serde elhasalt -> az egesz nap kimaradt ("research player detail
+    // JSON" hiba). Ezert szam-vagy-szoveg deserializalas.
+    #[serde(default, deserialize_with = "optional_number_or_string_i64")]
     pub team_id: Option<i64>,
     #[serde(default)]
     pub formation: Option<String>,
@@ -108,7 +112,7 @@ pub struct PlayerStatistic {
     pub player_id: i64,
     #[serde(default)]
     pub name: Option<String>,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "optional_number_or_string_i64")]
     pub team_id: Option<i64>,
     #[serde(default)]
     pub stats: std::collections::BTreeMap<String, Value>,

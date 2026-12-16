@@ -141,3 +141,90 @@ async fn team_list_search_and_detail_form() {
         .unwrap();
     assert!(missing.is_none());
 }
+
+#[tokio::test]
+async fn team_list_window_and_gate_boundaries() {
+    let pool = test_pool().await;
+    seed(&pool).await;
+    let date = NaiveDate::from_ymd_opt(2026, 11, 9).unwrap();
+    let gyor: Uuid = sqlx::query_scalar("SELECT id FROM core.team WHERE name = 'Győr'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let vasas: Uuid = sqlx::query_scalar("SELECT id FROM core.team WHERE name = 'Vasas'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    let competition_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.competition WHERE name = 'NB I'")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let season_id: Uuid = sqlx::query_scalar("SELECT id FROM core.season WHERE label = '2026/27'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    // 2026-12-09 22:30 UTC = 23:30 Europe/Budapest -> az utolsó bennlévő nap.
+    // 2026-12-09 23:30 UTC = 2026-12-10 00:30 -> kívül esik az ablakon.
+    // 2026-11-10 12:00 -> provisional gate, nem számít recent meccsnek.
+    let insert =
+        |kickoff: chrono::DateTime<Utc>, publish_date: &'static str, state: &'static str| {
+            let pool = pool.clone();
+            async move {
+                let id = Uuid::now_v7();
+                sqlx::query(
+                    "INSERT INTO core.match
+                 (id, competition_id, season_id, round_label, home_team_id, away_team_id,
+                  kickoff_at, competition_timezone, status)
+                 VALUES ($1,$2,$3,'2',$4,$5,$6,'Europe/Budapest','finished')",
+                )
+                .bind(id)
+                .bind(competition_id)
+                .bind(season_id)
+                .bind(gyor)
+                .bind(vasas)
+                .bind(kickoff)
+                .execute(&pool)
+                .await
+                .unwrap();
+                sqlx::query(
+                    "INSERT INTO ops.publish_gate
+                 (id, match_id, publish_date, state, rule_set_version, blockers, evaluated_at)
+                 VALUES ($1,$2,$3,$4,'verification-1.1','[]',now())",
+                )
+                .bind(Uuid::now_v7())
+                .bind(id)
+                .bind(NaiveDate::parse_from_str(publish_date, "%Y-%m-%d").unwrap())
+                .bind(state)
+                .execute(&pool)
+                .await
+                .unwrap();
+            }
+        };
+    insert(
+        Utc.with_ymd_and_hms(2026, 12, 9, 22, 30, 0).unwrap(),
+        "2026-12-09",
+        "verified_publish",
+    )
+    .await;
+    insert(
+        Utc.with_ymd_and_hms(2026, 12, 9, 23, 30, 0).unwrap(),
+        "2026-12-10",
+        "verified_publish",
+    )
+    .await;
+    insert(
+        Utc.with_ymd_and_hms(2026, 11, 10, 12, 0, 0).unwrap(),
+        "2026-11-10",
+        "provisional_publish",
+    )
+    .await;
+
+    let gyor_row = fetch_teams(&pool, "Győr", date, "Europe/Budapest")
+        .await
+        .unwrap();
+    assert_eq!(gyor_row.len(), 1);
+    // 1 a seedből (2026-11-09, Győr–Újpest) + 1 a bennlévő határnapról.
+    assert_eq!(gyor_row[0].recent_matches, 2);
+}

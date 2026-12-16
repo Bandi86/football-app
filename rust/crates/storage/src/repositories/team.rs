@@ -24,54 +24,70 @@ pub async fn fetch_teams(
     date: NaiveDate,
     timezone: &str,
 ) -> Result<Vec<TeamListRow>> {
-    // A korábbi LATERAL a 400 csapat mindegyikére külön pásztázta a
-    // core.match táblát (~27 ms/csapat): a 60 napos ablakot egyszer
-    // aggregáljuk, és a csapat-listához joinoljuk (S40 teljesítmény-fix).
+    // Teljesítmény (2026-12-16): a korábbi GROUP BY CTE rossz sor-becslése
+    // miatt a terv 25 570 csapatot 90 millió join-összehasonlítással párosított
+    // (mért 3,9 s). A napi ablakot UTC-határral szűrjük (idx_match_kickoff),
+    // a forrás-számlálást egyetlen jsonb aggregátumba tesszük (egysoros
+    // CTE -> O(N) lookup), a logót pedig csak a top 400 sorhoz kérdezzük.
     let rows = sqlx::query_as::<_, TeamListRow>(
-        "WITH recent AS (
-             SELECT team_id, count(*)::bigint AS recent_matches
+        "WITH match_pairs AS (
+             SELECT s.team_id
+             FROM core.match m
+             CROSS JOIN LATERAL (VALUES (m.home_team_id), (m.away_team_id)) AS s(team_id)
+             WHERE m.kickoff_at >= (($2::date - 30)::timestamp AT TIME ZONE $3)
+               AND m.kickoff_at < (($2::date + 31)::timestamp AT TIME ZONE $3)
+               AND EXISTS (
+                   SELECT 1 FROM ops.publish_gate g
+                   WHERE g.match_id = m.id
+                     AND g.publish_date = (m.kickoff_at AT TIME ZONE $3)::date
+                     AND g.state = 'verified_publish'
+               )
+         ),
+         recent AS (
+             SELECT COALESCE(jsonb_object_agg(team_id::text, cnt), '{}'::jsonb) AS counts
              FROM (
-                 SELECT m.home_team_id AS team_id
-                 FROM core.match m
-                 JOIN ops.publish_gate g ON g.match_id = m.id
-                   AND g.publish_date = (m.kickoff_at AT TIME ZONE $3)::date
-                 WHERE (m.kickoff_at AT TIME ZONE $3)::date BETWEEN $2 - 30 AND $2 + 30
-                   AND g.state = 'verified_publish'
-                 UNION ALL
-                 SELECT m.away_team_id
-                 FROM core.match m
-                 JOIN ops.publish_gate g ON g.match_id = m.id
-                   AND g.publish_date = (m.kickoff_at AT TIME ZONE $3)::date
-                 WHERE (m.kickoff_at AT TIME ZONE $3)::date BETWEEN $2 - 30 AND $2 + 30
-                   AND g.state = 'verified_publish'
-             ) sides
-             GROUP BY team_id
+                 SELECT team_id, count(*)::bigint AS cnt
+                 FROM match_pairs
+                 GROUP BY team_id
+             ) x
+         ),
+         ranked AS (
+             SELECT
+                t.id AS team_id,
+                t.name,
+                co.code AS country_code,
+                co.name AS country_name,
+                t.gender,
+                t.branch,
+                COALESCE((recent.counts ->> t.id::text)::bigint, 0)::bigint AS recent_matches
+             FROM core.team t
+             LEFT JOIN core.country co ON co.id = t.country_id
+             CROSS JOIN recent
+             WHERE ($1 = '' OR t.name ILIKE '%' || $1 || '%')
+             ORDER BY recent_matches DESC, t.name
+             LIMIT 400
          )
          SELECT
-            t.id AS team_id,
-            t.name,
-            co.code AS country_code,
-            co.name AS country_name,
-            t.gender,
-            t.branch,
+            r.team_id,
+            r.name,
+            r.country_code,
+            r.country_name,
+            r.gender,
+            r.branch,
             tl.logo,
-            COALESCE(recent.recent_matches, 0)::bigint AS recent_matches
-         FROM core.team t
-         LEFT JOIN core.country co ON co.id = t.country_id
-         LEFT JOIN recent ON recent.team_id = t.id
+            r.recent_matches
+         FROM ranked r
          LEFT JOIN LATERAL (
              SELECT CASE WHEN a.storage_key IS NOT NULL
                          THEN '/v1/asset/' || a.storage_key
                          ELSE a.url END AS logo
              FROM ops.asset a
              WHERE a.entity_kind = 'team' AND a.kind = 'logo'
-               AND a.entity_id = t.id
+               AND a.entity_id = r.team_id
              ORDER BY (a.storage_key IS NULL), a.captured_at DESC
              LIMIT 1
          ) tl ON true
-         WHERE ($1 = '' OR t.name ILIKE '%' || $1 || '%')
-         ORDER BY COALESCE(recent.recent_matches, 0) DESC, t.name
-         LIMIT 400",
+         ORDER BY r.recent_matches DESC, r.name",
     )
     .bind(query.trim())
     .bind(date)
