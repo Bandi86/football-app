@@ -309,3 +309,20 @@ Minden szelet külön commit, külön zöld kapuval, dokumentált checkpointtal.
 4. **1a szelet**: új design-tokenek + közös komponensek a Core-ban, meglévő nézetek érintése nélkül.
 
 Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-részletező látványosan és biztonságosan átalakulhasson.
+---
+
+## 12. Végrehajtási napló
+
+- [x] **0. szakasz — baseline (2026-12-16)**: `xcodegen generate` OK;
+  Swift Core 199 teszt / 32 suite zöld; app unit tesztek 136/136 zöldek
+  (az `xcodebuild` scheme UI-runnere TCC timeout miatt EXIT 65, az UI-tesztek
+  külön `./scripts/run-ui-tests.sh` belépőponton futnak); baseline dokumentum:
+  `docs/operations/2026-12-16-app-reform-baseline.md`.
+- [x] **2a szelet — több piacos gólmátrix-modell (2026-12-16)**:
+  `football-prediction::goals::all_market_probabilities` új piacok:
+  1x2, dc (három kombináció), dnb, btts, ou 0.5/1.5/2.5/3.5/4.5,
+  home/away_clean_sheet, odd_even, exact_score (top 10 + other);
+  `prediction_fit` új modellverzióval (`dixon-coles-eb-v2`), piaconkénti
+  (OU vonalankénti) kalibráció/renormálás, minden piac a meglévő
+  `analytics.prediction` táblába kerül. Tesztek: `football-prediction`
+  34/34 zöld (új piac-összeg/konzisztencia és érvénytelen-mátrix teszt).

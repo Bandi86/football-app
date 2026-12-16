@@ -234,7 +234,7 @@ pub struct NewPrediction {
     pub match_id: Uuid,
     pub model_version: String,
     /// (piac, kimenetel, vonal, valószínűség, fair odds, edge)
-    pub outcomes: Vec<(&'static str, &'static str, f64, f64, f64, f64)>,
+    pub outcomes: Vec<(&'static str, String, f64, f64, f64, f64)>,
     pub quality: &'static str,
     pub inputs_hash: String,
     pub as_of: DateTime<Utc>,
@@ -258,7 +258,7 @@ pub async fn upsert_prediction(pool: &PgPool, row: &NewPrediction) -> Result<usi
         .bind(row.match_id)
         .bind(row.model_version.clone())
         .bind(*market)
-        .bind(*outcome)
+        .bind(outcome.as_str())
         .bind(*line)
         .bind(*probability)
         .bind(*fair_odds)

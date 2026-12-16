@@ -125,6 +125,108 @@ pub fn market_probabilities(matrix: &[Vec<f64>]) -> Option<GoalMarketProbabiliti
     })
 }
 
+/// Egy modell-piac kimenetele a gólmátrixból (2026-12-16, app-reform 2a).
+/// A `market`/`outcome` kulcsok a kanonikus API/DB nyelve; a magyar címkét
+/// a kliens képezi le.
+#[derive(Debug, Clone, PartialEq)]
+pub struct GoalMarketQuote {
+    pub market: &'static str,
+    pub outcome: String,
+    pub line: f64,
+    pub probability: f64,
+}
+
+/// A gólmátrixból determinisztikusan számolható összes piac (nem becslés:
+/// ugyanaz az eloszlás, csak más kimenetelekre aggregálva).
+///
+/// Piacok: 1x2, dc (home_draw/home_away/draw_away), dnb (home/away),
+/// btts, ou (0.5/1.5/2.5/3.5/4.5), home_clean_sheet, away_clean_sheet,
+/// exact_score (top 10 + other), odd_even.
+pub fn all_market_probabilities(matrix: &[Vec<f64>]) -> Option<Vec<GoalMarketQuote>> {
+    let base = market_probabilities(matrix)?;
+    let n = matrix.len();
+    let total: f64 = matrix.iter().flat_map(|row| row.iter()).sum();
+    if !total.is_finite() || (total - 1.0).abs() > 1e-6 {
+        return None;
+    }
+    let mut out = Vec::new();
+    let mut push = |market: &'static str, outcome: &str, line: f64, p: f64| {
+        out.push(GoalMarketQuote {
+            market,
+            outcome: outcome.to_string(),
+            line,
+            probability: p.clamp(0.0, 1.0),
+        });
+    };
+    push("1x2", "home", 0.0, base.home);
+    push("1x2", "draw", 0.0, base.draw);
+    push("1x2", "away", 0.0, base.away);
+    push("dc", "home_draw", 0.0, base.home + base.draw);
+    push("dc", "home_away", 0.0, base.home + base.away);
+    push("dc", "draw_away", 0.0, base.draw + base.away);
+    let not_draw = base.home + base.away;
+    if not_draw > 1e-12 {
+        push("dnb", "home", 0.0, base.home / not_draw);
+        push("dnb", "away", 0.0, base.away / not_draw);
+    }
+    push("btts", "yes", 0.0, base.btts_yes);
+    push("btts", "no", 0.0, base.btts_no);
+
+    // Gólszám-vonalak: fél egész vonalak, nincs döntetlen (push).
+    for line in [0.5_f64, 1.5, 2.5, 3.5, 4.5] {
+        let mut over = 0.0;
+        for (x, row) in matrix.iter().enumerate() {
+            for (y, p) in row.iter().enumerate() {
+                if (x + y) as f64 > line {
+                    over += p;
+                }
+            }
+        }
+        push("ou", "over", line, over);
+        push("ou", "under", line, 1.0 - over);
+    }
+
+    let home_clean_sheet: f64 = (0..n).map(|x| matrix[x][0]).sum();
+    let away_clean_sheet: f64 = (0..n).map(|y| matrix[0][y]).sum();
+    push("home_clean_sheet", "yes", 0.0, home_clean_sheet);
+    push("home_clean_sheet", "no", 0.0, 1.0 - home_clean_sheet);
+    push("away_clean_sheet", "yes", 0.0, away_clean_sheet);
+    push("away_clean_sheet", "no", 0.0, 1.0 - away_clean_sheet);
+
+    let mut odd = 0.0;
+    let mut even = 0.0;
+    for (x, row) in matrix.iter().enumerate() {
+        for (y, p) in row.iter().enumerate() {
+            if (x + y) % 2 == 1 {
+                odd += p;
+            } else {
+                even += p;
+            }
+        }
+    }
+    push("odd_even", "odd", 0.0, odd);
+    push("odd_even", "even", 0.0, even);
+
+    // Pontos eredmény: top 10 + minden más (a top 10 lefedi a legvalószínűbb
+    // cellákat, az "other" a farok, így a piac összege pontosan 1).
+    let mut cells: Vec<(usize, usize, f64)> = Vec::with_capacity(n * n);
+    for (x, row) in matrix.iter().enumerate() {
+        for (y, p) in row.iter().enumerate() {
+            cells.push((x, y, *p));
+        }
+    }
+    cells.sort_by(|a, b| b.2.partial_cmp(&a.2).unwrap_or(std::cmp::Ordering::Equal));
+    let top: Vec<(usize, usize, f64)> = cells.iter().take(10).copied().collect();
+    let covered: f64 = top.iter().map(|c| c.2).sum();
+    for (x, y, p) in &top {
+        let label = format!("{x}-{y}");
+        push("exact_score", &label, 0.0, *p);
+    }
+    push("exact_score", "other", 0.0, (1.0 - covered).max(0.0));
+
+    Some(out)
+}
+
 /// A piacokhoz tartozó tisztességes szorzók (fair odds), azonos sorrendben:
 /// 1X2, O/U 2.5, BTTS.
 pub fn fair_odds_for_markets(p: &GoalMarketProbabilities) -> Option<[f64; 7]> {
@@ -188,5 +290,93 @@ mod tests {
         assert!(goal_matrix(1.0, 1.0, 0.0, 2).is_none());
         assert!(goal_matrix(-1.0, 1.0, 0.0, 10).is_none());
         assert!(market_probabilities(&[]).is_none());
+    }
+
+    #[test]
+    fn all_markets_sum_to_one_and_are_consistent() {
+        let matrix = goal_matrix(1.5, 1.2, -0.08, 14).unwrap();
+        let all = all_market_probabilities(&matrix).unwrap();
+        let base = market_probabilities(&matrix).unwrap();
+
+        // piaconként (és OU vonalanként) összeg = 1
+        let mut groups: std::collections::HashMap<(String, u64), f64> =
+            std::collections::HashMap::new();
+        for q in &all {
+            *groups
+                .entry((q.market.to_string(), q.line.to_bits()))
+                .or_default() += q.probability;
+        }
+        for ((market, line), sum) in &groups {
+            // A kétesély három kombinációja nem particionál (minden kimenetel
+            // két kombinációban szerepel), ezért ott az összeg 2.
+            let expected = if market == "dc" { 2.0 } else { 1.0 };
+            assert!((sum - expected).abs() < 1e-9, "{market} line={line}: {sum}");
+        }
+
+        let get = |market: &str, outcome: &str, line: f64| -> f64 {
+            all.iter()
+                .find(|q| {
+                    q.market == market && q.outcome == outcome && (q.line - line).abs() < 1e-9
+                })
+                .unwrap_or_else(|| panic!("hiányzó {market}/{outcome}/{line}"))
+                .probability
+        };
+        assert!((get("1x2", "home", 0.0) - base.home).abs() < 1e-12);
+        assert!((get("btts", "yes", 0.0) - base.btts_yes).abs() < 1e-12);
+        assert!((get("ou", "over", 2.5) - base.over25).abs() < 1e-12);
+        assert!((get("dc", "home_draw", 0.0) - (base.home + base.draw)).abs() < 1e-12);
+        assert!(
+            (get("dc", "home_away", 0.0)
+                + get("dc", "draw_away", 0.0)
+                + get("dc", "home_draw", 0.0)
+                - 2.0)
+                .abs()
+                < 1e-9
+        );
+        assert!((get("dnb", "home", 0.0) + get("dnb", "away", 0.0) - 1.0).abs() < 1e-9);
+        assert!(
+            (get("home_clean_sheet", "yes", 0.0) + get("home_clean_sheet", "no", 0.0) - 1.0).abs()
+                < 1e-9
+        );
+        assert!(
+            (get("away_clean_sheet", "yes", 0.0) + get("away_clean_sheet", "no", 0.0) - 1.0).abs()
+                < 1e-9
+        );
+        assert!((get("odd_even", "odd", 0.0) + get("odd_even", "even", 0.0) - 1.0).abs() < 1e-9);
+        // a nagyobb vonal kevesebb "over" esélyt ad
+        assert!(get("ou", "over", 0.5) >= get("ou", "over", 1.5));
+        assert!(get("ou", "over", 1.5) >= get("ou", "over", 2.5));
+        assert!(get("ou", "over", 2.5) >= get("ou", "over", 3.5));
+        assert!(get("ou", "over", 3.5) >= get("ou", "over", 4.5));
+        // pontos eredmény: 10 cella + other, összeg 1
+        assert_eq!(all.iter().filter(|q| q.market == "exact_score").count(), 11);
+        let scores: Vec<_> = all.iter().filter(|q| q.market == "exact_score").collect();
+        let other = scores
+            .iter()
+            .find(|q| q.outcome == "other")
+            .unwrap()
+            .probability;
+        let covered: f64 = scores
+            .iter()
+            .filter(|q| q.outcome != "other")
+            .map(|q| q.probability)
+            .sum();
+        assert!((covered + other - 1.0).abs() < 1e-9);
+        assert!(covered > 0.0);
+        let mut unique = std::collections::HashSet::new();
+        for q in &scores {
+            assert!(
+                unique.insert(q.outcome.clone()),
+                "duplikált kimenetel: {}",
+                q.outcome
+            );
+            assert!(q.probability >= 0.0);
+        }
+    }
+
+    #[test]
+    fn all_markets_reject_invalid_matrix() {
+        assert!(all_market_probabilities(&[]).is_none());
+        assert!(all_market_probabilities(&[vec![0.5], vec![0.5]]).is_none());
     }
 }

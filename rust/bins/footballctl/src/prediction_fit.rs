@@ -2,6 +2,8 @@
 //! `--apply` nélkül nem ír. A modell elfogadása a P0 mérési szerződés szerint
 //! külön lépés; ez a parancs nem ad fogadási tanácsot.
 
+use std::collections::HashMap;
+
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, Utc};
 use football_prediction::{fit, goals};
@@ -9,7 +11,7 @@ use football_storage::repositories::analytics::{self, NewPrediction, ScoredMatch
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
-const MODEL_VERSION: &str = "dixon-coles-eb-v1";
+const MODEL_VERSION: &str = "dixon-coles-eb-v2";
 
 pub async fn run(
     pool: &PgPool,
@@ -122,6 +124,9 @@ pub async fn run(
         let Some(markets) = goals::market_probabilities(&matrix) else {
             continue;
         };
+        let Some(mut all) = goals::all_market_probabilities(&matrix) else {
+            continue;
+        };
         let odds = goals::fair_odds_for_markets(&markets).context("fair odds")?;
         let report = serde_json::json!({
             "model": model_version.clone(),
@@ -135,7 +140,7 @@ pub async fn run(
         });
         let hash = hex::encode(Sha256::digest(serde_json::to_vec(&report)?));
         println!(
-            "  {} λ={:.3}/{:.3} 1X2={:.3}/{:.3}/{:.3} fair={:.2}/{:.2}/{:.2}",
+            "  {} λ={:.3}/{:.3} 1X2={:.3}/{:.3}/{:.3} fair={:.2}/{:.2}/{:.2} markets={}",
             match_row.id,
             params.lambda_home,
             params.lambda_away,
@@ -144,46 +149,49 @@ pub async fn run(
             markets.away,
             odds[0],
             odds[1],
-            odds[2]
+            odds[2],
+            all.len()
         );
         if apply {
-            // Kalibrálás után a kimeneteket PIACONKÉNT renormáljuk: a metrics
-            // (Brier, log-loss) csak összeg=1 valószínűség-vektort fogad el,
-            // a külön-külön sigmoid ezt megtörné. A fair odds a kalibrált
-            // (renormált) p-ből számolódik, hogy a két mező konzisztens legyen.
-            let cal3 = if calibrate {
-                let h = football_prediction::calibration::transform("1x2", markets.home);
-                let d = football_prediction::calibration::transform("1x2", markets.draw);
-                let a = football_prediction::calibration::transform("1x2", markets.away);
-                let s = h + d + a;
-                (h / s, d / s, a / s)
-            } else {
-                (markets.home, markets.draw, markets.away)
-            };
-            let cal2 = |market: &'static str, x: f64, y: f64| {
-                if calibrate {
-                    let cx = football_prediction::calibration::transform(market, x);
-                    let cy = football_prediction::calibration::transform(market, y);
-                    let s = cx + cy;
-                    (cx / s, cy / s)
-                } else {
-                    (x, y)
+            // Kalibrálás után a kimeneteket PIACONKÉNT (és gólszám-vonalonként)
+            // renormáljuk: a metrics (Brier, log-loss) csak összeg=1
+            // valószínűség-vektort fogad el. Ismeretlen piac hőmérséklete 1.0.
+            if calibrate {
+                let mut groups: HashMap<(&'static str, u64), Vec<usize>> = HashMap::new();
+                for (i, q) in all.iter().enumerate() {
+                    groups
+                        .entry((q.market, q.line.to_bits()))
+                        .or_default()
+                        .push(i);
                 }
-            };
-            let (over, under) = cal2("ou", markets.over25, markets.under25);
-            let (btts_y, btts_n) = cal2("btts", markets.btts_yes, markets.btts_no);
-            let outcome = |market: &'static str, name: &'static str, line: f64, value: f64| {
-                (market, name, line, value, (1.0 / value).max(1.000001), 0.0)
-            };
-            let outcomes = [
-                outcome("1x2", "home", 0.0, cal3.0),
-                outcome("1x2", "draw", 0.0, cal3.1),
-                outcome("1x2", "away", 0.0, cal3.2),
-                outcome("ou", "over", 2.5, over),
-                outcome("ou", "under", 2.5, under),
-                outcome("btts", "yes", 0.0, btts_y),
-                outcome("btts", "no", 0.0, btts_n),
-            ];
+                for indices in groups.values() {
+                    let market = all[indices[0]].market;
+                    let mut values: Vec<f64> = indices
+                        .iter()
+                        .map(|&i| {
+                            football_prediction::calibration::transform(market, all[i].probability)
+                        })
+                        .collect();
+                    football_prediction::calibration::renormalize(&mut values);
+                    for (&i, value) in indices.iter().zip(values) {
+                        all[i].probability = value;
+                    }
+                }
+            }
+            let outcomes: Vec<(&'static str, String, f64, f64, f64, f64)> = all
+                .into_iter()
+                .map(|q| {
+                    let p = q.probability;
+                    (
+                        q.market,
+                        q.outcome,
+                        q.line,
+                        p,
+                        (1.0 / p).max(1.000001),
+                        0.0_f64,
+                    )
+                })
+                .collect();
             written += analytics::upsert_prediction(
                 pool,
                 &NewPrediction {
