@@ -69,3 +69,17 @@ főoldalon:
   - widgetek: Nap fókusza, Értékjelöltek (top 3 edge), Adatlefedettség
     (odds/modell/érték arányok), Ezen a napon régen (top 3 történelmi meccs),
   - minden widget kattintható, a megfelelő meccs részletezőjét nyitja.
+
+## Frissítés — 6 widget-es dashboard (2026-12-16)
+
+Az „Ezen a napon régen” widget eltávolítva; helyette a főoldali dashboard
+6 azonos méretű widgetet rendez 3 oszlopos rácsban:
+
+1. Nap fókusza (élő most / következő kezdés / legnagyobb Elo-különbség),
+2. Értékjelöltek (top 3 modell–piac edge),
+3. Adatlefedettség (odds / modell / érték arányok),
+4. Piacmélység (top 3 meccs a legtöbb elérhető piaccal),
+5. Legnagyobb Elo-különbség (top 3, Elo-értékekkel),
+6. Ligák a napon (top versenyek meccsszámmal, kattintásra verseny-adatlap).
+
+Minden widget azonos magasságú, kattintható, és a valós napi adatokból dolgozik.

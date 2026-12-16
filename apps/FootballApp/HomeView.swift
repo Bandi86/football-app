@@ -361,7 +361,7 @@ struct HomeView: View {
                     overview: overview,
                     matches: loadedMatches,
                     summaries: loadedMatchSummaries,
-                    onThisDay: model.onThisDay,
+                    onSelectCompetition: { id, name in routeStack.append(.competition(id, name)) },
                     onSelectMatch: { id in routeStack = [.match(id)] },
                     valueOnly: $valueOnly,
                     compactMode: $compactList
