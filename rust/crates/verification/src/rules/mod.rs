@@ -324,10 +324,13 @@ impl VerificationRule for SameTeamBothSidesRule {
             return vec![];
         };
         // Az életkori jelölést elhagyjuk: "Bahrain" és "Bahrain U17" ugyanaz a
-        // csapat, csak a korosztály-jelölés nem oldódott fel.
+        // csapat, csak a korosztály-jelölés nem oldódott fel. A `U23` kivétel:
+        // az a felnőtt csapat tartalék/B oldala (Jong PSV = PSV U23), amely
+        // valódi mérkőzést játszhat a felnőtt csapat ellen (KNVB Beker:
+        // Jong PSV – PSV 0–3).
         let (home_key, away_key) = (
-            football_domain::identity::strip_age_markers(home),
-            football_domain::identity::strip_age_markers(away),
+            football_domain::identity::strip_age_markers_keep_u23(home),
+            football_domain::identity::strip_age_markers_keep_u23(away),
         );
         if home_key.is_empty() || away_key.is_empty() || home_key != away_key {
             return vec![];
@@ -428,6 +431,28 @@ mod tests {
                 .findings
                 .iter()
                 .any(|f| f.rule_key == "SAME_TEAM_BOTH_SIDES")
+        );
+    }
+
+    #[test]
+    fn same_team_both_sides_does_not_fire_for_reserve_u23_side() {
+        for (home, away) in [("PSV U23", "PSV"), ("PSV", "PSV U23")] {
+            let report = evaluate_rule(home, away);
+            assert!(
+                report
+                    .findings
+                    .iter()
+                    .all(|f| f.rule_key != "SAME_TEAM_BOTH_SIDES"),
+                "{home} vs {away}: a tartalék U23 oldal nem ugyanaz a csapat"
+            );
+        }
+        let identical = evaluate_rule("PSV U23", "PSV U23");
+        assert!(
+            identical
+                .findings
+                .iter()
+                .any(|f| f.rule_key == "SAME_TEAM_BOTH_SIDES"),
+            "két azonos U23 oldal továbbra is blokkoló"
         );
     }
 

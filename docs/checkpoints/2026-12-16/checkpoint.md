@@ -79,7 +79,16 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
       A maradó 2 515 mind `S317_unresolved_result` editorial hold alatt álló
       történelmi meccs (state `finished`/`awarded`), amelyekhez **egyetlen
       forrás-sem közöl eredményt** (a provenance-ban 0 eredmény-megfigyelés):
-      ez forrás-adathiány, nem javítható kitalált eredménnyel.- [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
+      ez forrás-adathiány, nem javítható kitalált eredménnyel.
+- [x] S26 `SAME_TEAM_BOTH_SIDES` (1 meccs) — PSV U23 vs PSV (KNVB Beker
+      2008-09-23, 0-3) valódi mérkőzés: a forrás (nl.wikipedia KNVB Beker 2008/09
+      + kicker.at) szerint Jong PSV – PSV 0–3. A szabály a korosztály-jelölés
+      elhagyásakor a `U23`-at is letörölte, így a tartalék-oldalt a felnőtt
+      csapattal azonosította. Kód: új `strip_age_markers_keep_u23` a
+      `SAME_TEAM_BOTH_SIDES`-hez (a `U23` tartalék-oldal jelölő, mint a
+      II/B/Jong; a `U17`/`U19` továbbra is blokkol), új teszt. Reverify
+      2008-09-23 (98 meccs, 0 hiba) → `SAME_TEAM_BOTH_SIDES` 1 → **0**.
+- [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
       A nagy ikerpárok (Arsenal W / Arsenal (női), Köln W / Köln (női), Al Fateh FC /
@@ -188,13 +197,13 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   naponta hibára fut. A v1 repó csak olvasható referencia, ezért vagy a v1
   `node_modules` javítása (v1 írás), vagy a két agent kikapcsolása kell — külön döntés.
 
-### Záró mérések (S16–S24 után)
+### Záró mérések (S16–S26 után)
 
 - Meccs: **1 235 728** (a C7 duplikátum-köteg 554 sorral csökkentette: 439
   azonos-napos, 144 dátumon-átnyúló, 5 kézi pár, 1 limit-próba; a korábbi
   19 merge ezen felül van).
-- Publish gate: **695 266** `verified_publish`, **537 296**
-  `provisional_publish`, **2 602** `withheld`.
+- Publish gate: **695 327** `verified_publish`, **537 315**
+  `provisional_publish`, **2 522** `withheld`.
 - Duplikátum: `duplikált kickoff-csoport: 0`, `duplikált fixture-csoport: 0`,
   `feloldatlan cross-source duplikátum: 0`; a `dedupe fixtures` dry-run
   legfeljebb **2** kockázatos párt lát (ellentmondó eredmény, lásd S24).
@@ -202,9 +211,11 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   forrás-ellenőrzést igénylő C-csoportos meccs).
 - `XX` országú csapat: 1 727 → **1 681**; nem ISO országkód: 4 → **0** (csak `INT`).
 - `footballctl integrity`: hard hiba mind 0; `verdict: OK — de ADATHIÁNY`.
-  Maradó, tudatosan nyitott blokkolók: `MATCH_RESULT_REQUIRED` 2 521,
-  `PENS_WITHOUT_ET` 66, `MATERIAL_SOURCE_CONFLICT` 7,
-  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2, `SAME_TEAM_BOTH_SIDES` 1.
+  Maradó, tudatosan nyitott blokkolók (S25–S26 után): `MATCH_RESULT_REQUIRED`
+  2 515 (mind `S317_unresolved_result` hold alatt, forrás-adathiány),
+  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2 (a két C-csoportos meccs). A
+  `PENS_WITHOUT_ET`, `MATERIAL_SOURCE_CONFLICT`, `SAME_TEAM_BOTH_SIDES`
+  blokkoló **0** (66 + 7 + 1 meccs feloldva, 58 + 6 + 1 nap reverify, 0 hiba).
   `RESULT_STATUS_INVARIANT`, `DUPLICATE_NATURAL_KEY`: **0**;
   `lezárt, eredmény nélkül`: **0**.
 - `lejárt, scheduled, eredmény nélkül`: **209** — mind 2026-12-10 és 12-15

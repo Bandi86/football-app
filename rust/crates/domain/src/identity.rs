@@ -1025,6 +1025,19 @@ fn edit_distance_one(a: &str, b: &str) -> bool {
 /// (női)" → "Bodø / Glimt") — a források eltérően jelölik ugyanazt a csapatot.
 /// Csak összehasonlításra használható, kanonikus név képzésére nem.
 pub fn strip_age_markers(name: &str) -> String {
+    strip_markers_impl(name, false)
+}
+
+/// A `SAME_TEAM_BOTH_SIDES` szabály kulcsa: a korosztály- és női jelölést
+/// elhagyja, **kivéve** a `U23`-at. A U23 oldal a felnőtt csapat tartalék/B
+/// oldala (Jong PSV, PSV B), nem ugyanaz a csapat, és valódi mérkőzést
+/// játszhat a felnőtt csapat ellen (pl. KNVB Beker: Jong PSV – PSV 0–3).
+/// A U17/U19/U21 korosztályjelölés viszont továbbra is azonos csapatra utal.
+pub fn strip_age_markers_keep_u23(name: &str) -> String {
+    strip_markers_impl(name, true)
+}
+
+fn strip_markers_impl(name: &str, keep_u23: bool) -> String {
     let folded = fold_keep_separators(name);
     folded
         .split_whitespace()
@@ -1032,6 +1045,9 @@ pub fn strip_age_markers(name: &str) -> String {
             let t = token.trim_matches(|c: char| !c.is_alphanumeric());
             if t.is_empty() {
                 return false;
+            }
+            if keep_u23 && t == "u23" {
+                return true;
             }
             let age = t.len() >= 2
                 && t.starts_with('u')
