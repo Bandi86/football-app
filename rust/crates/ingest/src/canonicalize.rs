@@ -1499,7 +1499,7 @@ fn team_context_country(
     if inferred.is_empty() || inferred == competition {
         return competition;
     }
-    if cross_border_member_countries(competition_name)
+    if cross_border_member_countries(competition_name, Some(&competition))
         .is_some_and(|members| members.contains(&inferred))
     {
         return inferred.to_string();

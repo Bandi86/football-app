@@ -647,7 +647,7 @@ fn iso3_to_iso2(code: &str) -> Option<&'static str> {
         "BAN" | "BGD" => "BD",
         "CAM" | "KHM" => "KH",
         "CHN" => "CN",
-        "TPE" => "TW",
+        "TPE" | "TAI" => "TW",
         "HKG" => "HK",
         "IND" => "IN",
         "IDN" => "ID",
@@ -1565,14 +1565,22 @@ pub fn looks_like_cup_competition(name: &str) -> bool {
     .any(|marker| folded.contains(marker))
 }
 /// Cross-border liga tagországai: olyan bajnokság, amelyben több ország
-/// klubjai is hazai pályán versenyeznek (MLS: US + CA).
+/// klubjai is hazai pályán versenyeznek (MLS: US + CA; USL/NASL/NISA: US + CA + PR;
+/// 1. Liga Classic [CH]: CH + LI; szingapúri Premier League: SG + JP + MY).
+///
+/// A `competition_country` akkor kell, ha a liga neve önmagában nem azonosítja
+/// a versenyt ("Premier League" lehet angol vagy szingapúri). Ilyenkor a lista
+/// csak a verseny országával együtt érvényes; `None` ország = nincs lista.
 ///
 /// `None` = a verseny országa szerinti hazai bajnokság; ilyenkor a
 /// FOREIGN_TEAMS_DOMESTIC_COMPETITION szabály a megszokott módon tüzel. A lista
 /// azért explicit, mert adatból nem lehet megkülönböztetni a valódi cross-border
 /// ligát a hibásan címkézett bajnokságtól — utóbbi épp az, amit a szabály el
 /// akar kapni (pl. uruguayi párok a „LaLiga 2” alatt).
-pub fn cross_border_member_countries(competition_name: &str) -> Option<&'static [&'static str]> {
+pub fn cross_border_member_countries(
+    competition_name: &str,
+    competition_country: Option<&str>,
+) -> Option<&'static [&'static str]> {
     // A `fold_name` a szóközöket és írásjeleket eldobja: "MLS Next Pro" →
     // "mlsnextpro", "Major League Soccer" → "majorleaguesoccer".
     let folded = fold_name(competition_name).to_lowercase();
@@ -1580,6 +1588,30 @@ pub fn cross_border_member_countries(competition_name: &str) -> Option<&'static 
         // Az MLS-ben kanadai klubok (Toronto FC, CF Montréal, Vancouver
         // Whitecaps) és a kanadai tartalékcsapatok is a ligában versenyeznek.
         return Some(&["US", "CA"]);
+    }
+    // Észak-amerikai ligák: az amerikai bajnokságokban kanadai (Toronto II,
+    // Vancouver Whitecaps II, Edmonton) és Puerto Ricó-i klubok is indulnak.
+    if matches!(
+        folded.as_str(),
+        "uslchampionship" | "uslleagueone" | "uslleaguetwo" | "nasl" | "nisa" | "ussfdivision2"
+    ) {
+        return Some(&["US", "CA", "PR"]);
+    }
+    // A verseny-országhoz kötött esetek: a "Premier League" név önmagában
+    // megtévesztő (egyezik az angol Premier League-gel), ezért csak a
+    // verseny országával együtt fogadjuk el a tagország-listát.
+    let country = competition_country
+        .map(canonical_country_code)
+        .unwrap_or_default();
+    if country == "CH" && (folded.contains("ligaclassic") || folded.contains("ligainterregional")) {
+        // Liechtensteini klubok a svájci ligarendszerben.
+        return Some(&["CH", "LI"]);
+    }
+    if country == "SG"
+        && (folded.contains("premierleague") || folded.contains("singaporepremierleague"))
+    {
+        // Albirex Niigata S (JP) és Harimau Muda (MY) a szingapúri ligában.
+        return Some(&["SG", "JP", "MY"]);
     }
     None
 }
@@ -1592,7 +1624,7 @@ mod cross_border_tests {
     fn mls_is_cross_border_us_ca() {
         for name in ["MLS", "MLS Next Pro", "Major League Soccer"] {
             assert_eq!(
-                cross_border_member_countries(name),
+                cross_border_member_countries(name, None),
                 Some(&["US", "CA"][..]),
                 "{name}"
             );
@@ -1600,14 +1632,58 @@ mod cross_border_tests {
     }
 
     #[test]
+    fn north_american_leagues_allow_canada_and_puerto_rico() {
+        for name in ["USL Championship", "USL League One", "NASL", "NISA"] {
+            assert_eq!(
+                cross_border_member_countries(name, Some("US")),
+                Some(&["US", "CA", "PR"][..]),
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn swiss_lower_leagues_allow_liechtenstein() {
+        for name in ["1. Liga Classic", "2. Liga Interregional"] {
+            assert_eq!(
+                cross_border_member_countries(name, Some("CH")),
+                Some(&["CH", "LI"][..]),
+                "{name}"
+            );
+            assert_eq!(
+                cross_border_member_countries(name, Some("DE")),
+                None,
+                "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn singapore_premier_league_allows_japan_and_malaysia() {
+        for name in ["Premier League", "Singapore Premier League"] {
+            assert_eq!(
+                cross_border_member_countries(name, Some("SG")),
+                Some(&["SG", "JP", "MY"][..]),
+                "{name}"
+            );
+            // Ugyanaz a név angol bajnokságként nem cross-border.
+            assert_eq!(
+                cross_border_member_countries(name, Some("GB")),
+                None,
+                "{name}"
+            );
+            assert_eq!(cross_border_member_countries(name, None), None, "{name}");
+        }
+    }
+
+    #[test]
     fn domestic_leagues_are_not_cross_border() {
-        for name in [
-            "LaLiga 2",
-            "Premier League",
-            "Serie B",
-            "Canadian Championship",
-        ] {
-            assert_eq!(cross_border_member_countries(name), None, "{name}");
+        for name in ["LaLiga 2", "Serie B", "Canadian Championship", "Bundesliga"] {
+            assert_eq!(
+                cross_border_member_countries(name, Some("DE")),
+                None,
+                "{name}"
+            );
         }
     }
 }

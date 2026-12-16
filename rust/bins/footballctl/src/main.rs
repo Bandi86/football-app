@@ -3351,9 +3351,11 @@ async fn load_competition_context(
     if football_domain::identity::looks_like_cup_competition(&name) {
         return Ok(none);
     }
+    let member_countries =
+        football_domain::identity::cross_border_member_countries(&name, code.as_deref());
     Ok(CompetitionContext {
         country_code: code,
-        member_countries: football_domain::identity::cross_border_member_countries(&name),
+        member_countries,
     })
 }
 
