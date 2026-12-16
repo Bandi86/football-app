@@ -34,6 +34,9 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
 - [x] S12 Cross-border allowlist kód + teszt (USL/NASL/NISA; CH–LI; SG–JP–MY), `TAI`→`TW`.
 - [x] S13 Két hibás v1 launchd job kikapcsolása (felhasználói döntés alapján).
 - [x] S14 Daemon újratelepítése az új binárissal + az install script titok-szivárgásának javítása.
+- [x] S15 Kuwait U23 review-pár: YPYOUEU6 → Kuwait U23 / KW, ULvtOuns → Saudi Arabia U23 / SA,
+      Saudi Arabia U23 entitás+csapat ország SA; a 3 meccses Kuwait U23 [XX] duplikátum beolvasztva
+      (32 meccs), a 3 érintett nap újraellenőrizve.
 
 ## 4. Audit-bizonyíték (ops.audit_event, 2026-12-16)
 
