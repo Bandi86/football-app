@@ -188,6 +188,93 @@ pub fn link_payload(doc: &Value) -> Option<Value> {
     Some(Value::Array(links))
 }
 
+/// Egy research team_statistics dokumentum osszes numerikus csapat-metrikaja
+/// (side, stat_key, value). Az ESPN oldalankenti lista es a FotMob csoportos
+/// alak is tamogatott; a nem numerikus ertekek (pl. "11/20") kimaradnak.
+pub fn team_stats_rows(doc: &serde_json::Value) -> Vec<(String, String, f64)> {
+    fn parse_num(value: &serde_json::Value) -> Option<f64> {
+        if let Some(v) = value.as_f64() {
+            return v.is_finite().then_some(v);
+        }
+        let text = value.as_str()?.trim();
+        let cleaned = text
+            .strip_suffix('%')
+            .unwrap_or(text)
+            .trim()
+            .replace(',', ".");
+        if cleaned.is_empty()
+            || !cleaned
+                .chars()
+                .all(|c| c.is_ascii_digit() || c == '.' || c == '-')
+        {
+            return None;
+        }
+        cleaned.parse::<f64>().ok().filter(|v| v.is_finite())
+    }
+    fn key_of(
+        name: Option<&serde_json::Value>,
+        label: Option<&serde_json::Value>,
+    ) -> Option<String> {
+        let raw = name
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.trim().is_empty())
+            .or_else(|| {
+                label
+                    .and_then(|v| v.as_str())
+                    .filter(|s| !s.trim().is_empty())
+            })?;
+        let trimmed = raw.trim();
+        if trimmed.is_empty() {
+            return None;
+        }
+        Some(trimmed.to_string())
+    }
+    let Some(ts) = doc.get("team_statistics") else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    let mut seen = std::collections::HashSet::new();
+    for side in ["home", "away"] {
+        let Some(items) = ts.get(side).and_then(|v| v.as_array()) else {
+            continue;
+        };
+        for item in items {
+            let Some(key) = key_of(item.get("name"), item.get("label")) else {
+                continue;
+            };
+            let Some(value) = item.get("value").and_then(parse_num) else {
+                continue;
+            };
+            if seen.insert((side.to_string(), key.to_lowercase())) {
+                out.push((side.to_string(), key, value));
+            }
+        }
+    }
+    if out.is_empty()
+        && let Some(groups) = ts.get("groups").and_then(|v| v.as_array())
+    {
+        for group in groups {
+            let Some(items) = group.get("items").and_then(|v| v.as_array()) else {
+                continue;
+            };
+            for item in items {
+                let Some(key) = key_of(item.get("key"), item.get("title")) else {
+                    continue;
+                };
+                for side in ["home", "away"] {
+                    let Some(value) = item.get(side).and_then(parse_num) else {
+                        continue;
+                    };
+                    if seen.insert((side.to_string(), key.to_lowercase())) {
+                        out.push((side.to_string(), key.clone(), value));
+                    }
+                }
+            }
+        }
+    }
+    out
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -260,5 +347,45 @@ mod tests {
                 .all(|item| item["url"].as_str().unwrap().starts_with("https://"))
         );
         assert!(link_payload(&json!({"links": {"reference": "/local"}})).is_none());
+    }
+}
+
+#[cfg(test)]
+mod team_stats_rows_tests {
+    use super::team_stats_rows;
+    use serde_json::json;
+
+    #[test]
+    fn espn_format_keeps_all_numeric_metrics_and_skips_text() {
+        let doc = json!({
+            "team_statistics": {
+                "home": [
+                    {"name": "possessionPct", "label": "Possession", "value": "60.9"},
+                    {"name": "totalShots", "label": "SHOTS", "value": "20"},
+                    {"name": "oddFormat", "value": "11/20"}
+                ],
+                "away": [
+                    {"name": "possessionPct", "label": "Possession", "value": "39.1"}
+                ]
+            }
+        });
+        let rows = team_stats_rows(&doc);
+        assert_eq!(rows.len(), 3);
+        assert!(rows.contains(&("home".into(), "possessionPct".into(), 60.9)));
+        assert!(rows.contains(&("home".into(), "totalShots".into(), 20.0)));
+        assert!(rows.contains(&("away".into(), "possessionPct".into(), 39.1)));
+    }
+
+    #[test]
+    fn fotmob_group_format_is_supported() {
+        let doc = json!({
+            "team_statistics": {"groups": [{"items": [
+                {"key": "ball_possession", "title": "Ball possession", "home": "55%", "away": "45%"},
+                {"key": "saves", "title": "Saves", "home": 4, "away": 2}
+            ]}]}
+        });
+        let rows = team_stats_rows(&doc);
+        assert!(rows.contains(&("home".into(), "ball_possession".into(), 55.0)));
+        assert!(rows.contains(&("away".into(), "saves".into(), 2.0)));
     }
 }

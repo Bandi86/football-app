@@ -48,4 +48,15 @@ import Testing
         #expect(payload.shots[0].xg == 0.18)
         #expect(payload.shots[1].playerName == nil)
     }
+
+    @Test func teamStatsDecodeAllNumericRows() throws {
+        let payload = try APIDecoding.makeDecoder().decode(
+            MatchTeamStatsPayload.self,
+            from: Self.fixture("match-team-stats-response.json")
+        )
+        #expect(payload.source == "research")
+        #expect(payload.stats.count == 3)
+        #expect(payload.values(for: "home")["possessionPct"] == 67.8)
+        #expect(payload.values(for: "away")["possessionPct"] == 32.2)
+    }
 }

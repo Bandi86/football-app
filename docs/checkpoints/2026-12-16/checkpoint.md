@@ -453,3 +453,42 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
       ebben a körben nem futottak (a kliensfájlok nem változtak).
 - Következő döntési pont: a felhasználó válaszai a reform céljáról és
       első szeletéről.
+
+
+## 14. Research advanced metrikák: teljes team_statistics feltárás és valós adatok (2026-12-16)
+
+- [x] Adatfeltárás: 15 192 research meccs JSON, ebből 10 668 tartalmaz team_statistics
+      ESPN blokkot (32 kulcs: birtoklás, passzok/pontosság, beadások, hosszú labdák, védés,
+      blokkok, szerelések, labdaszerzések, felszabadítások, lapok, lesek, tizenegyesek).
+      A fact.match_team_stats 0 soros volt (nem volt bekötve a kanonikus írás).
+- [x] Ingest: research detail parser -> match_team_stats megfigyelés -> normalized ->
+      canonicalize write_team_stats (forrásonkénti teljes csere, fact.match_team_stats).
+      Új helper: research_insight::team_stats_rows (ESPN + FotMob formátum, 2 unit teszt zöld).
+- [x] Backfill CLI: footballctl team-stats-import --from --to [--apply]; integrációs teszt
+      a teszt-DB-n (dry-run, apply, audit, idempotencia) zöld. Dev visszatöltés:
+      388 meccs / 19 286 sor (2026-12-10..15: 46-56 sor/meccs; 2026-12-16: 6 meccs 8 sor).
+      A 2026-01..07 research doksik nincsenek kanonikus source-refhez kötve -> nem
+      találgatunk, külön identity döntés.
+- [x] Új végpont: GET /v1/match/{id}/team-stats; OpenAPI 46 útvonal, contract fixture
+      (tests/fixtures/contract/match-team-stats-response.json) + Rust és Swift dekód teszt.
+- [x] GET /v1/team/{id}/metrics: valós research mezők (birtoklás, passzok, passzpontosság,
+      védés/védési arány, beadás, hosszú labda, blokk, szerelés, labdaszerzés, felszabadítás,
+      tizenegyes, les) + team_total/league_total + 11 összefüggés (birtoklás, passzpontosság,
+      passzok, lapok, tizenegyes, piros lap) W/D/L és no_win arányokkal. Éles API teszt:
+      200, 0,09-0,31 s, 29-31 metrika, 5-6 összefüggés; hiányzó adat kimarad.
+- [x] Kliens: ReformDetailedStatsView (birtoklás-kiemelés, kategóriás animált sávok,
+      fallback alap mezőkre), radar bővítés, MatchAdvancedMetricsCard a meccs részletezőben
+      (két csapat ligaátlaghoz képest, erősségek/gyengeségek, összefüggés W/D/L sávok),
+      TeamMetricsCard animált sávokkal és magas/alacsony címkékkel.
+- [x] Ellenőrzés: Swift Core 209 teszt / 35 suite zöld; FootballAppTests 136/136 zöld;
+      cargo fmt --check EXIT 0; cargo clippy --workspace --all-targets -- -D warnings EXIT 0;
+      API openapi 7/7 + match_micro_contract 4/4 zöld; footballctl team_stats_import teszt zöld.
+- [x] Teljes Rust workspace teszt: cargo test --workspace -- --test-threads=1 EXIT 0
+      (142 futtatott teszt-bináris/eredménysor, 946 sikeres teszt, 0 bukás).
+- [x] Daemon újraépítve/telepítve (PID 61078, /v1/health OK), app újraépítve/telepítve
+      és elindítva (PID 61195); élő API: /v1/match/{id}/team-stats 200, 0,01 s;
+      /v1/team/{id}/metrics 200, 0,09-0,31 s. Az app UI-teszt nem futott (a UI-test
+      runner TCC/automation hibája miatt külön script szükséges).
+- Következő döntési pont: 2026-01..07 research doksik identity-kötése (külön döntés),
+  2026-12-16-i hiányos team_statistics pótlása és a player stats Goals prevented/saves
+  aggregálása a kapus metrikákba.

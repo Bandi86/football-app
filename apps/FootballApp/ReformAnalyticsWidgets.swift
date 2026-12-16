@@ -5,6 +5,7 @@ import FootballAppCore
 /// ötszögletű rádiumon; minden tengelyen a két csapat aránya látszik.
 struct ReformTeamRadarView: View {
     let detail: MatchDetail
+    var teamStats: MatchTeamStatsPayload = .empty
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @State private var progress: CGFloat = 0
 
@@ -15,19 +16,47 @@ struct ReformTeamRadarView: View {
     }
 
     private var metrics: [Metric] {
+        let homeRaw = teamStats.values(for: "home")
+        let awayRaw = teamStats.values(for: "away")
         var out: [Metric] = []
-        func add(_ label: String, _ h: Int?, _ a: Int?) {
+        func addRaw(_ label: String, _ key: String, scale: Double = 1) {
+            guard let h = homeRaw[key], let a = awayRaw[key] else { return }
+            out.append(Metric(label: label, home: h * scale, away: a * scale))
+        }
+        func addBasic(_ label: String, _ h: Int?, _ a: Int?) {
             guard let h, let a else { return }
             out.append(Metric(label: label, home: Double(h), away: Double(a)))
         }
-        add("Lövés", detail.homeShots, detail.awayShots)
-        add("Kaput talált", detail.homeShotsOnTarget, detail.awayShotsOnTarget)
-        add("Szöglet", detail.homeCorners, detail.awayCorners)
-        add("Szabálytalanság", detail.homeFouls, detail.awayFouls)
+        addRaw("Birtoklás", "possessionPct")
+        if homeRaw["totalShots"] != nil || awayRaw["totalShots"] != nil {
+            addRaw("Lövés", "totalShots")
+        } else {
+            addBasic("Lövés", detail.homeShots, detail.awayShots)
+        }
+        if homeRaw["shotsOnTarget"] != nil || awayRaw["shotsOnTarget"] != nil {
+            addRaw("Kaput talált", "shotsOnTarget")
+        } else {
+            addBasic("Kaput talált", detail.homeShotsOnTarget, detail.awayShotsOnTarget)
+        }
+        addRaw("Passzpontosság", "passPct", scale: 100)
+        if homeRaw["wonCorners"] != nil || awayRaw["wonCorners"] != nil {
+            addRaw("Szöglet", "wonCorners")
+        } else {
+            addBasic("Szöglet", detail.homeCorners, detail.awayCorners)
+        }
         if let h = detail.homeXg, let a = detail.awayXg {
             out.append(Metric(label: "xG", home: h, away: a))
+        } else {
+            addRaw("Védés", "saves")
         }
-        return Array(out.prefix(5))
+        if out.count < 5 {
+            if homeRaw["foulsCommitted"] != nil || awayRaw["foulsCommitted"] != nil {
+                addRaw("Szabálytalanság", "foulsCommitted")
+            } else {
+                addBasic("Szabálytalanság", detail.homeFouls, detail.awayFouls)
+            }
+        }
+        return Array(out.prefix(6))
     }
 
     var body: some View {

@@ -322,8 +322,8 @@ fn detail_parse_emits_events_and_team_statistics() {
         .unwrap();
     assert_eq!(
         observations.len(),
-        4,
-        "odds + események + statisztika + insight"
+        5,
+        "odds + események + statisztika + insight + teljes csapatstatisztika"
     );
     assert!(
         observations.iter().any(|o| o.aspect == "match_insight"),
@@ -398,6 +398,19 @@ fn detail_parse_emits_events_and_team_statistics() {
     let odds = by_aspect("match_odds");
     assert_eq!(odds.payload["market_count"], 1);
     assert_eq!(odds.payload["quotes"].as_array().expect("quotes").len(), 3);
+
+    let team_stats = by_aspect("match_team_stats");
+    let rows = team_stats.payload["rows"].as_array().expect("rows");
+    assert!(rows.iter().any(|r| r["side"] == "home"
+        && r["stat_key"] == "total_shots"
+        && r["value"].as_f64() == Some(16.0)));
+    assert!(rows.iter().any(|r| r["side"] == "away"
+        && r["stat_key"] == "expected_goals"
+        && r["value"].as_f64() == Some(2.87)));
+    assert!(
+        !rows.iter().any(|r| r["stat_key"] == "accurate_passes"),
+        "a formázott érték nem kerül be százként"
+    );
 }
 
 #[test]
@@ -414,7 +427,20 @@ fn detail_parse_tolerates_missing_fields_and_empty_stats() {
       ] } ] }
     }"#;
     let observations = adapter.parse(&raw(minimal), &ctx("detail:fm:123")).unwrap();
-    assert_eq!(observations.len(), 2, "esemény + statisztika, odds nélkül");
+    assert_eq!(
+        observations.len(),
+        3,
+        "esemény + statisztika + teljes csapatstatisztika, odds nélkül"
+    );
+    let team_stats = observations
+        .iter()
+        .find(|o| o.aspect == "match_team_stats")
+        .expect("teljes csapatstatisztika");
+    let rows = team_stats.payload["rows"].as_array().unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0]["side"], "away");
+    assert_eq!(rows[0]["stat_key"], "corners");
+    assert_eq!(rows[0]["value"].as_f64(), Some(3.0));
     let incident = &observations
         .iter()
         .find(|o| o.aspect == "match_events")

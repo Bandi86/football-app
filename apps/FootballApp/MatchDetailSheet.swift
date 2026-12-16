@@ -127,6 +127,8 @@ struct MatchDetailPane: View {
                 markets: model.markets,
                 prediction: model.prediction,
                 analysis: model.analysis,
+                homeMetrics: model.homeMetrics,
+                awayMetrics: model.awayMetrics,
                 notes: model.notes,
                 history: model.history,
                 onAddNote: { body, kind in

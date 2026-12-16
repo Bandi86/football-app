@@ -1,0 +1,9 @@
+{
+  "source": "research",
+  "captured_at": "2026-12-11T06:37:52Z",
+  "stats": [
+    { "side": "home", "stat_key": "possessionPct", "value": 67.8 },
+    { "side": "home", "stat_key": "totalPasses", "value": 458.0 },
+    { "side": "away", "stat_key": "possessionPct", "value": 32.2 }
+  ]
+}

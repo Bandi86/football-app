@@ -503,6 +503,7 @@ fn create_on_miss_day(source_code: &str) -> NormalizedDay {
             referee_country: None,
             environment: None,
             incidents: Vec::new(),
+            team_stats: Vec::new(),
             insight: None,
             links: None,
         }],

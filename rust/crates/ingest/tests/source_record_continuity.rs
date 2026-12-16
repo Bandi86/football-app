@@ -182,6 +182,7 @@ fn dual_date_day(
             referee_country: None,
             environment: None,
             incidents: Vec::new(),
+            team_stats: Vec::new(),
             insight: None,
             links: None,
         }],

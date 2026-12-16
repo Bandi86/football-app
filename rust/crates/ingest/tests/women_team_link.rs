@@ -157,6 +157,7 @@ fn named_team_day(women: bool, home_name: &str, away_name: &str) -> NormalizedDa
             referee_country: None,
             environment: None,
             incidents: Vec::new(),
+            team_stats: Vec::new(),
             insight: None,
             links: None,
         }],

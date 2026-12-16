@@ -62,6 +62,10 @@ pub fn router(state: AppState) -> Router {
             get(routes::match_micro::match_shots),
         )
         .route(
+            "/v1/match/{id}/team-stats",
+            get(routes::match_micro::match_team_stats),
+        )
+        .route(
             "/v1/match/{id}/markets",
             get(routes::match_markets::match_markets),
         )

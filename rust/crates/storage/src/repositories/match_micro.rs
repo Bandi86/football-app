@@ -124,3 +124,61 @@ pub async fn fetch_shots(pool: &PgPool, match_id: Uuid) -> Result<Vec<ShotRow>> 
     .await
     .map_err(Into::into)
 }
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct TeamStatEntry {
+    pub side: String,
+    pub stat_key: String,
+    pub value: Option<f64>,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, ToSchema)]
+pub struct MatchTeamStats {
+    pub source_code: Option<String>,
+    pub captured_at: Option<DateTime<Utc>>,
+    pub stats: Vec<TeamStatEntry>,
+}
+
+/// Meccs teljes csapat-statisztikája (key/value) a legjobb forrásból
+/// (research első, majd legfrissebb rögzítés). Hiány esetén üres lista.
+type TeamStatDbRow = (String, String, Option<f64>, DateTime<Utc>, String);
+
+pub async fn fetch_team_stats(pool: &PgPool, match_id: Uuid) -> Result<MatchTeamStats> {
+    let rows: Vec<TeamStatDbRow> = sqlx::query_as(
+        "WITH best AS (
+             SELECT t.source_id, src.code AS source_code,
+                    max(t.captured_at) AS captured_at
+               FROM fact.match_team_stats t
+               JOIN ops.source src ON src.id = t.source_id
+              WHERE t.match_id = $1
+              GROUP BY t.source_id, src.code
+              ORDER BY (src.code = 'research') DESC, max(t.captured_at) DESC
+              LIMIT 1
+         )
+         SELECT t.side, t.stat_key, t.value::double precision,
+                t.captured_at, b.source_code
+           FROM fact.match_team_stats t
+           JOIN best b ON b.source_id = t.source_id
+          WHERE t.match_id = $1 AND t.period = 'all' AND t.value IS NOT NULL
+          ORDER BY t.side, t.stat_key",
+    )
+    .bind(match_id)
+    .fetch_all(pool)
+    .await
+    .context("meccs csapat-statisztika lekérése")?;
+    let source_code = rows.first().map(|row| row.4.clone());
+    let captured_at = rows.first().map(|row| row.3);
+    let stats = rows
+        .into_iter()
+        .map(|(side, stat_key, value, _, _)| TeamStatEntry {
+            side,
+            stat_key,
+            value,
+        })
+        .collect();
+    Ok(MatchTeamStats {
+        source_code,
+        captured_at,
+        stats,
+    })
+}

@@ -74,6 +74,8 @@ pub struct NormalizedMatch {
     pub environment: Option<NormalizedEnvironment>,
     /// A meccs eseményei a forrás sorrendjében (üres = nincs esemény-adat).
     pub incidents: Vec<NormalizedIncident>,
+    /// 2026-12-16: teljes csapat-statisztika (key/value) a research blokkból.
+    pub team_stats: Vec<NormalizedTeamStat>,
     /// S113: research gazdag szekciói (preview, predikció, piacok stb.).
     pub insight: Option<serde_json::Value>,
     /// S181: a research detail http(s) forráslinkjei.
@@ -175,6 +177,25 @@ impl NormalizedTeamStats {
 }
 
 /// Meccs-statisztika (football-data oszlopok; hiányzó = NULL).
+#[derive(Debug, Clone, PartialEq)]
+pub struct NormalizedTeamStat {
+    pub side: String,
+    pub stat_key: String,
+    pub value: f64,
+}
+
+#[derive(Deserialize)]
+struct TeamStatsPayload {
+    rows: Vec<TeamStatRowPayload>,
+}
+
+#[derive(Deserialize)]
+struct TeamStatRowPayload {
+    side: String,
+    stat_key: String,
+    value: Option<f64>,
+}
+
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct NormalizedStats {
     pub home_shots: Option<i32>,
@@ -451,6 +472,7 @@ impl NormalizedDay {
         let mut insight_by_key: Vec<(String, serde_json::Value)> = Vec::new();
         let mut links_by_key: Vec<(String, serde_json::Value)> = Vec::new();
         let mut environment_by_key: Vec<(String, NormalizedEnvironment)> = Vec::new();
+        let mut team_stats_by_key: Vec<(String, Vec<NormalizedTeamStat>)> = Vec::new();
         let mut meta: Option<(
             NormalizedCompetition,
             NormalizedSeason,
@@ -524,6 +546,7 @@ impl NormalizedDay {
                         insight: None,
                         links: None,
                         incidents: Vec::new(),
+                        team_stats: Vec::new(),
                     });
                 }
                 "match_odds" => {
@@ -582,6 +605,33 @@ impl NormalizedDay {
                             away_xg: p.away_xg,
                         },
                     ));
+                }
+                "match_team_stats" => {
+                    let p: TeamStatsPayload = serde_json::from_value(obs.payload.clone())
+                        .context("match_team_stats payload")?;
+                    let rows = p
+                        .rows
+                        .into_iter()
+                        .filter_map(|row| {
+                            let side = match row.side.as_str() {
+                                "home" | "away" => row.side,
+                                _ => return None,
+                            };
+                            let value = row.value.filter(|v| v.is_finite())?;
+                            let stat_key = row.stat_key.trim().to_string();
+                            if stat_key.is_empty() {
+                                return None;
+                            }
+                            Some(NormalizedTeamStat {
+                                side,
+                                stat_key,
+                                value,
+                            })
+                        })
+                        .collect::<Vec<_>>();
+                    if !rows.is_empty() {
+                        team_stats_by_key.push((obs.source_record_key.clone(), rows));
+                    }
                 }
                 "match_events" => {
                     let p: IncidentsPayload = serde_json::from_value(obs.payload.clone())
@@ -696,6 +746,12 @@ impl NormalizedDay {
                 .find(|(key, _)| *key == m.source_match_id)
             {
                 m.incidents = incidents.clone();
+            }
+            if let Some((_, ts)) = team_stats_by_key
+                .iter()
+                .find(|(key, _)| *key == m.source_match_id)
+            {
+                m.team_stats = ts.clone();
             }
         }
 
@@ -812,7 +868,7 @@ impl NormalizedDay {
             for obs in observations {
                 match obs.aspect.as_str() {
                     "match_odds" | "match_stats" | "match_referee" | "match_events"
-                    | "match_environment" => {
+                    | "match_environment" | "match_team_stats" => {
                         if records.contains(&obs.source_record_key) {
                             slice.push(obs.clone());
                         }
@@ -895,6 +951,7 @@ impl From<&FixtureSource> for NormalizedDay {
                     insight: None,
                     links: None,
                     incidents: Vec::new(),
+                    team_stats: Vec::new(),
                 })
                 .collect(),
             standings: fixture.standings.as_ref().map(|rows| {

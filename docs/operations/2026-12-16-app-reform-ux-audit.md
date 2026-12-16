@@ -139,3 +139,64 @@ A teljes ablakos részletező a nagyobb felületet kihasználva widget-rácsot k
 - A TeamSheet (csapat-adatlap, a meccs-részletezőből is elérhető) új
   „Advanced metrikák” kártyát kapott; birtoklás hiányában ezt a UI is
   kimondja, nem talál ki értéket.
+
+
+## Frissítés — teljes research adatfeltárás és valós advanced metrikák (2026-12-16)
+
+### Adatfeltárás: mi van a research rendszerben és mi hiányzott a kanonikus táblából
+
+- A helyi research JSON-készlet 15 192 meccs-dokumentumot tartalmaz (2026-01-01..2026-12-17).
+  Ebből 10 668 doksiban van team_statistics (ESPN formátum, oldalanként 23-32 numerikus kulcs:
+  possessionPct, totalShots, shotsOnTarget, shotPct, totalPasses, accuratePasses, passPct,
+  totalCrosses/accurateCrosses/crossPct, totalLongBalls/accurateLongBalls/longballPct,
+  saves, blockedShots, totalTackles/effectiveTackles/tacklePct, totalClearance/effectiveClearance,
+  interceptions, offsides, foulsCommitted, yellowCards, redCards, penaltyKickShots, penaltyKickGoals).
+- A kanonikus fact.match_team_stats tábla eddig 0 soros volt: a research parser csak a 7 mezős
+  fact.match_stats öszvérbe képezte le a statisztikát, a többi 25+ mező elveszett.
+- Javítva: a research detail parser minden numerikus team_statistics értéket match_team_stats
+  megfigyelésként ad tovább, a normalizáló és a kanonizáló éles úton a fact.match_team_stats
+  key/value táblába írja (side, period=all, stat_key, value; forrásonkénti teljes csere).
+- Új offline visszatöltő: footballctl team-stats-import --from --to [--apply]
+  (dry-run alapból, auditált, idempotens). Teszt: footballctl/tests/team_stats_import.rs (zöld).
+- Dev visszatöltés 2026-12-01..2026-12-17: 469 ESPN fájl, 388 kanonikus meccs, 19 286 stat sor
+  (32 különböző kulcs). A 2026-12-10..15 közötti meccseknél 46-56 sor/meccs (teljes készlet),
+  2026-12-16-án 6 meccsnél csak 8 sor (4 kulcs/oldal) - a forrás ezt adta, ezt nem toldottuk ki.
+- Kapcsolási korlát (nem találgatás): a 2026-01..07 közötti 10 280 research doksi espn: id-ja
+  nincs a kanonikus identity.source_entity_ref táblában (azokat a meccseket v1-import refek
+  kötik), ezért ezeket a szabály szerint nem töltöttük vissza. A kanonikus pótlásuk külön
+  identity döntés (nem fuzzy merge).
+- Egyéb lefedettség 2026-12-ben: player stats 988 meccs, felállás 1 031 meccs, lövések 0
+  (az ESPN detail shotmap nélkül jön), xG 0 (ESPN nem ad xG-t; a FotMob forrás 403 miatt áll).
+  A research adat ilyenkor hiányt jelez, nem becsül.
+
+### Backend
+
+- Új végpont: GET /v1/match/{id}/team-stats (OpenAPI 46 útvonal). A legjobb forrásból
+  (research első, majd legfrissebb) adja vissza a teljes kulcs/érték listát, source és
+  captured_at mezővel; 404 ismeretlen meccsre, üres stats ha nincs adat.
+- GET /v1/team/{id}/metrics átírva valós adatra: a fake/becsült védés helyett a research
+  saves/save_pct, birtoklás, passzok, passzpontosság, beadások, hosszú labdák, blokkok,
+  szerelések, labdaszerzések, felszabadítások, tizenegyesek, lesek is bekerültek. A hiányzó
+  metrika kimarad (nem 0, nem becsült). Új mezők: team_total, league_total, team_stats_matches,
+  valamint az összefüggéseknél draw_pct, loss_pct, no_win_pct.
+- Összefüggések (11 feltétel, csak ahol van adat): több lövés, több kaput talált, több xG,
+  több birtoklás, jobb passzpontosság, több passz, több szöglet, több/kevesebb lap,
+  tizenegyeshez jutott, piros lapot kapott -> győzelem/döntetlen/vereség arány, pont/meccs
+  az összesített győzelmi arányhoz képest; minden sor mutatja a minta elemszámát és
+  figyelmeztet, ha a feltétel nem hozott győzelmet.
+
+### Kliens (UI)
+
+- Meccs részletező Statisztika szekció: új Részletes meccsstatisztika kártya a research
+  teljes mezőkészletével, kategóriákra bontva (Támadás, Birtoklás/passzok, Védelem/kapus,
+  Fegyelem), animált összehasonlító sávokkal, birtoklás-kiemeléssel, hiányzó adatnál
+  őszinte alap-nézeti fallbackkel (nem kitalált érték).
+- Csapat-radar: birtoklás, lövés, kaput talált, passzpontosság, szöglet, xG/védés tengelyek,
+  a research részletes mezőit használja ha vannak.
+- Meccs részletező: új Advanced csapatmetrikák kártya a két csapat szezon/verseny átlagainak
+  és összegeinek ligaátlaghoz hasonlításával, kategória-választóval, magas/alacsony/átlagos
+  címkékkel, erősség/gyengeség chipekkel és mindkét csapat összefüggéseivel (W/D/L sávok).
+- Csapat oldal Advanced metrikák kártya: animált csapat-vs-liga sávok, ligaátlag és
+  összeg (Σ) megjelenítés, magas/alacsony címkék, W/D/L összefüggés-sávok, erősségek/gyengeségek.
+- Minden animáció tiszteletben tartja az accessibilityReduceMotion beállítást; a meglévő
+  accessibility azonosítók (match.detail.stats, block.stats, team.metrics.*) megmaradtak.

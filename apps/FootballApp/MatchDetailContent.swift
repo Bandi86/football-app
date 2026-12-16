@@ -7,6 +7,8 @@ struct MatchDetailContent: View {
     let markets: MarketsResponseDTO?
     let prediction: ShadowPrediction?
     var analysis: MatchAnalysisResponseDTO? = nil
+    var homeMetrics: TeamMetricsResponseDTO? = nil
+    var awayMetrics: TeamMetricsResponseDTO? = nil
     let notes: [MatchNoteDTO]
     let history: [HistoryEntryDTO]
     let onAddNote: (String, String) async -> Void
@@ -288,6 +290,8 @@ struct MatchDetailContent: View {
                 || !(detail.awayNext ?? []).isEmpty
         case .stats:
             return hasStats || !(detail.tableSlice ?? []).isEmpty
+                || !(micro?.teamStats.isEmpty ?? true)
+                || homeMetrics != nil || awayMetrics != nil
         case .lineups:
             return !(micro?.lineups.isEmpty ?? true) || !(micro?.playerStats.isEmpty ?? true)
         case .shots:
@@ -488,48 +492,67 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var statsContent: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
-                  alignment: .leading, spacing: 12) {
-            if detail.showsLeagueTable, let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
-                DetailSectionCard(
-                    title: "Tabella · környezet",
-                    symbol: "tablecells",
-                    accessibilityID: "\(accessibilityPrefix).block.table"
-                ) {
-                    StandingsSlice(
-                        homeName: detail.homeName,
-                        awayName: detail.awayName,
-                        rows: tableSlice,
-                        store: logos
-                    )
-                    .accessibilityIdentifier("\(accessibilityPrefix).table")
+        let teamStats = micro?.teamStats ?? .empty
+        VStack(alignment: .leading, spacing: 12) {
+            if !teamStats.isEmpty {
+                ReformDetailedStatsCard(
+                    detail: detail,
+                    teamStats: teamStats,
+                    accessibilityPrefix: accessibilityPrefix
+                )
+            }
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
+                      alignment: .leading, spacing: 12) {
+                if detail.showsLeagueTable, let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
+                    DetailSectionCard(
+                        title: "Tabella · környezet",
+                        symbol: "tablecells",
+                        accessibilityID: "\(accessibilityPrefix).block.table"
+                    ) {
+                        StandingsSlice(
+                            homeName: detail.homeName,
+                            awayName: detail.awayName,
+                            rows: tableSlice,
+                            store: logos
+                        )
+                        .accessibilityIdentifier("\(accessibilityPrefix).table")
+                    }
+                }
+                if hasStats && teamStats.isEmpty {
+                    DetailSectionCard(
+                        title: "Meccsstatisztika",
+                        symbol: "chart.bar.xaxis",
+                        note: DetailPresentation.sourceLabel(detail.statsSource),
+                        accessibilityID: "\(accessibilityPrefix).block.stats"
+                    ) {
+                        StatsDuel(
+                            homeName: detail.homeName,
+                            awayName: detail.awayName,
+                            rows: statRows,
+                            source: nil
+                        )
+                        .accessibilityIdentifier("\(accessibilityPrefix).stats")
+                    }
+                }
+                if hasStats || !teamStats.isEmpty {
+                    DetailSectionCard(
+                        title: "Csapat-radar",
+                        symbol: "hexagon",
+                        accessibilityID: "\(accessibilityPrefix).block.radar"
+                    ) {
+                        ReformTeamRadarView(detail: detail, teamStats: teamStats)
+                            .accessibilityIdentifier("\(accessibilityPrefix).radar")
+                    }
                 }
             }
-            if hasStats {
-                DetailSectionCard(
-                    title: "Meccsstatisztika",
-                    symbol: "chart.bar.xaxis",
-                    note: DetailPresentation.sourceLabel(detail.statsSource),
-                    accessibilityID: "\(accessibilityPrefix).block.stats"
-                ) {
-                    StatsDuel(
-                        homeName: detail.homeName,
-                        awayName: detail.awayName,
-                        rows: statRows,
-                        source: nil
-                    )
-                    .accessibilityIdentifier("\(accessibilityPrefix).stats")
-                }
-            }
-            if hasStats {
-                DetailSectionCard(
-                    title: "Csapat-radar",
-                    symbol: "hexagon",
-                    accessibilityID: "\(accessibilityPrefix).block.radar"
-                ) {
-                    ReformTeamRadarView(detail: detail)
-                        .accessibilityIdentifier("\(accessibilityPrefix).radar")
-                }
+            if homeMetrics != nil || awayMetrics != nil {
+                MatchAdvancedMetricsCard(
+                    home: homeMetrics,
+                    away: awayMetrics,
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    accessibilityPrefix: accessibilityPrefix
+                )
             }
         }
     }

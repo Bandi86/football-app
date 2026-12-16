@@ -190,6 +190,7 @@ fn referee_day(country_code: &str, country_name: &str, referee: Option<&str>) ->
             incidents: Vec::new(),
             insight: None,
             links: None,
+            team_stats: Vec::new(),
         }],
         standings: None,
     }

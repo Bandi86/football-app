@@ -119,6 +119,7 @@ fn research_day(
             incidents,
             insight: None,
             links: None,
+            team_stats: Vec::new(),
         }],
         standings: None,
     }

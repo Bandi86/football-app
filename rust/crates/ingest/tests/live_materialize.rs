@@ -136,6 +136,7 @@ fn live_day(teams: &[(&str, &str)], home: &str, away: &str) -> NormalizedDay {
             incidents: Vec::new(),
             insight: None,
             links: None,
+            team_stats: Vec::new(),
         }],
         standings: None,
     }

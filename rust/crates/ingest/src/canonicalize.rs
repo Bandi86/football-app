@@ -1071,6 +1071,16 @@ impl Canonicalizer {
                 if let Some(stats) = &fixture_match.stats {
                     write_stats(&mut tx, match_id, source_id, day.captured_at, stats).await?;
                 }
+                if !fixture_match.team_stats.is_empty() {
+                    write_team_stats(
+                        &mut tx,
+                        match_id,
+                        source_id,
+                        day.captured_at,
+                        &fixture_match.team_stats,
+                    )
+                    .await?;
+                }
                 // S82: a research eseményei; fordított oldalú forrás-sornál a
                 // kanonikus oldalak nem írhatók át (a stats/eredmény mintájára).
                 if !fixture_match.incidents.is_empty() {
@@ -2412,6 +2422,47 @@ async fn write_incidents(
         .bind(&incident.related_player_source_id)
         .bind(score_after_home)
         .bind(score_after_away)
+        .execute(&mut **tx)
+        .await?;
+    }
+    Ok(())
+}
+
+/// Teljes csapat-statisztika (key/value) csere a forrás pillanatképével.
+async fn write_team_stats(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+    match_id: Uuid,
+    source_id: Uuid,
+    captured_at: chrono::DateTime<Utc>,
+    rows: &[crate::normalized::NormalizedTeamStat],
+) -> Result<()> {
+    sqlx::query("DELETE FROM fact.match_team_stats WHERE match_id = $1 AND source_id = $2")
+        .bind(match_id)
+        .bind(source_id)
+        .execute(&mut **tx)
+        .await?;
+    for row in rows {
+        let side = match row.side.as_str() {
+            "home" => "home",
+            "away" => "away",
+            _ => continue,
+        };
+        if !row.value.is_finite() {
+            continue;
+        }
+        sqlx::query(
+            "INSERT INTO fact.match_team_stats
+             (match_id, source_id, captured_at, side, period, stat_key, value)
+             VALUES ($1,$2,$3,$4,'all',$5,$6)
+             ON CONFLICT (match_id, source_id, side, period, stat_key)
+             DO UPDATE SET captured_at = EXCLUDED.captured_at, value = EXCLUDED.value",
+        )
+        .bind(match_id)
+        .bind(source_id)
+        .bind(captured_at)
+        .bind(side)
+        .bind(&row.stat_key)
+        .bind(row.value)
         .execute(&mut **tx)
         .await?;
     }

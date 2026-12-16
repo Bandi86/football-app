@@ -6,6 +6,8 @@ public struct TeamMetricRowDTO: Decodable, Equatable, Sendable, Identifiable {
     public let category: String
     public let teamAvg: Double
     public let leagueAvg: Double
+    public let teamTotal: Double?
+    public let leagueTotal: Double?
     public let diffPct: Double
     public let sample: Int
     public let leagueSample: Int
@@ -19,6 +21,8 @@ public struct TeamMetricRowDTO: Decodable, Equatable, Sendable, Identifiable {
         case key, label, category, unit, direction, sample
         case teamAvg = "team_avg"
         case leagueAvg = "league_avg"
+        case teamTotal = "team_total"
+        case leagueTotal = "league_total"
         case diffPct = "diff_pct"
         case leagueSample = "league_sample"
         case higherIsBetter = "higher_is_better"
@@ -46,6 +50,9 @@ public struct MetricCorrelationDTO: Decodable, Equatable, Sendable, Identifiable
     public let detail: String
     public let sample: Int
     public let winPct: Double?
+    public let drawPct: Double?
+    public let lossPct: Double?
+    public let noWinPct: Double?
     public let pointsPerMatch: Double?
     public let overallWinPct: Double?
     public let note: String
@@ -54,6 +61,9 @@ public struct MetricCorrelationDTO: Decodable, Equatable, Sendable, Identifiable
     enum CodingKeys: String, CodingKey {
         case key, label, detail, sample, note
         case winPct = "win_pct"
+        case drawPct = "draw_pct"
+        case lossPct = "loss_pct"
+        case noWinPct = "no_win_pct"
         case pointsPerMatch = "points_per_match"
         case overallWinPct = "overall_win_pct"
     }
@@ -69,6 +79,7 @@ public struct TeamMetricsResponseDTO: Decodable, Equatable, Sendable {
     public let matchesPlayed: Int
     public let statsMatches: Int
     public let xgMatches: Int
+    public let teamStatsMatches: Int?
     public let metrics: [TeamMetricRowDTO]
     public let strengths: [MetricHighlightDTO]
     public let weaknesses: [MetricHighlightDTO]
@@ -86,6 +97,7 @@ public struct TeamMetricsResponseDTO: Decodable, Equatable, Sendable {
         case matchesPlayed = "matches_played"
         case statsMatches = "stats_matches"
         case xgMatches = "xg_matches"
+        case teamStatsMatches = "team_stats_matches"
     }
 }
 

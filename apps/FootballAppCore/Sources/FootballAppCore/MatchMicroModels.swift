@@ -1,8 +1,8 @@
 import Foundation
 
-/// Meccs-szintű mikro-adatok (S182/S3): felállás, játékosstatisztika, lövések.
-/// Hiány esetén üres lista — a DTO nem talál ki játékost vagy értéket.
-/// A három végpont burkolója (`{"lineups": [...]}` stb.).
+/// Meccs-szintű mikro-adatok (S182/S3): felállás, játékosszintű statisztika,
+/// lövések, valamint a research teljes csapat-statisztikája. Hiány esetén
+/// üres lista — a DTO nem talál ki játékost vagy értéket.
 public struct LineupsPayload: Decodable, Sendable {
     public let lineups: [LineupEntry]
 }
@@ -19,15 +19,71 @@ public struct ShotsPayload: Decodable, Sendable {
     public let shots: [ShotEntry]
 }
 
+public struct TeamStatEntry: Decodable, Equatable, Sendable, Identifiable {
+    public let side: String
+    public let statKey: String
+    public let value: Double?
+    public var id: String { "\(side)|\(statKey)" }
+
+    enum CodingKeys: String, CodingKey {
+        case side, value
+        case statKey = "stat_key"
+    }
+}
+
+public struct MatchTeamStatsPayload: Decodable, Equatable, Sendable {
+    public let source: String?
+    public let capturedAt: Date?
+    public let stats: [TeamStatEntry]
+
+    public static let empty = MatchTeamStatsPayload(source: nil, capturedAt: nil, stats: [])
+
+    public init(source: String?, capturedAt: Date?, stats: [TeamStatEntry]) {
+        self.source = source
+        self.capturedAt = capturedAt
+        self.stats = stats
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case source, stats
+        case capturedAt = "captured_at"
+    }
+
+    public init(from decoder: Decoder) throws {
+        let c = try decoder.container(keyedBy: CodingKeys.self)
+        source = try c.decodeIfPresent(String.self, forKey: .source)
+        capturedAt = try c.decodeIfPresent(Date.self, forKey: .capturedAt)
+        stats = try c.decodeIfPresent([TeamStatEntry].self, forKey: .stats) ?? []
+    }
+
+    /// Egy oldal statisztikái kulcs szerint.
+    public func values(for side: String) -> [String: Double] {
+        var out: [String: Double] = [:]
+        for entry in stats where entry.side == side {
+            if let value = entry.value { out[entry.statKey] = value }
+        }
+        return out
+    }
+
+    public var isEmpty: Bool { stats.isEmpty }
+}
+
 public struct MatchMicro: Equatable, Sendable {
     public let lineups: [LineupEntry]
     public let playerStats: [PlayerStatEntry]
     public let shots: [ShotEntry]
+    public let teamStats: MatchTeamStatsPayload
 
-    public init(lineups: [LineupEntry], playerStats: [PlayerStatEntry], shots: [ShotEntry]) {
+    public init(
+        lineups: [LineupEntry],
+        playerStats: [PlayerStatEntry],
+        shots: [ShotEntry],
+        teamStats: MatchTeamStatsPayload = .empty
+    ) {
         self.lineups = lineups
         self.playerStats = playerStats
         self.shots = shots
+        self.teamStats = teamStats
     }
 }
 

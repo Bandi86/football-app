@@ -188,6 +188,7 @@ fn dual_date_day(
             incidents: Vec::new(),
             insight: None,
             links: None,
+            team_stats: Vec::new(),
         }],
         standings: None,
     }

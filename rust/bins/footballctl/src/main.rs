@@ -52,6 +52,7 @@ mod result_fill;
 mod round_label;
 mod rounds;
 mod season_stats_import;
+mod team_stats_import;
 mod tipplap_replay;
 mod v1_import_runner;
 mod worker_commands;
@@ -480,6 +481,16 @@ enum Command {
         #[arg(long)]
         to: NaiveDate,
         #[arg(long)]
+        apply: bool,
+    },
+    /// Research team_statistics teljes numerikus blokkja a fact.match_team_stats
+    /// taraba a helyi JSON-ekbol, halozat nelkul. Alapbol dry-run.
+    TeamStatsImport {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        #[arg(long, default_value_t = false)]
         apply: bool,
     },
     /// Tipplap replay: a már tárolt nyers HTML újrafeldolgozása a jelenlegi
@@ -1280,6 +1291,28 @@ async fn main() -> Result<()> {
                 report.files,
                 report.matches,
                 report.incidents,
+                report.written,
+                if report.applied { "" } else { " (dry-run)" }
+            );
+            for skip in report.skipped.iter().take(10) {
+                println!("  kihagyva: {skip}");
+            }
+        }
+        Command::TeamStatsImport { from, to, apply } => {
+            let api_dir = PathBuf::from(std::env::var("FOOTBALL_RESEARCH_API_DIR").unwrap_or_else(
+                |_| {
+                    format!(
+                        "{}/Library/Application Support/FootballResearch/api/v1",
+                        std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
+                    )
+                },
+            ));
+            let report = team_stats_import::run(&pool, &api_dir, from, to, apply).await?;
+            println!(
+                "team-stats-import {from}..{to}: {} fájl / {} meccs / {} stat sor / {} írt meccs{}",
+                report.files,
+                report.matches,
+                report.rows,
                 report.written,
                 if report.applied { "" } else { " (dry-run)" }
             );

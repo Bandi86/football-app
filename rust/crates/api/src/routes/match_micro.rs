@@ -4,7 +4,10 @@
 //! az üres adat (`[]`) és a nem létező entitás nem keveredik össze.
 
 use axum::{Json, extract::Path, extract::State, http::HeaderMap};
-use football_storage::repositories::match_micro::{LineupRow, PlayerStatRow, ShotRow, exists};
+use chrono::{DateTime, Utc};
+use football_storage::repositories::match_micro::{
+    LineupRow, PlayerStatRow, ShotRow, TeamStatEntry, exists,
+};
 use serde::{Deserialize, Serialize};
 use utoipa::ToSchema;
 use uuid::Uuid;
@@ -28,6 +31,13 @@ pub struct PlayerStatsResponse {
 #[derive(Debug, Serialize, Deserialize, ToSchema)]
 pub struct ShotsResponse {
     pub shots: Vec<ShotRow>,
+}
+
+#[derive(Debug, Serialize, Deserialize, ToSchema)]
+pub struct MatchTeamStatsResponse {
+    pub source: Option<String>,
+    pub captured_at: Option<DateTime<Utc>>,
+    pub stats: Vec<TeamStatEntry>,
 }
 
 async fn ensure_match(state: &AppState, id: &str) -> Result<Uuid, AppError> {
@@ -134,4 +144,39 @@ pub async fn match_shots(
             AppError::internal("A lövések lekérése sikertelen.")
         })?;
     Ok(Json(ShotsResponse { shots }))
+}
+
+#[utoipa::path(
+    get,
+    path = "/v1/match/{id}/team-stats",
+    tag = "meccs",
+    summary = "Meccs teljes csapat-statisztikája (birtoklás, passzok, védelem, kapus)",
+    params(("id" = String, Path, description = "Meccs UUID")),
+    responses(
+        (status = 200, body = MatchTeamStatsResponse),
+        (status = 400, body = ApiError),
+        (status = 401, body = ApiError),
+        (status = 404, body = ApiError),
+        (status = 500, body = ApiError)
+    ),
+    security(("bearer" = []))
+)]
+pub async fn match_team_stats(
+    State(state): State<AppState>,
+    headers: HeaderMap,
+    Path(id): Path<String>,
+) -> Result<Json<MatchTeamStatsResponse>, AppError> {
+    authorize(&headers, Scope::Read, &state.read_token, &state.ops_token)?;
+    let match_id = ensure_match(&state, &id).await?;
+    let data = football_storage::repositories::match_micro::fetch_team_stats(&state.pool, match_id)
+        .await
+        .map_err(|err| {
+            tracing::error!(error=%err, %match_id, "csapat-statisztika lekérése");
+            AppError::internal("A csapatstatisztika lekérése sikertelen.")
+        })?;
+    Ok(Json(MatchTeamStatsResponse {
+        source: data.source_code,
+        captured_at: data.captured_at,
+        stats: data.stats,
+    }))
 }

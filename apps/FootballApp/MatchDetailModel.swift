@@ -22,6 +22,9 @@ final class MatchDetailModel {
     var prediction: ShadowPrediction?
     /// Meccs-elemzés aggregátum (modell + piac + kontextus); hiány esetén nil.
     var analysis: MatchAnalysisResponseDTO?
+    /// A két csapat szezonbeli advanced metrikái a meccs versenyére szűkítve.
+    var homeMetrics: TeamMetricsResponseDTO?
+    var awayMetrics: TeamMetricsResponseDTO?
     /// Együttműködési adatok: jegyzetek és mező-szintű előzmények.
     var notes: [MatchNoteDTO] = []
     var history: [HistoryEntryDTO] = []
@@ -36,6 +39,7 @@ final class MatchDetailModel {
     private let marketServiceFactory: (RuntimeInfo) throws -> MatchMarketService
     private let predictionServiceFactory: (RuntimeInfo) throws -> MatchPredictionService
     private let analysisServiceFactory: (RuntimeInfo) throws -> MatchAnalysisService
+    private let teamMetricsServiceFactory: (RuntimeInfo) throws -> TeamMetricsService
     private let manualServiceFactory: (RuntimeInfo) throws -> ManualEntryService
     private let opsServiceFactory: (RuntimeInfo) throws -> OpsService
     private var generation = 0
@@ -48,6 +52,7 @@ final class MatchDetailModel {
         marketServiceFactory: ((RuntimeInfo) throws -> MatchMarketService)? = nil,
         predictionServiceFactory: ((RuntimeInfo) throws -> MatchPredictionService)? = nil,
         analysisServiceFactory: ((RuntimeInfo) throws -> MatchAnalysisService)? = nil,
+        teamMetricsServiceFactory: ((RuntimeInfo) throws -> TeamMetricsService)? = nil,
         manualServiceFactory: ((RuntimeInfo) throws -> ManualEntryService)? = nil,
         opsServiceFactory: ((RuntimeInfo) throws -> OpsService)? = nil
     ) {
@@ -57,6 +62,13 @@ final class MatchDetailModel {
         self.marketServiceFactory = marketServiceFactory ?? Self.makeMarketService
         self.predictionServiceFactory = predictionServiceFactory ?? Self.makePredictionService
         self.analysisServiceFactory = analysisServiceFactory ?? Self.makeAnalysisService
+        self.teamMetricsServiceFactory = teamMetricsServiceFactory
+            ?? { info in
+                guard let baseURL = URL(string: "http://127.0.0.1:\(info.port)") else {
+                    throw APIError.runtimeMissing
+                }
+                return HTTPTeamMetricsService(baseURL: baseURL, readToken: info.readToken)
+            }
         self.manualServiceFactory = manualServiceFactory ?? Self.makeManualService
         self.opsServiceFactory = opsServiceFactory ?? Self.makeOpsService
     }
@@ -80,6 +92,7 @@ final class MatchDetailModel {
             await loadMarkets(matchId: matchId)
             await loadPrediction(matchId: matchId)
             await loadAnalysis(matchId: matchId)
+            await loadTeamMetrics(detail: detail)
             await loadCollaboration(matchId: matchId)
         } catch is CancellationError {
             return
@@ -143,6 +156,30 @@ final class MatchDetailModel {
             self.analysis = try await service.load(matchId: matchId)
         } catch {
             self.analysis = nil
+        }
+    }
+
+    /// A két csapat szezon-metrikái (opcionális; hiba esetén nil marad).
+    func loadTeamMetrics(detail: MatchDetail) async {
+        guard let homeId = detail.homeTeamId, let awayId = detail.awayTeamId else {
+            homeMetrics = nil
+            awayMetrics = nil
+            return
+        }
+        do {
+            let info = try loader.load()
+            let service = try teamMetricsServiceFactory(info)
+            async let home: TeamMetricsResponseDTO? = try? await service.load(
+                teamId: homeId, competitionId: detail.competitionId
+            )
+            async let away: TeamMetricsResponseDTO? = try? await service.load(
+                teamId: awayId, competitionId: detail.competitionId
+            )
+            homeMetrics = await home
+            awayMetrics = await away
+        } catch {
+            homeMetrics = nil
+            awayMetrics = nil
         }
     }
 

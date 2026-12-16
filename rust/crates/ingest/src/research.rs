@@ -638,6 +638,29 @@ impl ResearchAdapter {
         if let Some(stats) = self.stats_observation(&doc, &match_key, captured_at) {
             observations.push(stats);
         }
+        // 2026-12-16: a research team_statistics teljes numerikus blokkja a
+        // fact.match_team_stats key/value taraba (birtoklas, passzok, vedesek,
+        // szogletek, belezo, tizlik stb.) - nem csak a 7 kanonikus mezo.
+        let team_stats = crate::research_insight::team_stats_rows(&value);
+        if !team_stats.is_empty() {
+            observations.push(Observation {
+                entity_kind: "match".into(),
+                aspect: "match_team_stats".into(),
+                natural_key: match_key.clone(),
+                source_record_key: match_key.clone(),
+                observed_at: captured_at,
+                payload: json!({
+                    "rows": team_stats
+                        .iter()
+                        .map(|(side, stat_key, value)| json!({
+                            "side": side,
+                            "stat_key": stat_key,
+                            "value": value,
+                        }))
+                        .collect::<Vec<_>>()
+                }),
+            });
+        }
         // S113: a research detail gazdag szekciói (preview, predikció, H2H,
         // tabella, sérülések, teljes odds, stadion) külön observationben.
         if let Some(payload) = crate::research_insight::insight_payload(&value) {
