@@ -490,7 +490,7 @@ struct MatchDetailContent: View {
     private var statsContent: some View {
         LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
                   alignment: .leading, spacing: 12) {
-            if let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
+            if detail.showsLeagueTable, let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
                 DetailSectionCard(
                     title: "Tabella · környezet",
                     symbol: "tablecells",
@@ -558,41 +558,44 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var oddsContent: some View {
-        if let odds = detail.odds, odds.hasAnyValue {
-            OddsMatrix(
-                home: odds.home,
-                draw: odds.draw,
-                away: odds.away,
-                bttsYes: odds.bttsYes,
-                bttsNo: odds.bttsNo,
-                over25: odds.over25,
-                under25: odds.under25,
-                source: detail.oddsSource,
-                capturedAt: detail.oddsCapturedAt,
-                showOneXTwo: false
-            )
-            .accessibilityIdentifier("\(accessibilityPrefix).odds")
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
+                  alignment: .leading, spacing: 12) {
+            if let odds = detail.odds, odds.hasAnyValue {
+                OddsMatrix(
+                    home: odds.home,
+                    draw: odds.draw,
+                    away: odds.away,
+                    bttsYes: odds.bttsYes,
+                    bttsNo: odds.bttsNo,
+                    over25: odds.over25,
+                    under25: odds.under25,
+                    source: detail.oddsSource,
+                    capturedAt: detail.oddsCapturedAt,
+                    showOneXTwo: false
+                )
+                .accessibilityIdentifier("\(accessibilityPrefix).odds")
+            }
+            if detail.status == "finished" || detail.status == "awarded" {
+                PredictionValidationBlock(
+                    research: detail.insight?.prediction,
+                    shadow: prediction,
+                    detail: detail,
+                    accessibilityPrefix: accessibilityPrefix
+                )
+            }
+            if analysis == nil, let prediction {
+                DetailSectionCard(
+                    title: "Saját predikció",
+                    symbol: "brain",
+                    warning: "NEM ELLENŐRZÖTT · SHADOW MODELL",
+                    accessibilityID: "\(accessibilityPrefix).block.prediction"
+                ) {
+                    PredictionCard(prediction: prediction, market: detail.odds)
+                }
+            }
         }
         if let markets, !markets.quotes.isEmpty {
             MarketOddsList(response: markets)
-        }
-        if detail.status == "finished" || detail.status == "awarded" {
-            PredictionValidationBlock(
-                research: detail.insight?.prediction,
-                shadow: prediction,
-                detail: detail,
-                accessibilityPrefix: accessibilityPrefix
-            )
-        }
-        if let prediction {
-            DetailSectionCard(
-                title: "Saját predikció",
-                symbol: "brain",
-                warning: "NEM ELLENŐRZÖTT · SHADOW MODELL",
-                accessibilityID: "\(accessibilityPrefix).block.prediction"
-            ) {
-                PredictionCard(prediction: prediction, market: detail.odds)
-            }
         }
     }
 

@@ -45,6 +45,9 @@ struct ReformProbabilityBar: View {
         }
         .frame(height: height)
         .clipShape(Capsule())
+        .animation(.easeOut(duration: 0.35), value: home)
+        .animation(.easeOut(duration: 0.35), value: draw)
+        .animation(.easeOut(duration: 0.35), value: away)
         .accessibilityElement(children: .ignore)
         .accessibilityLabel(accessibilityText)
     }

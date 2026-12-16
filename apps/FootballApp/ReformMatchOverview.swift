@@ -17,6 +17,7 @@ struct ReformMatchKpiStrip: View {
             eloCard
             formCard
             tableCard
+            oddsCard
             modelCard
             h2hCard
         }
@@ -81,17 +82,51 @@ struct ReformMatchKpiStrip: View {
     }
 
     private var tableCard: some View {
-        card("Tabella", "tablecells") {
-            if let hp = detail.homePosition, let ap = detail.awayPosition {
+        let isLeague = detail.showsLeagueTable
+        return card(isLeague ? "Tabella" : "Sorozat", isLeague ? "tablecells" : "trophy") {
+            if isLeague, let hp = detail.homePosition, let ap = detail.awayPosition {
                 Text("\(hp). – \(ap).")
                     .font(.system(size: 15, weight: .bold).monospacedDigit())
                     .foregroundStyle(AppTheme.primaryText)
                 caption("\(detail.homeName) \(hp). hely · \(detail.awayName) \(ap). hely")
+            } else if detail.isKnockoutOrSeries {
+                Text("Kupa / sorozat")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.primaryText)
+                caption(detail.roundLabel ?? detail.competitionName)
             } else {
                 caption("Nincs tabella-helyezés")
             }
         }
         .accessibilityElement(children: .combine)
+        .accessibilityLabel(isLeague ? "Tabella" : "Kupa vagy sorozat")
+    }
+
+    private var oddsCard: some View {
+        card("Piaci 1X2", "percent") {
+            if let odds = detail.odds, let h = odds.home, let d = odds.draw, let a = odds.away {
+                HStack(spacing: 6) {
+                    odd("1", h, AppTheme.predictionHome)
+                    odd("X", d, AppTheme.predictionDraw)
+                    odd("2", a, AppTheme.predictionAway)
+                }
+                caption(detail.oddsSource ?? "forrás nélkül")
+            } else {
+                caption("Nincs 1X2 odds")
+            }
+        }
+    }
+
+    private func odd(_ label: String, _ price: Double, _ tint: Color) -> some View {
+        VStack(spacing: 1) {
+            Text(label).font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText)
+            Text(AnalysisDisplay.odds(price))
+                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .foregroundStyle(tint)
+        }
+        .frame(maxWidth: .infinity)
+        .padding(.vertical, 4)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 7, style: .continuous))
     }
 
     private var modelCard: some View {

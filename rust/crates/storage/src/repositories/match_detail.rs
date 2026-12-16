@@ -1230,9 +1230,12 @@ pub async fn fetch_match_extras(
     match_id: Uuid,
     before: DateTime<Utc>,
 ) -> Result<Option<MatchExtras>> {
-    let Some((home_team_id, away_team_id, competition_id)) =
-        sqlx::query_as::<_, (Uuid, Uuid, Uuid)>(
-            "SELECT home_team_id, away_team_id, competition_id FROM core.match WHERE id = $1",
+    let Some((home_team_id, away_team_id, competition_id, competition_name, competition_tier)) =
+        sqlx::query_as::<_, (Uuid, Uuid, Uuid, String, i16)>(
+            "SELECT m.home_team_id, m.away_team_id, m.competition_id, c.name, c.tier
+               FROM core.match m
+               JOIN core.competition c ON c.id = m.competition_id
+              WHERE m.id = $1",
         )
         .bind(match_id)
         .fetch_optional(pool)
@@ -1248,21 +1251,26 @@ pub async fn fetch_match_extras(
     let away_prematch = fetch_prematch_stats(pool, &away_form).await?;
     let home_next = fetch_team_next(pool, home_team_id, before, 3).await?;
     let away_next = fetch_team_next(pool, away_team_id, before, 3).await?;
-    // A tabella-pozíció nem kritikus: ha a verseny tabellája nem számolható,
-    // a részletező egyszerűen jelzés nélkül jelenik meg.
-    let standings =
-        crate::repositories::competition::fetch_competition_standings(pool, competition_id)
-            .await
-            .unwrap_or_default();
-    let home_position = standings
-        .iter()
-        .find(|row| row.team_id == home_team_id)
-        .map(|row| row.position);
-    let away_position = standings
-        .iter()
-        .find(|row| row.team_id == away_team_id)
-        .map(|row| row.position);
-    let table_slice = standings_slice(&standings, &[home_position, away_position], 2);
+    // Bajnoki tabella csak liga-formátumú versenyhez: kupákban/sorozatokban
+    // a mérkőzésekből aggregált tabella félrevezető lenne.
+    let (home_position, away_position, table_slice) =
+        if competition_has_league_table(&competition_name, competition_tier) {
+            let standings =
+                crate::repositories::competition::fetch_competition_standings(pool, competition_id)
+                    .await
+                    .unwrap_or_default();
+            let hp = standings
+                .iter()
+                .find(|row| row.team_id == home_team_id)
+                .map(|row| row.position);
+            let ap = standings
+                .iter()
+                .find(|row| row.team_id == away_team_id)
+                .map(|row| row.position);
+            (hp, ap, standings_slice(&standings, &[hp, ap], 2))
+        } else {
+            (None, None, Vec::new())
+        };
     Ok(Some(MatchExtras {
         home_form,
         away_form,
@@ -1295,6 +1303,30 @@ pub struct NextMatchEntry {
 
 /// A tabella azon sorai, amelyek a megadott helyezések körüli `radius` sávban
 /// vannak (a két csapat környezete). Ismeretlen helyezés kimarad.
+/// Ligatablazat csak akkor ertelmes, ha a verseny bajnoki/szekvencialis
+/// formatumu (nem kupa/sorozat). A tier = 0 a kupak es rovid sorozatok
+/// jelolese; nev szerint is kizarjuk a cup/kupa/copa/coupe/pokal szavakat.
+pub(crate) fn competition_has_league_table(name: &str, tier: i16) -> bool {
+    if tier <= 0 {
+        return false;
+    }
+    let folded = name.to_lowercase();
+    const KNOCKOUT: [&str; 11] = [
+        "cup",
+        "kupa",
+        "copa",
+        "coupe",
+        "pokal",
+        "trophy",
+        "play-off",
+        "playoff",
+        "beker",
+        "super cup",
+        "szuperkupa",
+    ];
+    !KNOCKOUT.iter().any(|needle| folded.contains(needle))
+}
+
 pub(crate) fn standings_slice(
     rows: &[crate::repositories::competition::CompetitionStandingRow],
     positions: &[Option<i64>],
@@ -1469,5 +1501,26 @@ mod h2h_summary_tests {
         assert_eq!(s.corners_avg, None);
         assert_eq!(s.cards_avg, None);
         assert_eq!(s.with_stats, 0);
+    }
+}
+
+#[cfg(test)]
+mod competition_format_tests {
+    use super::competition_has_league_table;
+
+    #[test]
+    fn cup_and_series_have_no_league_table() {
+        assert!(!competition_has_league_table("Magyar Kupa", 0));
+        assert!(!competition_has_league_table("League Cup", 0));
+        assert!(!competition_has_league_table("FA Kupa", 0));
+        assert!(!competition_has_league_table("World Cup", 1));
+        assert!(!competition_has_league_table("Szuperkupa", 1));
+    }
+
+    #[test]
+    fn domestic_leagues_keep_the_table() {
+        assert!(competition_has_league_table("NB I", 1));
+        assert!(competition_has_league_table("Premier League", 1));
+        assert!(competition_has_league_table("La Liga", 1));
     }
 }

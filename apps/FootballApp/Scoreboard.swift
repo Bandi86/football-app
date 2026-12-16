@@ -323,6 +323,7 @@ struct StatsDuel: View {
                 }
             }
             .frame(height: 4)
+            .animation(.easeOut(duration: 0.3), value: homeShare)
         }
     }
 

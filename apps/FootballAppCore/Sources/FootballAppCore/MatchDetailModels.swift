@@ -524,3 +524,25 @@ public struct MatchLink: Codable, Equatable, Sendable, Identifiable {
         case capturedAt = "captured_at"
     }
 }
+
+
+extension MatchDetail {
+    /// Bajnoki tabella csak liga-formatumu versenyhez jelenhet meg; kupakhoz
+    /// es sorozatokhoz nem (a backend is uresen adja ilyenkor a table_slice-t).
+    public var showsLeagueTable: Bool {
+        guard tier > 0 else { return false }
+        guard let slice = tableSlice, !slice.isEmpty else { return false }
+        let folded = competitionName.lowercased()
+        let knockout = ["cup", "kupa", "copa", "coupe", "pokal", "trophy",
+                        "play-off", "playoff", "beker", "super cup", "szuperkupa"]
+        return !knockout.contains { folded.contains($0) }
+    }
+
+    /// Kupa/sorozat jeloles a KPI-savhoz.
+    public var isKnockoutOrSeries: Bool {
+        if showsLeagueTable { return false }
+        if tier == 0 { return true }
+        let folded = competitionName.lowercased()
+        return ["cup", "kupa", "copa", "coupe", "pokal", "trophy"].contains { folded.contains($0) }
+    }
+}

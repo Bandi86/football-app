@@ -96,3 +96,17 @@ A teljes ablakos részletező a nagyobb felületet kihasználva widget-rácsot k
   meccsek) szekciók kétoszlopos adaptív rácsban;
 - az Elemzés piac-csoportjai (1X2, kétesély, BTTS, O/U, kapott gól nélkül)
   többoszlopos kártyarácsban jelennek meg.
+
+## Frissítés — meccs-részletező átrendezés és kupa-tabellavédelem (2026-12-16)
+
+- a bajnoki tabella csak liga-formátumú versenyhez jelenik meg: a backend
+  a kupákhoz/sorozatokhoz (tier = 0 vagy cup/kupa/copa/coupe/pokal/trophy
+  név) nem számol tabellát (home_position/away_position/table_slice üres),
+  és a kliens is rejti; a KPI-sávban ilyenkor „Sorozat” kártya jelenik meg
+  a fordulóval;
+- a KPI-sáv 6 kártyás: Elo, Forma, Tabella/Sorozat, Piaci 1X2, Modell 1X2, H2H;
+- az Áttekintés, Pre-match, Statisztika, H2H, Elemzés és Odds szekciók
+  adaptív rácsokban rendezve (nem egybefolyó széles sorok);
+- az Összefüggések/Elemzés/Elemzési piacok és az Összefüggések kártyák a
+  valószínűségek/összehasonlítások mellett animáltan jelennek meg;
+- a régi „Saját predikció” kártya csak akkor látszik, ha nincs új Elemzés.
