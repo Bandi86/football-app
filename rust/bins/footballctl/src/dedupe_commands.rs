@@ -23,13 +23,12 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
             let groups = match to {
                 Some(end) => {
                     football_storage::repositories::dedupe::duplicate_groups_between(
-                        &pool, date, end,
+                        pool, date, end,
                     )
                     .await?
                 }
                 None => {
-                    football_storage::repositories::dedupe::duplicate_groups(&pool, date)
-                        .await?
+                    football_storage::repositories::dedupe::duplicate_groups(pool, date).await?
                 }
             };
             if groups.is_empty() {
@@ -69,13 +68,12 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                             // Egy hibás/kockázatos pár ne állítsa meg a
                             // teljes napi takarítást: kihagyjuk, jelezzük.
                             let outcome: Result<()> = async {
-                                let same =
-                                    football_storage::repositories::dedupe::is_same_match(
-                                        &pool,
-                                        survivor.match_id,
-                                        m.match_id,
-                                    )
-                                    .await?;
+                                let same = football_storage::repositories::dedupe::is_same_match(
+                                    pool,
+                                    survivor.match_id,
+                                    m.match_id,
+                                )
+                                .await?;
                                 anyhow::ensure!(
                                     same,
                                     "a pár nem ugyanaz a meccs: {} / {}",
@@ -83,7 +81,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                                     m.match_id
                                 );
                                 football_storage::repositories::dedupe::merge_duplicate(
-                                    &pool,
+                                    pool,
                                     survivor.match_id,
                                     m.match_id,
                                     "S16 dedupe (duplikált kanonikus meccs)",
@@ -123,16 +121,14 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
         } => {
             let groups =
                 football_storage::repositories::dedupe::find_cross_source_alias_duplicates(
-                    &pool,
+                    pool,
                     from,
                     to,
                     min_similarity,
                 )
                 .await?;
             if groups.is_empty() {
-                println!(
-                    "nincs cross-source névváltozat-duplikátum a {from}..{to} tartományban"
-                );
+                println!("nincs cross-source névváltozat-duplikátum a {from}..{to} tartományban");
                 println!(
                     "csoportok: 0, csapat-merge-ek: 0, fixture-merge-ek: 0, fixture-twin merge-ek: 0, kihagyva: 0{}",
                     if apply {
@@ -158,9 +154,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                     );
                     println!(
                         "  túlélő: {} [{} - {}]",
-                        group.survivor.match_id,
-                        group.survivor.home_name,
-                        group.survivor.away_name
+                        group.survivor.match_id, group.survivor.home_name, group.survivor.away_name
                     );
                     println!(
                         "  áldozat: {} [{} - {}]",
@@ -182,7 +176,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                     if apply {
                         let outcome =
                             football_storage::repositories::dedupe::apply_cross_source_alias_group(
-                                &pool, group,
+                                pool, group,
                             )
                             .await;
                         match outcome {
@@ -231,12 +225,10 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
         DedupeAction::SameDay { date, to } => {
             let end = to.unwrap_or(date);
             let groups =
-                football_storage::repositories::dedupe::same_day_pair_groups(&pool, date, end)
+                football_storage::repositories::dedupe::same_day_pair_groups(pool, date, end)
                     .await?;
             if groups.is_empty() {
-                println!(
-                    "nincs verseny-független azonos-napos csapatpár-jelölt: {date} – {end}"
-                );
+                println!("nincs verseny-független azonos-napos csapatpár-jelölt: {date} – {end}");
             } else {
                 use football_storage::repositories::dedupe::PairConfidence;
                 let mut strong = 0usize;
@@ -282,7 +274,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
             note,
         } => {
             let audit = football_storage::repositories::dedupe::merge_duplicate(
-                &pool, survivor, duplicate, &note,
+                pool, survivor, duplicate, &note,
             )
             .await?;
             println!("merge kész: {audit} | túlélő {survivor} | áldozat {duplicate}");
@@ -307,14 +299,13 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                     date.succ_opt().unwrap_or(date),
                 ),
             };
-            let groups =
-                football_storage::repositories::dedupe::variant_duplicate_groups_between(
-                    &pool,
-                    from,
-                    to,
-                    cross_competition,
-                )
-                .await?;
+            let groups = football_storage::repositories::dedupe::variant_duplicate_groups_between(
+                pool,
+                from,
+                to,
+                cross_competition,
+            )
+            .await?;
             if groups.is_empty() {
                 match (date, end_date) {
                     (start, Some(end)) => {
@@ -394,7 +385,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                             let outcome: Result<()> = async {
                                 let same = if allow_loose {
                                     football_storage::repositories::dedupe::is_variant_same_match(
-                                        &pool,
+                                        pool,
                                         survivor.match_id,
                                         m.match_id,
                                         cross_competition,
@@ -402,7 +393,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                                     .await?
                                 } else {
                                     football_storage::repositories::dedupe::is_strict_variant_same_match(
-                                        &pool,
+                                        pool,
                                         survivor.match_id,
                                         m.match_id,
                                         cross_competition,
@@ -421,7 +412,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                                     "S37c dedupe (név-variáns duplikátum)"
                                 };
                                 football_storage::repositories::dedupe::merge_duplicate(
-                                    &pool,
+                                    pool,
                                     survivor.match_id,
                                     m.match_id,
                                     note,
@@ -462,7 +453,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
             review_note,
         } => {
             let groups = football_storage::repositories::dedupe::duplicate_fixture_groups(
-                &pool,
+                pool,
                 from,
                 to,
                 competition.as_deref(),
@@ -531,7 +522,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                         let outcome: Result<()> = async {
                             let same = if review_note.is_some() {
                                 football_storage::repositories::dedupe::same_fixture_identity(
-                                    &pool,
+                                    pool,
                                     survivor.match_id,
                                     m.match_id,
                                 )
@@ -539,7 +530,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                             } else {
                                 let same_fixture =
                                     football_storage::repositories::dedupe::is_same_fixture(
-                                        &pool,
+                                        pool,
                                         survivor.match_id,
                                         m.match_id,
                                     )
@@ -551,7 +542,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                                     // kickoff-pillanat és csapatpár — forrás-
                                     // feloldási hiba, nem valódi külön meccs.
                                     football_storage::repositories::dedupe::is_same_instant_fixture(
-                                        &pool,
+                                        pool,
                                         survivor.match_id,
                                         m.match_id,
                                     )
@@ -581,7 +572,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                                 ),
                             };
                             football_storage::repositories::dedupe::merge_duplicate(
-                                &pool,
+                                pool,
                                 survivor.match_id,
                                 m.match_id,
                                 &note,
@@ -606,10 +597,9 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
             // verseny + csapatpár + orientáció, 24 órán belüli kickoff,
             // nem ellentmondó eredmény). A tükrözött párt és az eltérő
             // eredményt kézi döntésre hagyjuk.
-            let straddling = football_storage::repositories::dedupe::straddling_fixture_pairs(
-                &pool, from, to,
-            )
-            .await?;
+            let straddling =
+                football_storage::repositories::dedupe::straddling_fixture_pairs(pool, from, to)
+                    .await?;
             for pair in &straddling {
                 risky += 1;
                 println!(
@@ -644,7 +634,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                 };
                 let same = if review_note.is_some() {
                     football_storage::repositories::dedupe::same_fixture_identity_any_day(
-                        &pool,
+                        pool,
                         survivor.match_id,
                         victim.match_id,
                     )
@@ -652,7 +642,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                 } else {
                     !pair.mirrored
                         && football_storage::repositories::dedupe::same_fixture_any_day(
-                            &pool,
+                            pool,
                             survivor.match_id,
                             victim.match_id,
                         )
@@ -676,7 +666,7 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
                     ),
                 };
                 let merged = football_storage::repositories::dedupe::merge_duplicate(
-                    &pool,
+                    pool,
                     survivor.match_id,
                     victim.match_id,
                     &note,

@@ -1,13 +1,21 @@
 //! Backfill / v1-import / v1-pilot / v1-inventory CLI-parancsok
 //! (`footballctl backfill ...`), a main.rs match-ágából kiemelve.
 
-use anyhow::Result;
-use football_storage::object_store::ObjectStore;
-use sqlx::PgPool;
+use std::collections::HashMap;
 
-use crate::{BackfillAction, run_v1_import};
+use anyhow::{Context, Result};
+use chrono::Utc;
+use football_storage::object_store::ObjectStore;
+use football_storage::repositories::identity as identity_repo;
+use football_storage::repositories::worker as worker_repo;
+use sqlx::PgPool;
+use sqlx::postgres::PgPoolOptions;
+
+use crate::BackfillAction;
+use crate::v1_import_runner::run_v1_import;
 
 pub async fn run(pool: &PgPool, store: &ObjectStore, action: BackfillAction) -> Result<()> {
+    let pool = PgPool::clone(pool);
     match action {
         BackfillAction::V1Import {
             tournament,
@@ -194,9 +202,7 @@ pub async fn run(pool: &PgPool, store: &ObjectStore, action: BackfillAction) -> 
                     .or_insert(0) += matches;
             }
 
-            println!(
-                "v1 verseny | ország | szezon | v1 meccs | v1 odds % | v2 meccs | megjegyzés"
-            );
+            println!("v1 verseny | ország | szezon | v1 meccs | v1 odds % | v2 meccs | megjegyzés");
             let (mut total, mut matched) = (0i64, 0i64);
             for (name, country, year, matches, with_result, with_odds) in &v1_rows {
                 let key = (
@@ -247,9 +253,7 @@ pub async fn run(pool: &PgPool, store: &ObjectStore, action: BackfillAction) -> 
             apply,
         } => {
             if source != "footballdata" {
-                anyhow::bail!(
-                    "a backfill-tervezés egyelőre csak a footballdata forrást támogatja"
-                );
+                anyhow::bail!("a backfill-tervezés egyelőre csak a footballdata forrást támogatja");
             }
             if new_leagues {
                 let mut new_jobs = 0usize;

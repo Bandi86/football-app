@@ -10,7 +10,11 @@
 # 2026-12-16-ig egyik sem volt cronban (csak a kezi backfill-day.sh hivta),
 # ezert a napi automata ut 2026-12-03 ota nem toltotte oket.
 #
-# Hasznalat: scripts/v2-imports.sh [YYYY-MM-DD ...]   (alap: ma es tegnap)
+# Kimenet: CSENDEs, kivéve ha (a) valami hiba történt, vagy (b) a mai/tegnapi
+# napra MOST töltődött be új sor (tehát nem no-op). Igy az óránkénti cron
+# nem spam-el, de az uj adat megjelenik.
+#
+# Használat: scripts/v2-imports.sh [YYYY-MM-DD ...]   (alap: ma es tegnap)
 set -uo pipefail
 
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
@@ -21,9 +25,12 @@ set -a
 set +a
 : "${DATABASE_URL:?DATABASE_URL hianyzik a .env-bol}"
 
+# A TELEPITETT binaris az elsodleges (a cron is azt futtatja); a debug csak
+# ha a telepített nincs meg. 2026-12-16: a debug build ~30 perccel frissebb
+# volt, a cron meg a regi telepítettet hasznalta -> a fix nem hatott.
 CTL=""
-for c in "$ROOT/rust/target/debug/footballctl" \
-         "$HOME/Library/Application Support/FootballAppV2/agent/bin/footballctl"; do
+for c in "$HOME/Library/Application Support/FootballAppV2/agent/bin/footballctl" \
+         "$ROOT/rust/target/debug/footballctl"; do
   if [[ -x "$c" ]]; then CTL="$c"; break; fi
 done
 [[ -n "$CTL" ]] || CTL="$(command -v footballctl || true)"
@@ -31,25 +38,37 @@ done
 
 LOG="$HOME/Library/Logs/FootballAppV2/v2-imports.log"
 mkdir -p "$(dirname "$LOG")"
-log() { printf '[%s] %s\n' "$(date '+%F %H:%M:%S')" "$*" | tee -a "$LOG"; }
+log() { printf '[%s] %s\n' "$(date '+%F %H:%M:%S')" "$*" >> "$LOG"; }
 
 if [[ $# -eq 0 ]]; then
   set -- "$(date +%F)" "$(date -v-1d +%F 2>/dev/null || date -d 'yesterday' +%F)"
 fi
 
+counts() {
+  psql "$DATABASE_URL" -X -q -tA -c "
+    SELECT (SELECT count(*) FROM fact.match_insight i JOIN core.match m ON m.id=i.match_id WHERE m.kickoff_at::date='$1')
+        || '|' || (SELECT count(*) FROM fact.match_player_stats p JOIN core.match m ON m.id=p.match_id WHERE m.kickoff_at::date='$1')"
+}
+
 rc=0
+events=""
 for DATE in "$@"; do
+  before="$(counts "$DATE" 2>/dev/null || echo '0|0')"
   log "import $DATE"
-  "$CTL" match-insight-import --from "$DATE" --to "$DATE" --apply >>"$LOG" 2>&1 \
-    || { log "  ! match-insight-import hiba ($DATE)"; rc=1; }
-  "$CTL" player-import --from "$DATE" --to "$DATE" --apply >>"$LOG" 2>&1 \
-    || { log "  ! player-import hiba ($DATE)"; rc=1; }
+  out_i="$("$CTL" match-insight-import --from "$DATE" --to "$DATE" --apply 2>&1)" \
+    || { log "  ! match-insight-import hiba ($DATE): $out_i"; events+="HIBA: match-insight-import ($DATE)"$'\n'; rc=1; }
+  log "  $out_i"
+  out_p="$("$CTL" player-import --from "$DATE" --to "$DATE" --apply 2>&1)" \
+    || { log "  ! player-import hiba ($DATE): $out_p"; events+="HIBA: player-import ($DATE)"$'\n'; rc=1; }
+  log "  $out_p"
+  after="$(counts "$DATE" 2>/dev/null || echo '0|0')"
+  if [[ "$before" != "$after" ]]; then
+    events+="uj sor $DATE: insight+player $before -> $after"$'\n'
+  fi
 done
 
-# Kapu: a friss napnak legyen legalabb valamennyi insight/lineup/player sor,
-# ha a nap le van zarva es van finished meccs. Ha nem, jelez.
-log "gate"
-if ! psql "$DATABASE_URL" -X -q -tA -v ON_ERROR_STOP=1 >/dev/null <<'SQL'
+# Kapu: a tegnapi lezart napnak legyen insight/lineup/player sora.
+gate_out="$(psql "$DATABASE_URL" -X -q -tA -v ON_ERROR_STOP=1 2>&1 <<'SQL'
 DO $$
 DECLARE
   d date := current_date - 1;
@@ -64,14 +83,19 @@ BEGIN
    WHERE m.kickoff_at::date = d;
   SELECT count(*) INTO pst FROM fact.match_player_stats p JOIN core.match m ON m.id=p.match_id
    WHERE m.kickoff_at::date = d;
-  RAISE NOTICE 'gate % : finished=% insight=% lineup=% player_stats=%', d, fin, ins, lu, pst;
   IF ins = 0 THEN RAISE WARNING 'nincs match_insight sor a napra: %', d; END IF;
   IF lu = 0 THEN RAISE WARNING 'nincs match_lineups sor a napra: %', d; END IF;
   IF pst = 0 THEN RAISE WARNING 'nincs match_player_stats sor a napra: %', d; END IF;
 END $$;
 SQL
-then
-  log "  ! gate SQL hiba"; rc=1
+)"
+rc_gate=$?
+if [[ $rc_gate -ne 0 ]]; then
+  log "  ! gate SQL hiba: $gate_out"
+  events+="HIBA: gate SQL"$'\n'
+  rc=1
 fi
+printf '%s' "$gate_out" | grep -q "WARNING" && { log "  $gate_out"; rc=0; }
 log "kesz (rc=$rc)"
+printf '%s' "$events"
 exit "$rc"
