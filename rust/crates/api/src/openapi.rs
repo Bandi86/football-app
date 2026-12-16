@@ -61,6 +61,7 @@ use crate::error::ApiError;
         crate::routes::competition::competition_seasons,
         crate::routes::team::teams,
         crate::routes::team::team_detail,
+        crate::routes::team_metrics::team_metrics,
         crate::routes::player::player_detail,
         crate::routes::match_micro::match_lineups,
         crate::routes::match_micro::match_player_stats,
@@ -147,6 +148,10 @@ use crate::error::ApiError;
         football_storage::repositories::team::TeamListRow,
         football_storage::repositories::team::TeamDetailRow,
         football_storage::repositories::team::TeamPlayerRow,
+        football_storage::repositories::team_metrics::TeamMetricsResponse,
+        football_storage::repositories::team_metrics::TeamMetricRow,
+        football_storage::repositories::team_metrics::MetricHighlight,
+        football_storage::repositories::team_metrics::MetricCorrelation,
         football_storage::repositories::match_detail::MatchDetailRow,
         football_storage::repositories::match_link::MatchLinkRow,
         football_storage::repositories::match_micro::LineupRow,
@@ -228,7 +233,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 44, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 45, "dokumentált útvonalak: {paths:?}");
         assert!(paths.contains_key("/v1/match/{id}/analysis"));
         assert!(paths.contains_key("/v1/day/{date}/summary"));
         for (path, item) in paths {

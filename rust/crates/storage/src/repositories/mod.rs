@@ -33,6 +33,7 @@ pub mod referee_merge;
 pub mod round_labels;
 pub mod search;
 pub mod team;
+pub mod team_metrics;
 pub mod trust;
 pub mod verification;
 pub mod weather;

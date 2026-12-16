@@ -18,6 +18,7 @@ struct TeamSheet: View {
     var onOpenMatch: ((UUID) -> Void)? = nil
     var onOpenPlayer: ((UUID) -> Void)? = nil
     @State private var model = TeamDetailModel()
+    @State private var metricsModel = TeamMetricsModel()
     @State private var selectedMatch: SelectedMatch?
     @State private var selectedPlayer: SelectedPlayer?
     @State private var showLogoImporter = false
@@ -51,7 +52,10 @@ struct TeamSheet: View {
                 .background(AppTheme.background)
             }
         }
-        .task(id: teamId) { await model.load(id: teamId) }
+        .task(id: teamId) {
+            await model.load(id: teamId)
+            await metricsModel.load(teamId: teamId)
+        }
         .sheet(item: $selectedMatch) { item in
             MatchDetailSheet(matchId: item.id)
         }
@@ -119,6 +123,11 @@ struct TeamSheet: View {
                 }
                 .padding(AppTheme.Spacing.l)
                 .accessibilityIdentifier("team.detail.extras")
+                Rectangle().fill(AppTheme.hairline).frame(height: 1)
+            }
+            if let metrics = metricsModel.data {
+                TeamMetricsCard(data: metrics)
+                    .padding(AppTheme.Spacing.l)
                 Rectangle().fill(AppTheme.hairline).frame(height: 1)
             }
             if let players = detail.players, !players.isEmpty {

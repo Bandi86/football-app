@@ -292,7 +292,7 @@ async fn openapi_json_is_served_without_token() {
     assert_eq!(response.status(), StatusCode::OK);
     let body = response.into_body().collect().await.unwrap().to_bytes();
     let doc: Value = serde_json::from_slice(&body).expect("a válasz JSON");
-    assert_eq!(doc["paths"].as_object().unwrap().len(), 44);
+    assert_eq!(doc["paths"].as_object().unwrap().len(), 45);
     assert!(doc["paths"].get("/v1/match/{id}/analysis").is_some());
     assert!(doc["paths"].get("/v1/day/{date}/summary").is_some());
     assert!(

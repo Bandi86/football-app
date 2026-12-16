@@ -25,6 +25,7 @@ pub mod player;
 pub mod search;
 pub mod summary;
 pub mod team;
+pub mod team_metrics;
 pub mod verification;
 pub mod weather;
 

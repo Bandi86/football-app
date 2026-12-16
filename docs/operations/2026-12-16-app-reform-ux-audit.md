@@ -121,3 +121,21 @@ A teljes ablakos részletező a nagyobb felületet kihasználva widget-rácsot k
   darabszámmal és intenzitással.
 - A Lövések szekció három kártyás adaptív rácsban jeleníti meg a lövésképet,
   az xG-idővonalat és a hőtérképet.
+
+## Frissítés — csapat advanced metrikák (2026-12-16)
+
+- Új backend végpont: GET /v1/team/{id}/metrics (opcionális competition_id):
+  a legutóbbi befejezett verseny/szezon alapján számol csapat- és
+  ligaátlagokat a fact.match_stats és core.match_result adataiból.
+- Kategóriák: Támadás (gól, xG, lövés, kaput talált, konverzió), Védelem
+  (kapott gól, kapott xG, kapott lövés/kaput talált, kapott gól nélküli
+  meccsek), Kapus (becsült védés és védési arány a kaput talált lövésekből),
+  Középpálya/fegyelem (szögletek, szabálytalanságok, lapok), Eredmény (pont,
+  győzelmi arány, BTTS%, O2.5%).
+- Minden metrikánál: csapatátlag, ligaátlag, eltérés % és irány (magas/alacsony),
+  valamint top erősségek és gyengeségek; összefüggés-mutatók (több lövés /
+  kaput talált / xG / szöglet / lap mint az ellenfél -> győzelmi arány és
+  pont/meccs az összesített arányhoz képest).
+- A TeamSheet (csapat-adatlap, a meccs-részletezőből is elérhető) új
+  „Advanced metrikák” kártyát kapott; birtoklás hiányában ezt a UI is
+  kimondja, nem talál ki értéket.
