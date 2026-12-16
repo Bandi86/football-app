@@ -388,3 +388,44 @@ hibájával negatívan korrelál. A további javítás csak ÚJ BEMENETTEL lehet
   - forma/tabella: az ellenfél-korrekció részben absorbálja
 Ami marad: a piaccal szembeni edge-keresés más úton (pl. árválasztás,
 in-play), nem a pre-match modell finomhangolása.
+
+### 12. 2026-12-16 — AZ xG ELTŰNÉSÉNEK GYÖKÉR-OKA (két hiba)
+
+A user jelezte: „hogy lehet 0 az adat? a research működik, a JSON-ok
+bekerülnek az adatbázisba". A vizsgálat két külön hibát talált.
+
+**1. A FotMob 403 (külső):** 2026-12-09 óta a www.fotmob.com Cloudflare
+Turnstile-t ad (`{"code":"TURNSTILE_SILENT"}`), API-ra és a HTML-re is.
+Még a valódi böngésző (obscura) is 403-at kap. A FotMob az xG EGYETLEN
+forrása — az ESPN boxscore NEM tartalmaz xG-t. Ezért az xG 2026-11-30
+után 0. Ez külső, nem kódhiba (a research pipeline helyesen írja ki a
+`source_unavailable` + `http_status: 403` jelzést 219 napja).
+
+**2. A mi hibánk: az ESPN-formájú team_statistics ELDOBVA.**
+A FotMob elvesztése után csak az ESPN megy, aminek a team_statistics
+formája MÁS:
+  `{"home":[{name,label,displayValue}],"away":[...]}`
+míg a `DetailDoc.team_statistics` csak a FotMob-os
+  `{"groups":[{items:[{key,title,home,away}]}]}`
+formát ismerte. Az ESPN-nél a `groups` üres lett -> `stats_observation`
+None -> **2026-12-01 óta egyetlen match_stats observation sem készült**.
+Vagyis nem csak az xG, hanem a lövések/szögletek is eltűntek a v2-ből.
+
+**Javítás (df42e21):**
+- `TeamStatistics` kapott `home`/`away: Vec<EspnStat>` mezőket;
+- `team_stats_from_espn()`: totalShots, shotsOnTarget, wonCorners,
+  yellowCards, redCards, foulsCommitted, expectedGoals (ha az ESPN adja);
+- `int_text()`: az ESPN `displayValue` szöveges szám (`"23"`);
+- `stats_observation`: ha `groups` üres, de `home`/`away` nem -> ESPN-út;
+- 2 új teszt (ESPN-format és FotMob-groups regresszió).
+
+**Eredmény:** a 14 hiányzó decemberi napra (12-01..12-15) visszatöltve:
+`fact.match_stats` 12-01..12-15 = 1006 sor (970 shot-tal), előtte 0 a
+12-03..12-15 sávban. A teljes decemberi hónap: 1006 sor / 970 shot.
+Az xG továbbra is 0 (a FotMob a külső forrás).
+
+**Hátra (nem javított):**
+- A FotMob API/HTML blokkolt (Turnstile) — nincs kód-szintű megkerülő;
+  a meccsoldal `__NEXT_DATA__` is üres statisztikát ad (csak élőben tölti).
+- Az ESPN xG-je nincs a boxscore-ban — ha kell, más forrás (pl. Understat
+  — de az üres héj, SofaScore 403, FBref 403; lásd FORRASOK-KATALOGUS).
