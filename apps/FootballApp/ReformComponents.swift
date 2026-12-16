@@ -391,3 +391,40 @@ struct ReformDayOverviewStrip: View {
         .accessibilityIdentifier("day.overview.kpi.\(id)")
     }
 }
+
+/// Összefüggések-kártya: Elo, tabellahely, forma-pontok, gól/xG-átlag és H2H
+/// összesítő a meccs-elemzés adataiból (4/2 szelet).
+struct ReformContextFactsCard: View {
+    let analysis: MatchAnalysisResponseDTO
+
+    var body: some View {
+        let facts = AnalysisContextBuilder.facts(from: analysis)
+        if !facts.isEmpty {
+            DetailSectionCard(title: "Összefüggések", symbol: "link",
+                              accessibilityID: "match.detail.block.context") {
+                VStack(alignment: .leading, spacing: 9) {
+                    ForEach(facts) { fact in
+                        HStack(alignment: .top, spacing: 10) {
+                            Image(systemName: fact.kind.symbol)
+                                .font(.system(size: 11, weight: .semibold))
+                                .foregroundStyle(AppTheme.accent)
+                                .frame(width: 16)
+                            VStack(alignment: .leading, spacing: 1) {
+                                Text(fact.title)
+                                    .font(.appLabel(9))
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                Text(fact.detail)
+                                    .font(.appText(12, weight: .medium))
+                                    .foregroundStyle(AppTheme.primaryText)
+                            }
+                            Spacer(minLength: 0)
+                        }
+                        .accessibilityElement(children: .ignore)
+                        .accessibilityLabel("\(fact.title): \(fact.detail)")
+                        .accessibilityIdentifier("match.context.\(fact.kind.rawValue)")
+                    }
+                }
+            }
+        }
+    }
+}

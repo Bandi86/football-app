@@ -414,3 +414,12 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
   - a Core szekció-tesztek frissítve (10 szekció, új sorrend);
   - Swift Core 208 teszt / 35 suite zöld, `FootballAppTests` 136/136 zöld,
     `xcodebuild` EXIT 0.
+- [x] **4/2 szelet — Összefüggések kártya az Elemzés szekcióban (2026-12-16)**:
+  - `AnalysisContextFacts.swift`: a meccs-elemzés adataiból determinisztikus
+    összefüggések — Elo-különbség, tabellahelyzet, forma-pontok (W=3/D=1),
+    gólátlag a formában, xG-átlag a formában, H2H-összesítő (meccsszám,
+    gólok, BTTS%, O2.5%); hiányzó adatnál az adott sor kimarad;
+  - UI: `ReformContextFactsCard` az Elemzés szekcióban (`match.context.*`
+    AX-azonosítókkal);
+  - Core 208 teszt / 35 suite zöld, `FootballAppTests` 136/136 zöld,
+    `xcodebuild` EXIT 0.

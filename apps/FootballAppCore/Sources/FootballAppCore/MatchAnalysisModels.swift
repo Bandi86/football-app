@@ -242,6 +242,18 @@ public enum AnalysisDisplay {
         value.map { percent($0) } ?? "—"
     }
 
+    public static func decimal(_ value: Double, fractionDigits: Int = 2) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "hu_HU")
+        formatter.minimumFractionDigits = fractionDigits
+        formatter.maximumFractionDigits = fractionDigits
+        return formatter.string(from: NSNumber(value: value)) ?? String(format: "%.2f", value)
+    }
+
+    public static func optionalDecimal(_ value: Double?, fractionDigits: Int = 2) -> String {
+        value.map { decimal($0, fractionDigits: fractionDigits) } ?? "—"
+    }
+
     public static func odds(_ value: Double) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "hu_HU")

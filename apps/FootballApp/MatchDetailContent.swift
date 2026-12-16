@@ -396,6 +396,7 @@ struct MatchDetailContent: View {
         if let analysis {
             ReformAnalysisPanel(analysis: analysis)
                 .accessibilityIdentifier("\(accessibilityPrefix).block.analysis")
+            ReformContextFactsCard(analysis: analysis)
             if !analysis.form.home.isEmpty || !analysis.form.away.isEmpty {
                 DetailSectionCard(title: "Forma", symbol: "circle.grid.3x3",
                                   accessibilityID: "\(accessibilityPrefix).block.form") {
