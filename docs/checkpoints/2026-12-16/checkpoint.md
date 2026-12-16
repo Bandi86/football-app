@@ -59,7 +59,8 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
 ## 5. Záró mérés
 
 - Meccsszám: 1 236 314 → **1 236 301** (a 13 összeolvasztott duplikátummal).
-- Publish gate: 696 203 `verified_publish`, 537 253 `provisional_publish`, 2 845 `withheld`.
+- Publish gate (a Kuwait-szelet után): 696 194 `verified_publish`, 537 250
+  `provisional_publish`, 2 857 `withheld`.
 - FOREIGN-blokkolt withheld: 82 → **2** (a 20 csapat országkódja és a cross-border
   allowlist után). A maradó 2 a C csoport rossz csapat-hivatkozása.
 - `footballctl integrity`: **verdict: OK — de ADATHIÁNY** (kemény hiba nincs).
@@ -103,10 +104,17 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
 
 ## 7. Nyitva maradt / következő döntési pont
 
-- C csoport 4 meccse forrás-ellenőrzést igényel (nem ország-hiba, hanem rossz
-  csapat-hivatkozás): `Liga AUF` 2026-07-19 Cerro Porteño (PY) – Santander (ES),
-  `Primera B` [CO] 2026-07-24 Tigres UANL (MX) – Leones Negros (MX). A v1-import
-  maga kötötte be ezeket, ezért a javítás forrás-egyeztetés + relink, addig withheld.
+- C csoport 2 meccse forrás-ellenőrzést igényel (nem ország-hiba, hanem rossz
+  verseny- és csapat-hivatkozás). A v1-import mindkettőnél egyedüli forrás:
+  - `Liga AUF` [UY] 2026-07-19, Cerro Porteño (PY) – Racing de Santander (ES), 1-0.
+    Webes ellenőrzés (2026-12-16): létezik `Racing – Cerro` **barátságos** meccs
+    (365scores, racingdealma.com.ar), azaz a verseny valószínűleg nem Liga AUF,
+    és az ellenfél inkább Racing Club (AR), nem Racing de Santander (ES).
+  - `Primera B` [CO] 2026-07-24, Tigres UANL (MX) – Leones Negros (MX), 0-1:
+    mexikói csapatpár kolumbiai bajnokság alatt — a verseny vagy a csapatok
+    hivatkozása hibás.
+  Egyik sem javítható kitalálás nélkül: külön forrás-egyeztetés + verseny/relink
+  döntés kell, addig withheld.
 - A 2026-12-14-i B1 audit maradék amerikai kupa-klubjai (~30 entitás) nem blokkolnak,
   de országkódjuk hibás; külön, alacsonyabb prioritású szelet.
 - `dedupe fixtures --from 2026-07-01 --to 2026-12-31` dry-run: 691 csoport,
