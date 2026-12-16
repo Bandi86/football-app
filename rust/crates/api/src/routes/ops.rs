@@ -65,20 +65,21 @@ pub async fn status(
 ) -> Result<Json<OpsStatus>, AppError> {
     authorize(&headers, Scope::Ops, &state.read_token, &state.ops_token)?;
 
-    let counts = football_storage::repositories::worker::worker_status_counts(&state.pool)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, "ops status számlálók");
-            AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
-        })?;
     let today = Utc::now().date_naive();
-    let source_rows =
-        football_storage::repositories::worker::list_source_statuses(&state.pool, today)
-            .await
-            .map_err(|e| {
-                tracing::error!(error=%e, "ops status forrás-státuszok");
-                AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
-            })?;
+    // A három független olvasás párhuzamosan fut (a pool 16 kapcsolat).
+    let (counts, source_rows, integrity) = tokio::join!(
+        football_storage::repositories::worker::worker_status_counts(&state.pool),
+        football_storage::repositories::worker::list_source_statuses(&state.pool, today),
+        football_storage::repositories::integrity::report_fast(&state.pool, None, None),
+    );
+    let counts = counts.map_err(|e| {
+        tracing::error!(error=%e, "ops status számlálók");
+        AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
+    })?;
+    let source_rows = source_rows.map_err(|e| {
+        tracing::error!(error=%e, "ops status forrás-státuszok");
+        AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
+    })?;
     let sources = source_rows
         .into_iter()
         .map(|row| OpsSource {
@@ -90,13 +91,10 @@ pub async fn status(
             breaker_state: row.breaker_state,
         })
         .collect();
-
-    let integrity = football_storage::repositories::integrity::report_fast(&state.pool, None, None)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, "ops status integritás");
-            AppError::internal("Az integritás-riport lekérdezése sikertelen.")
-        })?;
+    let integrity = integrity.map_err(|e| {
+        tracing::error!(error=%e, "ops status integritás");
+        AppError::internal("Az integritás-riport lekérdezése sikertelen.")
+    })?;
 
     Ok(Json(OpsStatus {
         pending_jobs: counts.jobs_pending,

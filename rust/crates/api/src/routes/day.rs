@@ -123,53 +123,42 @@ pub async fn day(
     let date = NaiveDate::parse_from_str(&date, "%Y-%m-%d")
         .map_err(|_| AppError::bad_request("A dátum formátuma YYYY-MM-DD legyen."))?;
 
-    let rows = fetch_day(
-        &state.pool,
-        &DayFilter {
-            date,
-            timezone: "Europe/Budapest".into(),
-            include_all: query.include.as_deref() == Some("all"),
-            competition_id: None,
-            window_days: 0,
-            team_id: None,
-        },
-    )
-    .await
-    .map_err(|e| {
+    let filter = DayFilter {
+        date,
+        timezone: "Europe/Budapest".into(),
+        include_all: query.include.as_deref() == Some("all"),
+        competition_id: None,
+        window_days: 0,
+        team_id: None,
+    };
+    let gaps_filter = DayFilter {
+        include_all: false,
+        ..filter.clone()
+    };
+    // A négy független olvasás párhuzamosan fut (a pool 16 kapcsolat), így a
+    // válaszidő nem a négy lekérdezés összege.
+    let (rows, gaps, refreshed_at, next_refresh_at) = tokio::join!(
+        fetch_day(&state.pool, &filter),
+        football_storage::repositories::day::fetch_day_gaps(&state.pool, &gaps_filter),
+        fetch_day_refreshed_at(&state.pool, date),
+        football_storage::repositories::day::next_research_refresh_at(
+            &state.pool,
+            chrono::Utc::now(),
+        ),
+    );
+    let rows = rows.map_err(|e| {
         tracing::error!(error=%e, "napi lista lekérdezés");
         AppError::internal("A napi lista lekérdezése sikertelen.")
     })?;
-
-    let gaps = football_storage::repositories::day::fetch_day_gaps(
-        &state.pool,
-        &DayFilter {
-            date,
-            timezone: "Europe/Budapest".into(),
-            include_all: false,
-            competition_id: None,
-            window_days: 0,
-            team_id: None,
-        },
-    )
-    .await
-    .map_err(|e| {
+    let gaps = gaps.map_err(|e| {
         tracing::error!(error=%e, "napi hiány-mutatók lekérdezése");
         AppError::internal("A napi hiány-mutatók lekérdezése sikertelen.")
     })?;
-
-    let refreshed_at = fetch_day_refreshed_at(&state.pool, date)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, "napi frissítés-idő lekérdezés");
-            AppError::internal("A napi frissítés-idő lekérdezése sikertelen.")
-        })?;
-
-    let next_refresh_at = football_storage::repositories::day::next_research_refresh_at(
-        &state.pool,
-        chrono::Utc::now(),
-    )
-    .await
-    .unwrap_or_else(|e| {
+    let refreshed_at = refreshed_at.map_err(|e| {
+        tracing::error!(error=%e, "napi frissítés-idő lekérdezés");
+        AppError::internal("A napi frissítés-idő lekérdezése sikertelen.")
+    })?;
+    let next_refresh_at = next_refresh_at.unwrap_or_else(|e| {
         tracing::warn!(error=%e, "következő refresh számítása, 360 perces fallback");
         football_storage::repositories::day::next_slot_after(chrono::Utc::now(), 360)
     });

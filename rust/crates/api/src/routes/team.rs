@@ -118,37 +118,36 @@ pub async fn team_detail(
     let date = query.date.unwrap_or_else(crate::routes::today_budapest);
     let window = query.window.unwrap_or(30).clamp(0, MAX_WINDOW);
 
-    let detail = fetch_team_detail(&state.pool, team_id, date, TIMEZONE, window)
-        .await
+    let now = Utc::now();
+    let filter = DayFilter {
+        date,
+        timezone: TIMEZONE.into(),
+        include_all: false,
+        competition_id: None,
+        window_days: window,
+        team_id: Some(team_id),
+    };
+    // Az öt független olvasás párhuzamosan fut; a részletek 404/500 hibáját
+    // a join után ellenőrizzük, a nem kritikus blokkok üres fallbackot kapnak.
+    let (detail, matches, form, next, players) = tokio::join!(
+        fetch_team_detail(&state.pool, team_id, date, TIMEZONE, window),
+        fetch_day(&state.pool, &filter),
+        fetch_team_form(&state.pool, team_id, now, 5),
+        fetch_team_next(&state.pool, team_id, now, 3),
+        fetch_team_players(&state.pool, team_id),
+    );
+    let detail = detail
         .map_err(|e| {
             tracing::error!(error=%e, "csapat-adatlap lekérdezés");
             AppError::internal("A csapat adatlapjának lekérdezése sikertelen.")
         })?
         .ok_or_else(|| AppError::not_found("A csapat nem található."))?;
-    let matches = fetch_day(
-        &state.pool,
-        &DayFilter {
-            date,
-            timezone: TIMEZONE.into(),
-            include_all: false,
-            competition_id: None,
-            window_days: window,
-            team_id: Some(team_id),
-        },
-    )
-    .await
-    .map_err(|e| {
+    let matches = matches.map_err(|e| {
         tracing::error!(error=%e, "csapat-meccsek lekérdezés");
         AppError::internal("A csapat meccseinek lekérdezése sikertelen.")
     })?;
-
-    // A forma és a következő meccsek nem kritikusak: ha bármelyik lekérdezés
-    // elhasal, a csapat-adatlap a többivel együtt akkor is megjelenik.
-    let now = Utc::now();
-    let (form, next) = tokio::join!(
-        fetch_team_form(&state.pool, team_id, now, 5),
-        fetch_team_next(&state.pool, team_id, now, 3),
-    );
+    // A forma, a következő meccsek és a keret nem kritikusak: ha bármelyik
+    // lekérdezés elhasal, a csapat-adatlap a többivel együtt akkor is megjelenik.
     let form = form.unwrap_or_else(|e| {
         tracing::warn!(error=%e, "csapat forma lekérdezés");
         Vec::new()
@@ -157,13 +156,10 @@ pub async fn team_detail(
         tracing::warn!(error=%e, "csapat következő meccsek lekérdezés");
         Vec::new()
     });
-
-    let players = fetch_team_players(&state.pool, team_id)
-        .await
-        .unwrap_or_else(|e| {
-            tracing::warn!(error=%e, "csapat keret lekérdezés");
-            Vec::new()
-        });
+    let players = players.unwrap_or_else(|e| {
+        tracing::warn!(error=%e, "csapat keret lekérdezés");
+        Vec::new()
+    });
 
     Ok(Json(TeamDetailResponse {
         detail,

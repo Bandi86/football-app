@@ -102,12 +102,21 @@ Elvégzett szeletek:
       EXIT 0; `bash -n scripts/research-sync.sh` EXIT 0;
       `cargo test -p football-ingest --test research --test research_materialize -- --test-threads=1`
       EXIT 0 (15 + 5 teszt).
-## 5. Backend átnézése — TERVEZÉS
+## 5. Backend átnézése — KÉSZ (audit + gyorsítás)
 
-- [ ] 5a: crate-enkénti audit (domain, storage, ingest, identity, verification,
-      api, worker, prediction, kittybot, ai) és hibakezelés.
-- [ ] 5b: javítás, bővítés, gyorsítás, teljes Rust kapu.
-
+- [x] 5a: crate-enkénti audit: `docs/operations/2026-12-16-backend-audit.md`.
+      Minden üzleti API-handler `authorize`-olt (kivétel a publikus health és
+      openapi); SQL paraméterezett, nincs kérésfeldolgozási `unwrap/expect`.
+- [x] 5b: `GET /v1/day/{date}`, `/v1/team/{id}`, `/v1/competition/{id}`,
+      `/v1/player/{id}`, `/v1/ops/status` — a független olvasások
+      `tokio::join!`-nal párhuzamosan futnak, válasz/hibakezelés változatlan.
+- [x] 5c: a korábbi 3a/3b gyorsítások (teams 3,9 s → 83 ms; ops N+1)
+      bekerültek a backend audit dokumentumba.
+- [x] Ellenőrzés: `cargo clippy --workspace --all-targets -- -D warnings`
+      EXIT 0; `cargo test --workspace -- --test-threads=1` EXIT 0;
+      `cargo test -p football-api -- --test-threads=1` EXIT 0.
+- [ ] Szándékosan nyitva: `integrity::report_fast` további gyorsítása
+      (migráció/szemantikai döntés), illetve a research stale sorok tisztítása.
 ## 6. Felkészülés a teljes app-reformra — TERVEZÉS
 
 - [ ] 6a: tiszta új branch a `main`-ről, kiinduló állapot rögzítése.

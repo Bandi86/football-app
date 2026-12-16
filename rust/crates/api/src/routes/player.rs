@@ -66,38 +66,36 @@ pub async fn player_detail(
         return Err(AppError::bad_request("A limit 1 és 200 között lehet."));
     }
     let pool = &state.pool;
-    let detail = football_storage::repositories::player::fetch_player(pool, id)
-        .await
+    // Az öt független olvasás párhuzamosan fut.
+    let (detail, spells, appearances, stats, incidents) = tokio::join!(
+        football_storage::repositories::player::fetch_player(pool, id),
+        football_storage::repositories::player::fetch_spells(pool, id, query.limit),
+        football_storage::repositories::player::fetch_appearances(pool, id, query.limit),
+        football_storage::repositories::player::fetch_stats(pool, id, query.limit),
+        football_storage::repositories::player::fetch_incidents(pool, id, query.limit),
+    );
+    let detail = detail
         .map_err(|err| {
             tracing::error!(error = %err, "játékos lekérése");
             AppError::internal("A játékos lekérése nem sikerült.")
         })?
         .ok_or_else(|| AppError::not_found("Nincs ilyen játékos."))?;
-    let spells = football_storage::repositories::player::fetch_spells(pool, id, query.limit)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "játékos tagságok");
-            AppError::internal("A csapattagságok lekérése nem sikerült.")
-        })?;
-    let appearances =
-        football_storage::repositories::player::fetch_appearances(pool, id, query.limit)
-            .await
-            .map_err(|err| {
-                tracing::error!(error = %err, "játékos fellépések");
-                AppError::internal("A fellépések lekérése nem sikerült.")
-            })?;
-    let stats = football_storage::repositories::player::fetch_stats(pool, id, query.limit)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "játékos statisztika");
-            AppError::internal("A statisztika lekérése nem sikerült.")
-        })?;
-    let incidents = football_storage::repositories::player::fetch_incidents(pool, id, query.limit)
-        .await
-        .map_err(|err| {
-            tracing::error!(error = %err, "játékos események");
-            AppError::internal("Az események lekérése nem sikerült.")
-        })?;
+    let spells = spells.map_err(|err| {
+        tracing::error!(error = %err, "játékos tagságok");
+        AppError::internal("A csapattagságok lekérése nem sikerült.")
+    })?;
+    let appearances = appearances.map_err(|err| {
+        tracing::error!(error = %err, "játékos fellépések");
+        AppError::internal("A fellépések lekérése nem sikerült.")
+    })?;
+    let stats = stats.map_err(|err| {
+        tracing::error!(error = %err, "játékos statisztika");
+        AppError::internal("A statisztika lekérése nem sikerült.")
+    })?;
+    let incidents = incidents.map_err(|err| {
+        tracing::error!(error = %err, "játékos események");
+        AppError::internal("Az események lekérése nem sikerült.")
+    })?;
     Ok(Json(PlayerResponse {
         player: detail,
         spells,

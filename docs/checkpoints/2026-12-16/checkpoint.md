@@ -423,3 +423,19 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
       `cargo test -p football-ingest --test research --test research_materialize`
       EXIT 0 (15 + 5 teszt).
 - Következő döntési pont: 5. feladat (teljes backend átnézése).
+
+## 12. Rendezési kör — 5. szelet: Backend audit és gyorsítás (2026-12-16)
+
+- [x] `docs/operations/2026-12-16-backend-audit.md`: crate-enkénti audit,
+      auth-lefedettség (minden üzleti handler `authorize`-olt; health/openapi
+      publikus), SQL-paraméterezés, production `unwrap/expect` = 0 kérésúton.
+- [x] API párhuzamosítás `tokio::join!`-nal: `/v1/day/{date}`,
+      `/v1/team/{id}`, `/v1/competition/{id}`, `/v1/player/{id}`,
+      `/v1/ops/status` — a független olvasások együtt futnak.
+- [x] Teljes Rust kapu újrafuttatva: `cargo fmt --all --check` EXIT 0,
+      `cargo clippy --workspace --all-targets -- -D warnings` EXIT 0,
+      `cargo test --workspace -- --test-threads=1` EXIT 0 (139 bináris,
+      934 sikeres teszt, 0 bukás). Egy korábbi futásban a `worker_loop`
+      időzítés-érzékeny tesztje egyszer elbukott; izoláltan és teljes
+      futásban zöld (flake).
+- Következő döntési pont: 6. feladat (új reform-ág előkészítése).

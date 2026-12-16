@@ -102,48 +102,44 @@ pub async fn competition_detail(
         .map_err(|_| AppError::bad_request("Érvénytelen verseny-azonosító."))?;
     let window = query.window.unwrap_or(7).clamp(0, MAX_WINDOW);
 
-    let detail =
-        fetch_competition_detail(&state.pool, competition_id, query.date, TIMEZONE, window)
-            .await
-            .map_err(|e| {
-                tracing::error!(error=%e, "verseny-adatlap lekérdezés");
-                AppError::internal("A verseny adatlapjának lekérdezése sikertelen.")
-            })?
-            .ok_or_else(|| AppError::not_found("A verseny nem található."))?;
-    let matches = fetch_day(
-        &state.pool,
-        &DayFilter {
-            date: query.date,
-            timezone: TIMEZONE.into(),
-            include_all: false,
-            competition_id: Some(competition_id),
-            window_days: window,
-            team_id: None,
-        },
-    )
-    .await
-    .map_err(|e| {
+    let filter = DayFilter {
+        date: query.date,
+        timezone: TIMEZONE.into(),
+        include_all: false,
+        competition_id: Some(competition_id),
+        window_days: window,
+        team_id: None,
+    };
+    // A verseny öt független olvasása párhuzamosan fut.
+    let (detail, matches, standings, teams, players) = tokio::join!(
+        fetch_competition_detail(&state.pool, competition_id, query.date, TIMEZONE, window),
+        fetch_day(&state.pool, &filter),
+        fetch_competition_standings(&state.pool, competition_id),
+        fetch_competition_teams(&state.pool, competition_id, query.date, TIMEZONE, window),
+        fetch_competition_players(&state.pool, competition_id, 20),
+    );
+    let detail = detail
+        .map_err(|e| {
+            tracing::error!(error=%e, "verseny-adatlap lekérdezés");
+            AppError::internal("A verseny adatlapjának lekérdezése sikertelen.")
+        })?
+        .ok_or_else(|| AppError::not_found("A verseny nem található."))?;
+    let matches = matches.map_err(|e| {
         tracing::error!(error=%e, "verseny-meccsek lekérdezés");
         AppError::internal("A verseny meccseinek lekérdezése sikertelen.")
     })?;
-    let standings = fetch_competition_standings(&state.pool, competition_id)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, "verseny-tabella lekérdezés");
-            AppError::internal("A verseny tabellájának lekérdezése sikertelen.")
-        })?;
-    let teams = fetch_competition_teams(&state.pool, competition_id, query.date, TIMEZONE, window)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, "verseny-csapatok lekérdezés");
-            AppError::internal("A verseny csapatainak lekérdezése sikertelen.")
-        })?;
-    let players = fetch_competition_players(&state.pool, competition_id, 20)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, "verseny-játékosok lekérdezés");
-            AppError::internal("A verseny játékosadatainak lekérdezése sikertelen.")
-        })?;
+    let standings = standings.map_err(|e| {
+        tracing::error!(error=%e, "verseny-tabella lekérdezés");
+        AppError::internal("A verseny tabellájának lekérdezése sikertelen.")
+    })?;
+    let teams = teams.map_err(|e| {
+        tracing::error!(error=%e, "verseny-csapatok lekérdezés");
+        AppError::internal("A verseny csapatainak lekérdezése sikertelen.")
+    })?;
+    let players = players.map_err(|e| {
+        tracing::error!(error=%e, "verseny-játékosok lekérdezés");
+        AppError::internal("A verseny játékosadatainak lekérdezése sikertelen.")
+    })?;
 
     Ok(Json(CompetitionDetailResponse {
         detail,
