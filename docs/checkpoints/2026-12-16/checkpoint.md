@@ -64,7 +64,22 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
       NCAAM postponed → lejátszott). Maradt **2** ellentmondó eredményű pár
       (Stabæk–Lyn 2026-08-08: 4-3 vs 2-0; AmaZulu–Milford 2026-11-28:
       0-2 vs 1-0) — forrás-egyeztetés kell, addig nincs merge.
-- [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
+- [x] S25 Anyagi forrás-konfliktus (7 meccs) feloldása: mind a 7 esetben
+      ugyanaz a minta — a `v1-import` `date_only` nap-helyőrzője egy nappal
+      tért el a pontos forrásoktól (Nottingham Forest U18-nál a v1 egyetlen
+      12-07-i pillanatképe tért el a research 16 pillanatképből álló,
+      lejátszott eredményt is rögzítő láncától). Feloldás mezőszinten
+      (`kickoff_at`), a győztes mindig a `research` exact megfigyelés,
+      indoklással; minden döntés `fact.conflict` + `ops.audit_event`
+      (`conflict_resolve`) sorba került. Eredmény: `MATERIAL_SOURCE_CONFLICT`
+      **7 → 0**, reverify 5 érintett napon (12-11…12-15), 0 hiba.
+      Kapcsolódó: 6 meccs (2005–2019) `MATCH_RESULT_REQUIRED` blokkolója
+      elavult kapu-sor volt, a tárolt eredmény már megvolt — a 6 érintett nap
+      reverify-ja után ezek felszabadultak, a blokkoló **2 521 → 2 515**.
+      A maradó 2 515 mind `S317_unresolved_result` editorial hold alatt álló
+      történelmi meccs (state `finished`/`awarded`), amelyekhez **egyetlen
+      forrás-sem közöl eredményt** (a provenance-ban 0 eredmény-megfigyelés):
+      ez forrás-adathiány, nem javítható kitalált eredménnyel.- [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
       A nagy ikerpárok (Arsenal W / Arsenal (női), Köln W / Köln (női), Al Fateh FC /
