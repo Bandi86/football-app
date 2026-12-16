@@ -30,11 +30,14 @@ public struct DayOverview: Equatable, Sendable {
     public let upcoming: Int
     public let finished: Int
     public let withOdds: Int
+    public let withModel: Int
+    public let valueCandidates: Int
     public let insights: [DayInsight]
 }
 
 public enum DayOverviewBuilder {
-    public static func build(matches: [DayMatch], now: Date = Date()) -> DayOverview {
+    public static func build(matches: [DayMatch], now: Date = Date(),
+                             summaries: [UUID: DayMatchPredictionSummaryDTO] = [:]) -> DayOverview {
         let liveStatuses: Set<String> = ["live", "halftime"]
         let upcomingStatuses: Set<String> = ["scheduled", "confirmed"]
         let finishedStatuses: Set<String> = ["finished", "awarded"]
@@ -47,6 +50,15 @@ public enum DayOverviewBuilder {
         }
         let finishedCount = matches.filter { finishedStatuses.contains($0.status) }.count
         let withOdds = matches.filter { $0.hasOdds }.count
+        let withModel = matches.filter { summaries[$0.id] != nil }.count
+        let valueCandidates = matches.filter { match in
+            guard let summary = summaries[match.id] else { return false }
+            let odds = match.odds
+            let quotes = DayQuoteSet(home: odds?.home, draw: odds?.draw, away: odds?.away,
+                                     bttsYes: odds?.bttsYes, bttsNo: odds?.bttsNo,
+                                     over25: odds?.over25, under25: odds?.under25)
+            return DayValueSignalBuilder.bestSignal(model: summary, quotes: quotes) != nil
+        }.count
 
         var insights: [DayInsight] = []
         if !liveMatches.isEmpty {
@@ -105,6 +117,8 @@ public enum DayOverviewBuilder {
             upcoming: upcomingMatches.count,
             finished: finishedCount,
             withOdds: withOdds,
+            withModel: withModel,
+            valueCandidates: valueCandidates,
             insights: insights
         )
     }

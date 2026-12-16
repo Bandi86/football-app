@@ -378,3 +378,17 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
     `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0; Rust clippy zöld,
     `cargo test -p football-api --test day_summary --test openapi -- --test-threads=1`
     zöld (1/1 + 7/7).
+- [x] **3a/3 szelet — értékjelzés és érték-szűrő a Ma képernyőn (2026-12-16)**:
+  - Core `DayValueSignal.swift`: 1X2 / BTTS / O-U 2.5 modell–piac összevetés
+    normalizált implied eséllyel, edge és expected value számítás; legalább
+    3%-os küszöb, hiányzó adatnál nincs jel; `DayOverview` új KPI-k:
+    `withModel`, `valueCandidates`.
+  - UI: a napi kártyán a modell-sor alatt aranyszínű „Értékjelölt” pill
+    (`match.value.<id>`), a fejléc KPI-sávban Modell/Érték számok és
+    „Értékjelölt” gyorsszűrő chip (`day.valueOnly`), amely a listát a
+    legalább 3%-os modell-eltérésű meccsekre szűri.
+  - Tesztek: Core 208 teszt / 35 suite zöld (`DayValueSignalTests`: edge,
+    EV, hiányzó odds, küszöb alatti fair piac); `FootballAppTests` 136/136
+    zöld, `xcodebuild` EXIT 0.
+- [ ] Következő: 3a/4 (nézetváltó kompakt/kártyás, teljes szűrőpanel-átdolgozás)
+  és 4 (meccs-részletező további szekciói).

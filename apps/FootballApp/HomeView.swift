@@ -47,6 +47,8 @@ struct HomeView: View {
     @State private var favorites: Set<String> = LeagueFavorites().load()
     @State private var tab: AppTab = .day
     @State private var featuredOnly = false
+    /// Csak a modell–piac értékjelölt meccsek (az új modell-összegzésből).
+    @State private var valueOnly = false
     @State private var selected: SelectedMatch? = {
         // Valódi adatos ellenőrzési belépési pont: a futó API-ból olvas,
         // nem fixture-szerverről. Az UI-teszt a saját fixture-ét használja.
@@ -333,9 +335,9 @@ struct HomeView: View {
             )
 
             if let overview = loadedOverview {
-                ReformDayOverviewStrip(overview: overview) { id in
+                ReformDayOverviewStrip(overview: overview, onSelectMatch: { id in
                     selected = SelectedMatch(id: id)
-                }
+                }, valueOnly: $valueOnly)
             }
 
             FilterBar(filter: $filter, country: $country, division: $division,
@@ -410,7 +412,7 @@ struct HomeView: View {
 
     private var loadedOverview: DayOverview? {
         guard case .loaded(let feed) = model.state else { return nil }
-        return DayOverviewBuilder.build(matches: feed.matches)
+        return DayOverviewBuilder.build(matches: feed.matches, summaries: loadedMatchSummaries)
     }
 
     private var loadedCount: Int? {
@@ -492,11 +494,34 @@ struct HomeView: View {
         return result
     }
 
+    private func hasValueSignal(_ card: MatchCardModel) -> Bool {
+        guard let uuid = UUID(uuidString: card.id),
+              let summary = loadedMatchSummaries[uuid] else { return false }
+        let odds = card.odds
+        let quotes = DayQuoteSet(home: odds?.home, draw: odds?.draw, away: odds?.away,
+                                 bttsYes: odds?.bttsYes, bttsNo: odds?.bttsNo,
+                                 over25: odds?.over25, under25: odds?.under25)
+        return DayValueSignalBuilder.bestSignal(model: summary, quotes: quotes) != nil
+    }
+
     private func filteredLeagues(_ matches: [DayMatch]) -> [LeagueGroup] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
         return baseGroups(matches).compactMap { league -> LeagueGroup? in
             guard let filtered = league.filtering(filter) else { return nil }
-            guard !query.isEmpty else { return filtered }
+            let selectedLeague: LeagueGroup
+            if valueOnly {
+                let kept = filtered.matches.filter(hasValueSignal)
+                guard !kept.isEmpty else { return nil }
+                selectedLeague = LeagueGroup(id: filtered.id, name: filtered.name,
+                                             country: filtered.country,
+                                             countryCode: filtered.countryCode,
+                                             flag: filtered.flag, logo: filtered.logo,
+                                             tier: filtered.tier, priority: filtered.priority,
+                                             matches: kept)
+            } else {
+                selectedLeague = filtered
+            }
+            guard !query.isEmpty else { return selectedLeague }
             let needle = query.folding(options: [.diacriticInsensitive, .caseInsensitive],
                                        locale: Locale(identifier: "hu_HU"))
             func hit(_ text: String) -> Bool {
@@ -504,13 +529,13 @@ struct HomeView: View {
                              locale: Locale(identifier: "hu_HU"))
                     .contains(needle)
             }
-            if hit(filtered.name) || hit(filtered.country) { return filtered }
-            let kept = filtered.matches.filter { hit($0.home) || hit($0.away) }
+            if hit(selectedLeague.name) || hit(selectedLeague.country) { return selectedLeague }
+            let kept = selectedLeague.matches.filter { hit($0.home) || hit($0.away) }
             guard !kept.isEmpty else { return nil }
-            return LeagueGroup(id: filtered.id, name: filtered.name, country: filtered.country,
-                               countryCode: filtered.countryCode, flag: filtered.flag,
-                               logo: filtered.logo, tier: filtered.tier,
-                               priority: filtered.priority, matches: kept)
+            return LeagueGroup(id: selectedLeague.id, name: selectedLeague.name, country: selectedLeague.country,
+                               countryCode: selectedLeague.countryCode, flag: selectedLeague.flag,
+                               logo: selectedLeague.logo, tier: selectedLeague.tier,
+                               priority: selectedLeague.priority, matches: kept)
         }
     }
 

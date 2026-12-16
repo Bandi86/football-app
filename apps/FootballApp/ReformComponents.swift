@@ -269,6 +269,7 @@ struct ReformAnalysisPanel: View {
 struct ReformDayOverviewStrip: View {
     let overview: DayOverview
     let onSelectMatch: (UUID) -> Void
+    var valueOnly: Binding<Bool>? = nil
 
     var body: some View {
         VStack(alignment: .leading, spacing: 8) {
@@ -278,6 +279,25 @@ struct ReformDayOverviewStrip: View {
                 kpi("Következik", value: overview.upcoming, tint: AppTheme.accent, id: "upcoming")
                 kpi("Lezárt", value: overview.finished, tint: AppTheme.secondaryText, id: "finished")
                 kpi("Oddsos", value: overview.withOdds, tint: AppTheme.info, id: "odds")
+                kpi("Modell", value: overview.withModel, tint: AppTheme.accent, id: "model")
+                kpi("Érték", value: overview.valueCandidates, tint: AppTheme.valueGold, id: "value")
+                if let valueOnly {
+                    Button {
+                        valueOnly.wrappedValue.toggle()
+                    } label: {
+                        Text("Értékjelölt")
+                            .font(.system(size: 10, weight: .semibold))
+                            .foregroundStyle(valueOnly.wrappedValue ? AppTheme.valueGold : AppTheme.secondaryText)
+                            .padding(.horizontal, 9)
+                            .padding(.vertical, 5)
+                            .background(valueOnly.wrappedValue ? AppTheme.valueGold.opacity(0.14) : AppTheme.surface, in: Capsule())
+                            .overlay(Capsule().strokeBorder(valueOnly.wrappedValue ? AppTheme.valueGold.opacity(0.5) : AppTheme.hairline))
+                    }
+                    .buttonStyle(.plain)
+                    .help("Csak a legalább 3%-os modell-eltéréssel rendelkező meccsek")
+                    .accessibilityIdentifier("day.valueOnly")
+                    .accessibilityLabel("Értékjelölt szűrő")
+                }
                 Spacer(minLength: 0)
             }
             if !overview.insights.isEmpty {

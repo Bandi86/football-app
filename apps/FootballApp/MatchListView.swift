@@ -754,6 +754,15 @@ struct MatchItemRow: View {
         return "Modell \(AnalysisDisplay.percent(home)) · \(AnalysisDisplay.percent(draw)) · \(AnalysisDisplay.percent(away))"
     }
 
+    private var valueSignal: DayValueSignal? {
+        guard let summary else { return nil }
+        let odds = match.odds
+        let quotes = DayQuoteSet(home: odds?.home, draw: odds?.draw, away: odds?.away,
+                                 bttsYes: odds?.bttsYes, bttsNo: odds?.bttsNo,
+                                 over25: odds?.over25, under25: odds?.under25)
+        return DayValueSignalBuilder.bestSignal(model: summary, quotes: quotes)
+    }
+
     @ViewBuilder
     private var oddsBlock: some View {
         let pills = match.listOddsPills
@@ -776,6 +785,21 @@ struct MatchItemRow: View {
                         .help("Modell-valószínűség (1X2), nem ellenőrzött")
                         .accessibilityLabel("Modell-valószínűség: \(line.replacingOccurrences(of: "Modell ", with: ""))")
                         .accessibilityIdentifier("match.model.\(match.id)")
+                }
+                if let signal = valueSignal {
+                    HStack(spacing: 4) {
+                        Image(systemName: "bolt.fill")
+                            .font(.system(size: 8, weight: .bold))
+                        Text("\(AnalysisDisplay.outcomeTitle(signal.outcome, market: signal.market)) \(AnalysisDisplay.signedPercent(signal.edge))")
+                            .font(.system(size: 9.5, weight: .bold).monospacedDigit())
+                    }
+                    .foregroundStyle(AppTheme.valueGold)
+                    .padding(.horizontal, 6)
+                    .padding(.vertical, 2)
+                    .background(AppTheme.valueGold.opacity(0.12), in: Capsule())
+                    .help("Modell–piac eltérés: \(AnalysisDisplay.marketTitle(signal.market)) \(AnalysisDisplay.outcomeTitle(signal.outcome, market: signal.market)), várható érték \(AnalysisDisplay.signedPercent(signal.expectedValue))")
+                    .accessibilityLabel("Értékjelölt: \(AnalysisDisplay.marketTitle(signal.market)) \(AnalysisDisplay.outcomeTitle(signal.outcome, market: signal.market)), modell-előny \(AnalysisDisplay.signedPercent(signal.edge))")
+                    .accessibilityIdentifier("match.value.\(match.id)")
                 }
             }
         }
