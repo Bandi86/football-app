@@ -20,6 +20,8 @@ final class MatchDetailModel {
     var markets: MarketsResponseDTO?
     /// Shadow predikció (nem ellenőrzött, nem fogadási tanács).
     var prediction: ShadowPrediction?
+    /// Meccs-elemzés aggregátum (modell + piac + kontextus); hiány esetén nil.
+    var analysis: MatchAnalysisResponseDTO?
     /// Együttműködési adatok: jegyzetek és mező-szintű előzmények.
     var notes: [MatchNoteDTO] = []
     var history: [HistoryEntryDTO] = []
@@ -33,6 +35,7 @@ final class MatchDetailModel {
     private let microServiceFactory: (RuntimeInfo) throws -> MatchMicroService
     private let marketServiceFactory: (RuntimeInfo) throws -> MatchMarketService
     private let predictionServiceFactory: (RuntimeInfo) throws -> MatchPredictionService
+    private let analysisServiceFactory: (RuntimeInfo) throws -> MatchAnalysisService
     private let manualServiceFactory: (RuntimeInfo) throws -> ManualEntryService
     private let opsServiceFactory: (RuntimeInfo) throws -> OpsService
     private var generation = 0
@@ -44,6 +47,7 @@ final class MatchDetailModel {
         microServiceFactory: ((RuntimeInfo) throws -> MatchMicroService)? = nil,
         marketServiceFactory: ((RuntimeInfo) throws -> MatchMarketService)? = nil,
         predictionServiceFactory: ((RuntimeInfo) throws -> MatchPredictionService)? = nil,
+        analysisServiceFactory: ((RuntimeInfo) throws -> MatchAnalysisService)? = nil,
         manualServiceFactory: ((RuntimeInfo) throws -> ManualEntryService)? = nil,
         opsServiceFactory: ((RuntimeInfo) throws -> OpsService)? = nil
     ) {
@@ -52,6 +56,7 @@ final class MatchDetailModel {
         self.microServiceFactory = microServiceFactory ?? Self.makeMicroService
         self.marketServiceFactory = marketServiceFactory ?? Self.makeMarketService
         self.predictionServiceFactory = predictionServiceFactory ?? Self.makePredictionService
+        self.analysisServiceFactory = analysisServiceFactory ?? Self.makeAnalysisService
         self.manualServiceFactory = manualServiceFactory ?? Self.makeManualService
         self.opsServiceFactory = opsServiceFactory ?? Self.makeOpsService
     }
@@ -74,6 +79,7 @@ final class MatchDetailModel {
             await loadMicro(matchId: matchId)
             await loadMarkets(matchId: matchId)
             await loadPrediction(matchId: matchId)
+            await loadAnalysis(matchId: matchId)
             await loadCollaboration(matchId: matchId)
         } catch is CancellationError {
             return
@@ -126,6 +132,17 @@ final class MatchDetailModel {
             self.prediction = ShadowPrediction(dto: response)
         } catch {
             self.prediction = nil
+        }
+    }
+
+    /// Meccs-elemzés; hiány vagy hiba esetén `nil`, a fő részletező marad.
+    func loadAnalysis(matchId: UUID) async {
+        do {
+            let info = try loader.load()
+            let service = try analysisServiceFactory(info)
+            self.analysis = try await service.load(matchId: matchId)
+        } catch {
+            self.analysis = nil
         }
     }
 
@@ -236,6 +253,13 @@ final class MatchDetailModel {
             throw APIError.runtimeMissing
         }
         return HTTPMatchPredictionService(baseURL: baseURL, readToken: info.readToken)
+    }
+
+    private static func makeAnalysisService(_ info: RuntimeInfo) throws -> MatchAnalysisService {
+        guard let baseURL = URL(string: "http://127.0.0.1:\(info.port)") else {
+            throw APIError.runtimeMissing
+        }
+        return HTTPMatchAnalysisService(baseURL: baseURL, readToken: info.readToken)
     }
 
     private static func makeOpsService(_ info: RuntimeInfo) throws -> OpsService {

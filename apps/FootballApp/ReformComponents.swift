@@ -1,0 +1,265 @@
+import SwiftUI
+import FootballAppCore
+
+/// App-reform közös vizuális komponensei (1a szelet, 2026-12-16).
+/// Additív: a meglévő nézeteket még nem módosítja, a következő szeletek
+/// építenek rá. Minden komponens saját VoiceOver-címkét ad.
+
+extension AppTheme {
+    static let info = Color(hex: 0x5AC8FA)
+    static let valueGold = Color(hex: 0xE8B84A)
+}
+
+/// 1X2 (vagy bármilyen háromágú) valószínűségi sáv; hiány esetén őszinte üres állapot.
+struct ReformProbabilityBar: View {
+    let home: Double?
+    let draw: Double?
+    let away: Double?
+    var height: CGFloat = 8
+
+    private var values: (Double, Double, Double)? {
+        guard let home, let draw, let away, home.isFinite, draw.isFinite, away.isFinite else {
+            return nil
+        }
+        let sum = home + draw + away
+        guard sum > 0 else { return nil }
+        return (home / sum, draw / sum, away / sum)
+    }
+
+    var body: some View {
+        Group {
+            if let values {
+                GeometryReader { geo in
+                    HStack(spacing: 1) {
+                        Rectangle().fill(AppTheme.predictionHome)
+                            .frame(width: max(0, geo.size.width * values.0 - 1))
+                        Rectangle().fill(AppTheme.predictionDraw)
+                            .frame(width: max(0, geo.size.width * values.1 - 1))
+                        Rectangle().fill(AppTheme.predictionAway)
+                    }
+                }
+            } else {
+                RoundedRectangle(cornerRadius: height / 2, style: .continuous)
+                    .strokeBorder(AppTheme.hairlineStrong, style: StrokeStyle(lineWidth: 1, dash: [4, 3]))
+            }
+        }
+        .frame(height: height)
+        .clipShape(Capsule())
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        guard let values else { return "Nincs modell-valószínűség" }
+        return "Hazai \(AnalysisDisplay.percent(values.0)), döntetlen \(AnalysisDisplay.percent(values.1)), vendég \(AnalysisDisplay.percent(values.2))"
+    }
+}
+
+struct ReformEdgeChip: View {
+    let edge: Double?
+    let expectedValue: Double?
+
+    init(edge: Double?, expectedValue: Double? = nil) {
+        self.edge = edge
+        self.expectedValue = expectedValue
+    }
+
+    private var tint: Color {
+        switch AnalysisDisplay.edgeStrength(edge) {
+        case .strong: return AppTheme.valueGold
+        case .positive: return AppTheme.accent
+        case .neutral: return AppTheme.secondaryText
+        case .negative: return AppTheme.warning
+        case .none: return AppTheme.tertiaryText
+        }
+    }
+
+    var body: some View {
+        Text(AnalysisDisplay.edgeText(edge))
+            .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            .foregroundStyle(tint)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+            .background(tint.opacity(0.12), in: Capsule())
+            .accessibilityLabel(accessibilityText)
+    }
+
+    private var accessibilityText: String {
+        guard let edge else { return "Nincs piaci összevetés" }
+        var text = "Modell-előny \(AnalysisDisplay.signedPercent(edge))"
+        if let expectedValue {
+            text += ", várható érték \(AnalysisDisplay.signedPercent(expectedValue))"
+        }
+        return text
+    }
+}
+
+struct ReformFormDots: View {
+    let outcomes: [String]
+    var size: CGFloat = 18
+
+    var body: some View {
+        HStack(spacing: 4) {
+            if outcomes.isEmpty {
+                Text("nincs forma")
+                    .font(.appLabel(8))
+                    .foregroundStyle(AppTheme.tertiaryText)
+            } else {
+                ForEach(Array(outcomes.prefix(5).enumerated()), id: \.offset) { _, outcome in
+                    Text(outcome.uppercased())
+                        .font(.system(size: max(7, size * 0.45), weight: .bold))
+                        .foregroundStyle(color(for: outcome))
+                        .frame(width: size, height: size)
+                        .background(color(for: outcome).opacity(0.16), in: Circle())
+                }
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(outcomes.isEmpty ? "Nincs formaadat" : "Forma: \(outcomes.joined(separator: ", "))")
+    }
+
+    private func color(for outcome: String) -> Color {
+        switch outcome.uppercased() {
+        case "W": return AppTheme.liveGreen
+        case "L": return AppTheme.warning
+        default: return AppTheme.secondaryText
+        }
+    }
+}
+
+struct ReformMarketOutcomeRow: View {
+    let outcome: MatchAnalysisMarketOutcomeDTO
+
+    var body: some View {
+        HStack(spacing: 10) {
+            Text(AnalysisDisplay.outcomeTitle(outcome.outcome, market: outcome.market))
+                .font(.appText(12, weight: .medium))
+                .frame(minWidth: 72, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(AnalysisDisplay.percent(outcome.modelProbability ?? 0))
+                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
+                    .foregroundStyle(outcome.modelProbability == nil ? AppTheme.tertiaryText : AppTheme.primaryText)
+                Text("modell")
+                    .font(.appLabel(8))
+                    .foregroundStyle(AppTheme.tertiaryText)
+            }
+            .frame(width: 54, alignment: .leading)
+            VStack(alignment: .leading, spacing: 1) {
+                Text(AnalysisDisplay.optionalPercent(outcome.marketProbability))
+                    .font(.system(size: 12, weight: .medium).monospacedDigit())
+                    .foregroundStyle(AppTheme.secondaryText)
+                Text("piac")
+                    .font(.appLabel(8))
+                    .foregroundStyle(AppTheme.tertiaryText)
+            }
+            .frame(width: 54, alignment: .leading)
+            Spacer(minLength: 4)
+            Text(AnalysisDisplay.odds(outcome.bestPrice))
+                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .foregroundStyle(AppTheme.accent)
+            ReformEdgeChip(edge: outcome.edge, expectedValue: outcome.expectedValue)
+        }
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(
+            "\(AnalysisDisplay.outcomeTitle(outcome.outcome, market: outcome.market)): " +
+            "modell \(AnalysisDisplay.optionalPercent(outcome.modelProbability)), " +
+            "piac \(AnalysisDisplay.optionalPercent(outcome.marketProbability)), " +
+            "odds \(AnalysisDisplay.odds(outcome.bestPrice)), " +
+            "\(AnalysisDisplay.edgeText(outcome.edge))"
+        )
+    }
+}
+
+struct ReformMarketGroupCard: View {
+    let group: AnalysisMarketGroup
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text(group.title)
+                    .font(.appText(12, weight: .semibold))
+                Spacer()
+                if let overround = group.overround {
+                    Text("overround \(AnalysisDisplay.percent(overround, fractionDigits: 1))")
+                        .font(.system(size: 9, weight: .medium).monospacedDigit())
+                        .foregroundStyle(AppTheme.tertiaryText)
+                }
+            }
+            ForEach(group.outcomes) { outcome in
+                ReformMarketOutcomeRow(outcome: outcome)
+                if outcome.id != group.outcomes.last?.id {
+                    Rectangle().fill(AppTheme.hairline).frame(height: 1)
+                }
+            }
+        }
+        .padding(12)
+        .appCard()
+    }
+}
+
+/// A teljes elemzés-panel: 1X2 sáv, modell-ajánlott értékek, piac-csoportok,
+/// hiánylista. A `MatchAnalysisResponseDTO`-t közvetlenül fogyasztja.
+struct ReformAnalysisPanel: View {
+    let analysis: MatchAnalysisResponseDTO
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 14) {
+            HStack {
+                Text("Elemzés")
+                    .font(.appText(15, weight: .semibold))
+                Spacer()
+                if let model = analysis.model {
+                    Text("\(model.modelVersion) · \(model.quality)")
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+            }
+            if let p = analysis.model1x2 {
+                VStack(alignment: .leading, spacing: 6) {
+                    ReformProbabilityBar(home: p.home, draw: p.draw, away: p.away)
+                    HStack {
+                        Text("1 \(AnalysisDisplay.percent(p.home))")
+                            .foregroundStyle(AppTheme.predictionHome)
+                        Spacer()
+                        Text("X \(AnalysisDisplay.percent(p.draw))")
+                            .foregroundStyle(AppTheme.predictionDraw)
+                        Spacer()
+                        Text("2 \(AnalysisDisplay.percent(p.away))")
+                            .foregroundStyle(AppTheme.predictionAway)
+                    }
+                    .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                }
+                .padding(12)
+                .appCard(elevated: false)
+            }
+            let values = analysis.valueOutcomes()
+            if !values.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("Modell-eltérés (min. 3%)")
+                        .sectionLabel()
+                    ForEach(values.prefix(4)) { outcome in
+                        HStack {
+                            Text("\(AnalysisDisplay.marketTitle(outcome.market, line: outcome.line)) · \(AnalysisDisplay.outcomeTitle(outcome.outcome, market: outcome.market))")
+                                .font(.appText(11, weight: .medium))
+                            Spacer()
+                            ReformEdgeChip(edge: outcome.edge, expectedValue: outcome.expectedValue)
+                        }
+                    }
+                }
+            }
+            ForEach(analysis.marketGroups) { group in
+                ReformMarketGroupCard(group: group)
+            }
+            if !analysis.missingLabels.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("Hiányzó részek")
+                        .sectionLabel()
+                    Text(analysis.missingLabels.joined(separator: " · "))
+                        .font(.appText(10))
+                        .foregroundStyle(AppTheme.tertiaryText)
+                }
+            }
+        }
+    }
+}

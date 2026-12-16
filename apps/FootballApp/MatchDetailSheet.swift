@@ -121,6 +121,7 @@ struct MatchDetailPane: View {
                 micro: model.micro,
                 markets: model.markets,
                 prediction: model.prediction,
+                analysis: model.analysis,
                 notes: model.notes,
                 history: model.history,
                 onAddNote: { body, kind in

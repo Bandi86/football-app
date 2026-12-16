@@ -337,3 +337,17 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
   `tests/fixtures/contract/match-analysis-response.json`. Teszt:
   `football-api --test match_analysis` 2/2 zöld, OpenAPI 7/7 zöld
   (séma-fixture egyezés is); teljes Rust kapu: 140 bináris, 938 teszt, 0 bukás.
+- [x] **1a szelet — design-alap és elemzés-komponensek (2026-12-16)**:
+  - `FootballAppCore`: `MatchAnalysisModels.swift` (teljes analysis DTO,
+    `model1x2`, `marketGroups`, `valueOutcomes(minEdge:)`, magyar
+    piac/kimenetel címkék, százalék/odds/edge formázás, `EdgeStrength`,
+    hiánycímkék) és `MatchAnalysisService.swift` (HTTP kliens);
+  - `FootballApp`: `ReformComponents.swift` — `ReformProbabilityBar`,
+    `ReformEdgeChip`, `ReformFormDots`, `ReformMarketOutcomeRow`,
+    `ReformMarketGroupCard`, `ReformAnalysisPanel` (VoiceOver-címkékkel);
+  - bekötve a meccs-részletező Áttekintés szekciójába: a `MatchDetailModel`
+    betölti a `/analysis` végpontot, az `Elemzés` panel a hero után jelenik meg
+    (a régi végpontok visszaesési útvonalként maradnak).
+  - Tesztek: Core 203 teszt / 33 suite zöld (új: `MatchAnalysisModelsTests`,
+    4 teszt); `FootballAppTests` 136/136 zöld az új komponensekkel és a
+    beépített panellel; az `xcodebuild` EXIT 0.

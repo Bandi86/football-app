@@ -6,6 +6,7 @@ struct MatchDetailContent: View {
     let micro: MatchMicro?
     let markets: MarketsResponseDTO?
     let prediction: ShadowPrediction?
+    var analysis: MatchAnalysisResponseDTO? = nil
     let notes: [MatchNoteDTO]
     let history: [HistoryEntryDTO]
     let onAddNote: (String, String) async -> Void
@@ -309,6 +310,11 @@ struct MatchDetailContent: View {
             onSelectTeam: onSelectTeam,
             onSelectCompetition: onSelectCompetition
         )
+
+        if let analysis {
+            ReformAnalysisPanel(analysis: analysis)
+                .accessibilityIdentifier("\(accessibilityPrefix).block.analysis")
+        }
 
         // S280: a bevezető minden meccsnél megjelenik. Ha a forrás ad
         // szöveges preview-t, azt generáltként jelezzük; ha nem, az
