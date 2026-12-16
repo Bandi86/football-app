@@ -388,3 +388,20 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
       fut, érintetlen; `backups/`, `data/`, `notes/` érintetlen.
 - Dokumentáció: a rendezési terv 2. pontja KÉSZ-re állítva.
 - Következő döntési pont: 3. feladat (egyszerűsítés/refactor) felmérésének jóváhagyása.
+
+## 10. Rendezési kör — 3. szelet: Egyszerűsítés, refactor, gyorsítás (2026-12-16)
+
+- [x] 3a `/v1/teams`: EXPLAIN ANALYZE 3 938 ms → 83 ms (47×), azonos találatok;
+      UTC-határ + `idx_match_kickoff`, jsonb aggregátum, logó top 400-ra.
+      Teszt: `team_query` 2/2 zöld (új ablak/gate-határ teszt).
+- [x] 3b `/v1/ops/status`: N+1 megszűnt (`list_source_statuses`), 7×2 → 1 query;
+      `worker_repos` 24/24 zöld, új teszt a policy+kísérlet+breaker összevonásra.
+- [x] 3c `daily-check.sh`: SC2164 javítva, shellcheck 0 warning.
+- [x] 3d `footballctl` main.rs 3 983 → 1 989 sor: dedupe/backfill/identity/
+      worker/v1-import modulokba bontva, clippy zöld.
+- [x] Teljes Rust kapu: fmt EXIT 0, workspace clippy EXIT 0,
+      `cargo test --workspace -- --test-threads=1` EXIT 0.
+- Megjegyzés: közben a megosztott munkakönyvtárban külső folyamat is commitolt
+      (`b981186`, `aaf00a6`), ezért néhány itteni változás azokban a commitokban
+      szerepel; minden változás megvan, a fa tiszta, a branch pusholva.
+- Következő döntési pont: 4. feladat (research rész) hatóköre és szeletei.

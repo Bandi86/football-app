@@ -53,14 +53,31 @@ Elvégzett szeletek:
       A szabad lemezterület 9,2 GiB → 26 GiB. `backups/`, `data/`, `notes/`
       érintetlen; a futó daemon a saját agent-binárjét használja, nem a
       törölt targetet.
-## 3. Egyszerűsítés, refactor, kódjavítás, gyorsítás — TERVEZÉS
+## 3. Egyszerűsítés, refactor, kódjavítás, gyorsítás — KÉSZ
 
-- [ ] 3a: statikus felmérés: clippy, halott kód, duplikált helperek, nagy
-      függvények, ismétlődő SQL.
-- [ ] 3b: konkrét, tesztelt szeletek (kis, visszafordítható változtatások).
-- [ ] 3c: teljesítmény-mérések a kritikus olvasási utakon (napi feed, ops
-      státusz, integritás) változás előtt/után.
-
+- [x] 3a `/v1/teams` gyorsítás: a rossz sor-becslésű GROUP BY CTE (90 millió
+      join-összehasonlítás) helyett UTC-határ + `idx_match_kickoff` szűrés,
+      egysoros jsonb aggregátum (O(N) lookup) és logó csak a top 400 sorhoz.
+      Mérés (psql EXPLAIN ANALYZE, azonos eredmény): 3 938 ms → 83 ms (~47×).
+      Új teszt: `team_list_window_and_gate_boundaries` (ablak-határ, provisional
+      gate kizárás). `cargo test -p football-storage --test team_query`: 2/2 zöld.
+- [x] 3b `/v1/ops/status` N+1 megszüntetése: új
+      `worker::list_source_statuses` egyetlen JOIN-os lekérdezésben adja a
+      policy + mai fetch-kísérlet + breaker állapotot (7 forrás × 2 query → 1).
+      Új teszt: `source_statuses_combine_policy_attempts_and_breaker`;
+      `cargo test -p football-storage --test worker_repos`: 24/24 zöld.
+- [x] 3c `scripts/daily-check.sh`: SC2164 (`cd "$ROOT" || exit 1`),
+      `shellcheck -S warning`: 0 figyelmeztetés.
+- [x] 3d `footballctl` refactor: `main.rs` 3 983 → 1 989 sor; kiemelt
+      modulok: `dedupe_commands.rs` (708), `backfill_commands.rs` (371),
+      `identity_commands.rs` (517), `v1_import_runner.rs` (372),
+      `worker_commands.rs` (87); viselkedésváltozás nélkül.
+- [x] Ellenőrzés: `cargo fmt --all --check` EXIT 0;
+      `cargo clippy --workspace --all-targets -- -D warnings` EXIT 0;
+      `cargo test --workspace -- --test-threads=1` EXIT 0 (teljes workspace,
+      a .env betöltésével); `cargo clippy -p football-storage -p football-api -p footballctl` zöld.
+- [ ] Megjegyzés: a production `unwrap/expect` átvizsgálás szerint nincs
+      kérésfeldolgozási útvonalon; a 28 találat konstans vagy invariáns.
 ## 4. Research rész felülvizsgálata — TERVEZÉS
 
 - [ ] 4a: a research források, adapterek, integrációs pontok és dokumentáció
