@@ -1375,4 +1375,16 @@ async fn count_duplicate_matches_uses_natural_key() {
             .unwrap(),
         1
     );
+    // S316: a leállított duplikátum-placeholder nem élő duplikátum.
+    sqlx::query("UPDATE core.match SET status='canceled', duplicate_placeholder=true WHERE id=$1")
+        .bind(null_dup)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert_eq!(
+        repo::count_duplicate_matches(&pool, null_base, away_id, home_id, now)
+            .await
+            .unwrap(),
+        0
+    );
 }

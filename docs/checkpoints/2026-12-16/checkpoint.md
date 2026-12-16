@@ -34,6 +34,24 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
 - [x] S12 Cross-border allowlist kód + teszt (USL/NASL/NISA; CH–LI; SG–JP–MY), `TAI`→`TW`.
 - [x] S13 Két hibás v1 launchd job kikapcsolása (felhasználói döntés alapján).
 - [x] S14 Daemon újratelepítése az új binárissal + az install script titok-szivárgásának javítása.
+- [x] S21 Placeholder-kapu: a reverify óta 539 leállított duplikátum-placeholder
+      kapott hamis `RESULT_STATUS_INVARIANT` blokkert. Kód: az
+      `evaluate_and_persist_gate` nem számol kaput placeholderre (sosem
+      publikálható). Adat: 1 336 derivált kapu-sor törölve (541 withheld,
+      208 provisional, 587 verified) — a napi feed `status <> 'canceled'`
+      szűrője miatt ez nem változtatott a megjelenésen.
+- [x] S22 Természetes-kulcs számláló: a `count_duplicate_matches` a
+      leállított placeholdert is élő duplikátumnak látta (16 pár). Most
+      `status <> 'canceled' AND NOT duplicate_placeholder`; a 16 blokker
+      eltűnt.
+- [x] S23 Dedupe-győztes: a `duplicate_fix::candidates` placeholder
+      győztest is választhatott, így az élő sort is leállította (KNVB Beker,
+      4 pár). Most csak élő sor lehet győztes; 371 dedupe-survivorként
+      ragadt placeholder visszaállítva a `dedupe_archive` státuszából
+      (55 nap reverify, 0 hiba). A 9 visszaállított sorból 9 eredmény az
+      archívumból pótolva (`match_result_restore`), így a „lezárt, eredmény
+      nélkül” 9 → 0. Mért záró állapot: verified 695 427, provisional 537 279,
+      withheld 2 607; integrity OK — de ADATHIÁNY.
 - [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
@@ -147,13 +165,14 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
 
 - Meccs: **1 236 282** (a merge-ek 19-cel csökkentették: 15 Première Ligue + 4
   természetes-kulcs duplikátum).
-- Publish gate: **696 171** `verified_publish`, **537 269** `provisional_publish`,
-  **2 842** `withheld`.
+- Publish gate: **695 427** `verified_publish`, **537 279** `provisional_publish`,
+  **2 607** `withheld` (S21–S23 után; a placeholder-kapu sorok törlése és a
+  371 visszaállított meccs miatt).
 - Függő identitás-review: **18 → 0**. FOREIGN-blokkolt withheld: **2** (a két
   forrás-ellenőrzést igénylő C-csoportos meccs).
 - `XX` országú csapat: 1 727 → **1 681**; nem ISO országkód: 4 → **0** (csak `INT`).
 - `footballctl integrity`: hard hiba mind 0; `verdict: OK — de ADATHIÁNY`.
-  Maradó, tudatosan nyitott blokkolók: `MATCH_RESULT_REQUIRED` 2 524,
-  `RESULT_STATUS_INVARIANT` 225, `PENS_WITHOUT_ET` 73, `MATERIAL_SOURCE_CONFLICT` 6,
-  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2, `SAME_TEAM_BOTH_SIDES` 1,
-  `DUPLICATE_NATURAL_KEY` 2 (LaLiga 2, másik munkamenet szelete).
+  Maradó, tudatosan nyitott blokkolók S21–S23 után: `MATCH_RESULT_REQUIRED` 2 521,
+  `PENS_WITHOUT_ET` 69, `MATERIAL_SOURCE_CONFLICT` 6,
+  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2, `SAME_TEAM_BOTH_SIDES` 1.
+  `RESULT_STATUS_INVARIANT` és `DUPLICATE_NATURAL_KEY`: **0**.

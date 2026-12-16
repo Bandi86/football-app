@@ -16,6 +16,23 @@ pub async fn evaluate_and_persist_gate(
     report: &VerificationReport,
     rule_set_version: &str,
 ) -> Result<PublishState> {
+    // S316: a leállított duplikátum-placeholder archivált sor: sosem
+    // publikálható, ezért a kaput sem számoljuk rá. A benne szándékosan
+    // megtartott archív eredmény különben hamis RESULT_STATUS_INVARIANT
+    // blokkert keltett (mért: 539 placeholder a 2026-12-16-i reverify után).
+    let retired: Option<bool> =
+        sqlx::query_scalar("SELECT duplicate_placeholder FROM core.match WHERE id = $1")
+            .bind(match_id)
+            .fetch_optional(pool)
+            .await?;
+    if retired.unwrap_or(false) {
+        sqlx::query("DELETE FROM ops.publish_gate WHERE match_id = $1")
+            .bind(match_id)
+            .execute(pool)
+            .await?;
+        return Ok(PublishState::Withheld);
+    }
+
     let state = evaluate_publish_state(report);
     let blockers = serde_json::to_value(
         report

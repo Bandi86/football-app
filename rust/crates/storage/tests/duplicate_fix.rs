@@ -195,6 +195,51 @@ async fn duplicate_fix_only_cancels_placeholders_and_is_idempotent() {
     );
 }
 
+/// S318: a leállított placeholder eredménnyel sem lehet győztes. Korábban
+/// a placeholder nyert az élő sorral szemben, és a `apply` az élő sort is
+/// leállította — a fixture mindkét sorból eltűnt (mért: KNVB Beker-párok).
+#[tokio::test]
+async fn canceled_placeholder_with_result_never_wins_over_live_row() {
+    let pool = test_pool().await;
+    let (live_id, _) = seed_min_match(&pool).await;
+    let (season_id, _home, _away): (Uuid, Uuid, Uuid) =
+        sqlx::query_as("SELECT season_id, home_team_id, away_team_id FROM core.match WHERE id=$1")
+            .bind(live_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert!(season_id != Uuid::nil());
+
+    let placeholder = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.match
+         (id,competition_id,season_id,home_team_id,away_team_id,kickoff_at,
+          kickoff_precision,status,competition_timezone,duplicate_placeholder)
+         SELECT $1, competition_id, season_id, home_team_id, away_team_id, kickoff_at,
+                'date_only','canceled','UTC',true
+           FROM core.match WHERE id=$2",
+    )
+    .bind(placeholder)
+    .bind(live_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,2,1)")
+        .bind(placeholder)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let candidates = duplicate_fix::candidates(&pool, None, None).await.unwrap();
+    assert!(candidates.is_empty(), "nincs élő duplikátum-pár");
+    assert_eq!(
+        duplicate_fix::apply(&pool, None, None).await.unwrap(),
+        (0, 0)
+    );
+    assert_eq!(status_of(&pool, live_id).await, "scheduled");
+    assert_eq!(status_of(&pool, placeholder).await, "canceled");
+}
+
 #[tokio::test]
 async fn legacy_canceled_placeholder_gets_protection_flag() {
     let pool = test_pool().await;

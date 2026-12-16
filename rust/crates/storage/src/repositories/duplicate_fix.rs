@@ -93,13 +93,25 @@ pub async fn candidates(
         // a `duplicate_kickoff_groups`/`duplicate_fixture_groups` kapu jelez.
         // A rendezési kulcs: (eredmény, ország, fordított UUID) — a max
         // így az alacsonyabb UUID-t választja egyenlő eredmény/orzág mellett.
-        let winner = members
+        //
+        // S318: csak élő sor lehet győztes. A leállított placeholder archivált
+        // sor; ha őt választanánk, a hozzá tartozó élő sor is leállna, és a
+        // fixture mindkét sorból eltűnne (mért: KNVB Beker, 2026-12-15,
+        // 24 sor). Ha nincs legalább két élő sor, nincs rendeznivaló.
+        let live: Vec<&RawRow> = members
+            .iter()
+            .copied()
+            .filter(|r| !(r.5 == "canceled" && r.7))
+            .collect();
+        if live.len() < 2 {
+            continue;
+        }
+        let winner = live
             .iter()
             .filter(|r| r.4 == "exact")
             .max_by_key(|r| (r.8, r.9, std::cmp::Reverse(r.0)))
             .or_else(|| {
-                members
-                    .iter()
+                live.iter()
                     .max_by_key(|r| (r.8, r.9, std::cmp::Reverse(r.0)))
             });
         let Some(winner) = winner else {

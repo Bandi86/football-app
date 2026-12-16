@@ -1088,7 +1088,12 @@ pub async fn count_duplicate_matches(
            AND season_id = (SELECT season_id FROM core.match WHERE id=$1)
            AND home_team_id = $2 AND away_team_id = $3
            AND kickoff_at = $4
-           AND id <> $1",
+           AND id <> $1
+           -- S316: a leállított duplikátum-placeholder archivált sor, nem élő
+           -- duplikátum; a benne maradt eredmény miatt nem tarthatja withheld
+           -- állapotban a kanonikus sort (mért: 16 pár a 2026-12-16-i reverify után).
+           AND status <> 'canceled'
+           AND NOT duplicate_placeholder",
     )
     .bind(match_id)
     .bind(home_team_id)
