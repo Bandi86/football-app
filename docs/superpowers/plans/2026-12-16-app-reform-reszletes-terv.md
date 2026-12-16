@@ -404,3 +404,13 @@ Ez a négy kis szelet adja az alapot, hogy utána a Ma képernyő és a meccs-r�
     keresés egy lépésben törölve);
   - `FootballAppTests` 136/136 zöld, `xcodebuild` EXIT 0; Core változatlan
     (208 teszt / 35 suite).
+- [x] **4/1 szelet — önálló Elemzés szekció a meccs-részletezőben (2026-12-16)**:
+  - `MatchDetailSection.analysis` (10. szekció, „Elemzés” fül, saját üres
+    állapot és fázis-sorrend: upcoming `[overview, analysis, prematch, ...]`,
+    live/finished `[overview, analysis, events, ...]`);
+  - a `ReformAnalysisPanel` átkerült az Áttekintésből a saját Elemzés
+    szekcióba, mellette Forma-kártya (`ReformFormDots` a hazai/vendég
+    utolsó 5 meccséből, ha van);
+  - a Core szekció-tesztek frissítve (10 szekció, új sorrend);
+  - Swift Core 208 teszt / 35 suite zöld, `FootballAppTests` 136/136 zöld,
+    `xcodebuild` EXIT 0.

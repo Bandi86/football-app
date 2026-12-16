@@ -3,9 +3,9 @@ import XCTest
 
 final class MatchDetailSectionTests: XCTestCase {
     func testEverySectionHasStableIdentityAndHungarianEmptyState() {
-        XCTAssertEqual(MatchDetailSection.allCases.count, 9)
+        XCTAssertEqual(MatchDetailSection.allCases.count, 10)
         XCTAssertEqual(MatchDetailSection.allCases.map(\.rawValue), [
-            "overview", "prematch", "events", "h2h", "stats",
+            "overview", "analysis", "prematch", "events", "h2h", "stats",
             "lineups", "shots", "odds", "research"
         ])
         for section in MatchDetailSection.allCases {
@@ -40,14 +40,14 @@ final class MatchDetailSectionTests: XCTestCase {
 
     func testUpcomingLeadsWithPrematchContext() {
         let order = MatchDetailSection.ordered(for: .upcoming)
-        XCTAssertEqual(Array(order.prefix(4)), [.overview, .prematch, .h2h, .odds])
+        XCTAssertEqual(Array(order.prefix(5)), [.overview, .analysis, .prematch, .h2h, .odds])
         XCTAssertEqual(order.last, .shots)
     }
 
     func testAfterKickoffLeadsWithEventsAndPrematchIsLast() {
         for phase in [MatchDetailSection.Phase.live, .finished] {
             let order = MatchDetailSection.ordered(for: phase)
-            XCTAssertEqual(Array(order.prefix(3)), [.overview, .events, .stats], "\(phase)")
+            XCTAssertEqual(Array(order.prefix(4)), [.overview, .analysis, .events, .stats], "\(phase)")
             XCTAssertEqual(order.last, .prematch, "\(phase)")
         }
     }

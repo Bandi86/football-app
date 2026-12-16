@@ -166,6 +166,8 @@ struct MatchDetailContent: View {
         switch section {
         case .overview:
             detailSection(.overview) { overviewContent }
+        case .analysis:
+            renderedSection(.analysis) { analysisContent }
         case .prematch:
             renderedSection(.prematch) {
                 if isFinished {
@@ -267,6 +269,8 @@ struct MatchDetailContent: View {
         switch section {
         case .overview:
             return true
+        case .analysis:
+            return analysis != nil
         case .prematch:
             return detail.homePrematch != nil || detail.awayPrematch != nil
         case .events:
@@ -310,11 +314,6 @@ struct MatchDetailContent: View {
             onSelectTeam: onSelectTeam,
             onSelectCompetition: onSelectCompetition
         )
-
-        if let analysis {
-            ReformAnalysisPanel(analysis: analysis)
-                .accessibilityIdentifier("\(accessibilityPrefix).block.analysis")
-        }
 
         // S280: a bevezető minden meccsnél megjelenik. Ha a forrás ad
         // szöveges preview-t, azt generáltként jelezzük; ha nem, az
@@ -390,6 +389,32 @@ struct MatchDetailContent: View {
             )
         }
 
+    }
+
+    @ViewBuilder
+    private var analysisContent: some View {
+        if let analysis {
+            ReformAnalysisPanel(analysis: analysis)
+                .accessibilityIdentifier("\(accessibilityPrefix).block.analysis")
+            if !analysis.form.home.isEmpty || !analysis.form.away.isEmpty {
+                DetailSectionCard(title: "Forma", symbol: "circle.grid.3x3",
+                                  accessibilityID: "\(accessibilityPrefix).block.form") {
+                    VStack(alignment: .leading, spacing: 8) {
+                        HStack {
+                            Text(detail.homeName).font(.appText(11, weight: .semibold))
+                            Spacer()
+                            ReformFormDots(outcomes: analysis.form.home.map(\.outcome))
+                        }
+                        HStack {
+                            Text(detail.awayName).font(.appText(11, weight: .semibold))
+                            Spacer()
+                            ReformFormDots(outcomes: analysis.form.away.map(\.outcome))
+                        }
+                    }
+                    .accessibilityIdentifier("\(accessibilityPrefix).form")
+                }
+            }
+        }
     }
 
     @ViewBuilder
