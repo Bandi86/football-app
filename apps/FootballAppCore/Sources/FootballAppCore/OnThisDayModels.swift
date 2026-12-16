@@ -35,13 +35,14 @@ public struct HTTPOnThisDayService: OnThisDayService {
         self.baseURL = baseURL; self.readToken = readToken; self.session = session
     }
     public func load(month: Int, day: Int, limit: Int = 5) async throws -> OnThisDayResponseDTO {
-        var components = URLComponents(url: baseURL.appendingPathComponent("v1/history/on-this-day"), resolvingAgainstBaseURL: false)!
-        components.queryItems = [
+        var components = URLComponents(url: baseURL.appendingPathComponent("v1/history/on-this-day"), resolvingAgainstBaseURL: false)
+        components?.queryItems = [
             URLQueryItem(name: "month", value: "\(month)"),
             URLQueryItem(name: "day", value: "\(day)"),
             URLQueryItem(name: "limit", value: "\(limit)"),
         ]
-        var request = URLRequest(url: components.url!)
+        guard let url = components?.url else { throw APIError.network }
+        var request = URLRequest(url: url)
         request.setValue("Bearer \(readToken)", forHTTPHeaderField: "Authorization")
         let (data, response) = try await session.data(for: request)
         guard let http = response as? HTTPURLResponse else { throw APIError.network }
