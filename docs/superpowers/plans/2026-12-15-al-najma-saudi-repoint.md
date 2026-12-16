@@ -1,6 +1,6 @@
 # Al-Najma (BH): maradó szaúdi versenyű meccsek rendezése (2026-12-15)
 
-**Státusz: TERV + dry-run + tranzakciós apply→rollback próba. Éles adatírás nem történt.**
+**Státusz: VÉGREHAJTVA (2026-12-16)** — 163 meccs a szaúdi Al Najmára írva; a BH entitáson 25 bahreini PL-meccs maradt.
 A cél: a bahreini Al-Najma (`01a22601-ab38-70af-9fd9-1429e3ade6ba`) entitáson
 maradt szaúdi versenyű meccsek oldalának átírása a szaúdi Al Najma
 (`01a1fc04-fc3b-7395-a9b9-d1b699c38ec1`, Unaizah) csapatra, auditáltan,

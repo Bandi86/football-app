@@ -1,0 +1,93 @@
+# 2026-12-16 — Napi checkpoint
+
+## 1. Induló állapot (reggeli helyzetkép)
+
+- Git: `feat/v1-gapfill-2026-08-elott` branch, nincs upstream, 22 módosított/untracked fájl.
+- Utolsó commit: `60086d7 fix(storage): csapat-merge kezeli a játékos-csapat spelleket is`.
+- GitHub: 0 nyitott issue, 0 nyitott PR.
+- Daemon: `footballd` fut (PID 920, port 49372, `/v1/health` ok), worker tickek zöldek.
+- Adatbázis: 1 236 314 meccs; gate: 537 186 provisional / 696 365 verified / 2 761 withheld.
+- Talált hibák: (a) két v1 launchd job naponta hibára fut (`hu.footballapp.hints`,
+  `hu.footballapp.predictionreport`, `Cannot find module 'pg'`), (b) 82 FOREIGN-blokkolt
+  withheld meccs, (c) 6 megoldatlan duplikált Mitre-fixture, (d) 11 hibás
+  `ops.dedupe_archive.survivor_id`, (e) 11 985 meccs bíró nélkül.
+
+## 2. Tervezett apró szelet
+
+A 2026-12-14/15-i, már dry-run-olt tervek sorban történő végrehajtása, majd
+checkpoint + commit; a v1 launchd jobok külön döntési pont.
+
+## 3. Végrehajtott szeletek
+
+- [x] S1 Primera Nacional 2016 szezon: 1 új szezon + 11 meccs áthelyezése.
+- [x] S2 Al Najma hold-feloldás: Al Akhdoud → Al Okhdood merge, 2 BH duplikátum archív.
+- [x] S3 Al Shorta [SY] entitás-ország pótlás.
+- [x] S4 Kenya Police CAF: `Police FC` merge + 2 meccs átkötése, reverify.
+- [x] S5 USL Championship országfix: 4 klub GB/FI/JM/EE → US (a blokk közben 0-ra csökkent).
+- [x] S6 `referee_entity_id` backfill: 11 985 meccs, 4 dokumentált kimaradó.
+- [x] S7 `ops.dedupe_archive` self-survivor: 11 A-bucket sor javítva, 2+9 szándékosan maradt.
+- [x] S8 Al-Najma szaúdi repoint: 163 meccs.
+- [x] S9 Mitre + Güemes entitás-merge, 6 duplikált Primera Nacional fixture összeolvasztva;
+      5 további Al Okhdood fixture-pár összeolvasztva (a merge utáni kemény integritási hiba).
+- [x] S10 Öt névazonos ikercsoport: 5 országpótlás + 9 merge (Mjällby 4 → 1 entitás).
+- [x] S11 FOREIGN B csoport: 20 csapat országkódja (US 3, VG 3, SV 2, GD 2, YE 2, TAI→TW 8).
+- [x] S12 Cross-border allowlist kód + teszt (USL/NASL/NISA; CH–LI; SG–JP–MY), `TAI`→`TW`.
+
+## 4. Audit-bizonyíték (ops.audit_event, 2026-12-16)
+
+| Action | Policy | Sor |
+|---|---|---:|
+| `season_create` | primera-nacional-2016-season-2026-12-15 | 1 |
+| `match_season_correction` | primera-nacional-2016-season-2026-12-15 | 11 |
+| `match_dedupe_merge` | al-najma-duplicate-2026-12-15 | 2 |
+| `match_dedupe_merge` | (cli `dedupe pair`: Mitre 6, Al Okhdood 5) | 11 |
+| `entity_country_correction` | al-shorta-sy-2026-12-15 | 1 |
+| `match_team_relink` | kenya-police-caf-2026-12-15 | 2 |
+| `team_country_correction` | usl-championship-country-2026-12-15 | 4 |
+| `referee_null_backfill` | referee-null-backfill-2026-12-15 | 11 985 |
+| `dedupe_archive_survivor_fix` | dedupe-archive-survivor-2026-12-14 | 11 |
+| `match_team_repoint` | al-najma-saudi-repoint-2026-12-15 | 163 |
+| `team_merge` | (cli, merge-team) | 12 |
+| `team_country_correction` | twin-country-fill-2026-12-14 | 6 |
+| `team_country_correction` | foreign-withheld-team-country-2026-12-15 | 20 |
+
+## 5. Záró mérés
+
+- Meccsszám: 1 236 314 → **1 236 301** (a 13 összeolvasztott duplikátummal).
+- Publish gate: 696 203 `verified_publish`, 537 253 `provisional_publish`, 2 845 `withheld`.
+- FOREIGN-blokkolt withheld: 82 → **2** (a 20 csapat országkódja és a cross-border
+  allowlist után). A maradó 2 a C csoport rossz csapat-hivatkozása.
+- `footballctl integrity`: **verdict: OK — de ADATHIÁNY** (kemény hiba nincs).
+  - duplikált kickoff-csoport 0, duplikált fixture-csoport 0, feloldatlan
+    cross-source duplikátum 0, árva provenance 0, aktív ref összevont entitásra 0,
+    aktív match-ref meccs nélkül 0, failed job 0, nyitott breaker 0.
+  - adathiány: 215 lejárt `scheduled` eredmény nélkül, 0 lezárt eredmény nélkül;
+    2 azonos csapatpár azonos pillanatban és 879 azonos napon (review-jelzés,
+    cross-source névváltozat), 18 függő identitás-review.
+- Reverify: a 20 javított csapat érintett napjai (275 nap) + a cross-border
+  ligák 26 meccsének napjai (26 nap) → **0 hiba**.
+- `cargo fmt --all --check`: EXIT 0.
+- `cargo clippy --workspace --all-targets -- -D warnings`: EXIT 0, 0 figyelmeztetés.
+- `cargo test --workspace -- --test-threads=1`: EXIT 0, **139 teszt-bináris, 919 teszt,
+  0 bukás**. (A párhuzamos futás a megosztott teszt-DB zár miatt megakadt, ezért a
+  soros mód kötelező.)
+
+**Útközben talált és javított kemény hiba:** az Al Akhdoud → Al Okhdood merge
+után 5 fixture-pár duplikálódott (a v1 `date_only` 14:00 sorok + a kutató-forrás
+pontos idejű sorai ugyanarra a napra). Mind az 5 pár összeolvasztva a pontos
+idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
+`duplikált fixture-csoport` 0.
+
+## 6. Nyitva maradt / következő döntési pont
+
+- C csoport 4 meccse forrás-ellenőrzést igényel (nem ország-hiba, hanem rossz
+  csapat-hivatkozás): `Liga AUF` 2026-07-19 Cerro Porteño (PY) – Santander (ES),
+  `Primera B` [CO] 2026-07-24 Tigres UANL (MX) – Leones Negros (MX). A v1-import
+  maga kötötte be ezeket, ezért a javítás forrás-egyeztetés + relink, addig withheld.
+- A 2026-12-14-i B1 audit maradék amerikai kupa-klubjai (~30 entitás) nem blokkolnak,
+  de országkódjuk hibás; külön, alacsonyabb prioritású szelet.
+- `dedupe fixtures --from 2026-07-01 --to 2026-12-31` dry-run: 691 csoport,
+  693 biztonságos pár, 18 kockázatos — külön jóváhagyandó szelet.
+- **v1 launchd jobok**: `hu.footballapp.hints` és `hu.footballapp.predictionreport`
+  naponta hibára fut. A v1 repó csak olvasható referencia, ezért vagy a v1
+  `node_modules` javítása (v1 írás), vagy a két agent kikapcsolása kell — külön döntés.

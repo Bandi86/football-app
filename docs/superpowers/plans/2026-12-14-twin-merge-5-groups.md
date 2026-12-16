@@ -1,6 +1,6 @@
 # Az 5 névazonos iker merge-terve — dry-run (2026-12-14)
 
-**Státusz: TERV, adat nem változott.** Minden szám mért; a merge dry-run parancsok
+**Státusz: VÉGREHAJTVA (2026-12-16)** — 5 országpótlás + 9 merge; a túlélők meccsszáma 10/2/702/18/5. Minden szám mért; a merge dry-run parancsok
 lefutottak (`identity merge-team` alapból dry-run, nulla írás).
 
 Mérés: `scripts/check-2026-12-14-twin-merge-5-groups.sql` (csak olvasás, `ROLLBACK`).

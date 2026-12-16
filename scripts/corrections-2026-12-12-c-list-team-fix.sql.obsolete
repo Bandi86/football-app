@@ -1,9 +1,10 @@
 -- 2026-12-12 — C-lista: a 6 tartott csapat ország- és verseny-döntése.
 --
 -- !!! ELAVULT — NE FUTTASD (2026-12-13) !!!
---   A 2026-12-13-i döntés szerint a meccs-átírás helyes scriptje:
---   scripts/corrections-2026-12-13-c-list-relink.sql (22 BH, 9 UG, 34 SD,
---   12 MR, 6 UG; új entitás csak Al-Shorta Al-Qadarif).
+--   Ez a fájl történeti példány, átnevezve `.sql.obsolete` névre.
+--   A 2026-12-13-i döntés szerint a C-lista egyetlen futtatható apply
+--   scriptje: scripts/corrections-2026-12-13-c-list-relink.sql
+--   (22 BH, 9 UG, 34 SD, 12 MR, 6 UG; új entitás csak Al-Shorta Al-Qadarif).
 --   Ennek a fájlnak a 3. lépése (ország-csere SA↔BH) ma MÁR HIBÁS lenne:
 --   az Al Najma [SA] a 22 BH meccs átírása után csak SA meccseket tart.
 --
@@ -25,15 +26,12 @@
 --   Második futás: 0 INSERT, 0 UPDATE, 0 audit.
 --
 -- FUTTATÁS
---   Dry-run (alap, a végén ROLLBACK):
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
---       -f scripts/corrections-2026-12-12-c-list-team-fix.sql
---   Élesítés:
---     psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v apply=true \
---       -f scripts/corrections-2026-12-12-c-list-team-fix.sql
+--   NINCS. Ez a script elavult, nem futtatható. Helyette:
+--   scripts/corrections-2026-12-13-c-list-relink.sql
 --
 -- VISSZAÁLLÁS
---   scripts/corrections-2026-12-12-c-list-team-fix-rollback.sql
+--   scripts/corrections-2026-12-13-c-list-relink-rollback.sql
+--   (a régi pár: corrections-2026-12-12-c-list-team-fix-rollback.sql.obsolete)
 
 \set ON_ERROR_STOP on
 \if :{?apply}

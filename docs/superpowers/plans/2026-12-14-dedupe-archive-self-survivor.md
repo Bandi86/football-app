@@ -1,6 +1,6 @@
 # `ops.dedupe_archive`: 22 önmagába olvasztott sor javítási terve (2026-12-14)
 
-**Státusz: TERV, adat nem változott.** A mérés lefutott, írás nem.
+**Státusz: VÉGREHAJTVA (2026-12-16)** — az A-bucket 11 sora javítva; B 2 + C 9 érintetlen (a C-hez továbbra is kézi döntés kell).
 
 Mérés: `scripts/check-2026-12-14-dedupe-archive-self-survivor.sql` (csak olvasás, `ROLLBACK`).
 

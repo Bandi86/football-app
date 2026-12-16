@@ -1,6 +1,6 @@
 # A FOREIGN-blokkolt withheld meccsek rendezési terve (2026-12-15)
 
-**Státusz: TERV + dry-run mérés. Ebben a szeletben adatírás nem történt.**
+**Státusz: RÉSZBEN VÉGREHAJTVA (2026-12-16)** — B csoport 20 csapat országa javítva, A csoport cross-border szabály kész (kód + teszt); C csoport (4 meccs) nyitva.
 A cél: a `FOREIGN_TEAMS_DOMESTIC_COMPETITION` blokkolóval `withheld` meccsek
 hibaosztály szerinti csoportosítása és annak megmutatása, melyik csoportot mi
 oldja fel.

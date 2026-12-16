@@ -1,6 +1,6 @@
 # Al-Najma: a szaúdi First Division League meccsek átmozgatása (2026-12-15)
 
-**Státusz: TERV + dry-run. Ebben a szeletben adatírás nem történt.**
+**Státusz: FELÜLÍRVA (2026-12-16)** — a kombinált `al-najma-saudi-repoint` lépett helyébe, az 163 meccses kör futott le.
 A cél: a bahreini Al-Najma (`01a22601-ab38-70af-9fd9-1429e3ade6ba`, BH)
 oldalának átírása a szaúdi Al Najma (`01a1fc04-fc3b-7395-a9b9-d1b699c38ec1`,
 SA) entitásra a szaúdi **First Division League** versenyben maradt meccseken.

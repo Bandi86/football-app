@@ -1,6 +1,6 @@
 # `referee_entity_id` backfill terv (2026-12-15)
 
-**Státusz: TERV + dry-run. Ebben a szeletben adatírás nem történt.**
+**Státusz: VÉGREHAJTVA (2026-12-16)** — 11 985 meccs kapott bíró-entitást, 4 kimaradt (több név / eltérő forrás).
 A cél: azokra a meccsekre, amelyeknek van forrás bíró-sora
 (`fact.match_official.role = 'referee'`) és a forrás neve pontosan egy aktív
 referee entitásra oldódik, de `core.match.referee_entity_id` NULL, auditáltan

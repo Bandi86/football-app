@@ -1,11 +1,13 @@
 -- 2026-12-12 — C-lista javítás visszaállítása.
 --
--- Csak jóváhagyással futtasd: visszaírja a meccseket és az országokat a
--- javítás előtti állapotra, és törli a 3 új entitást.
+-- !!! ELAVULT — NE FUTTASD (2026-12-13) !!!
+--   Ez a visszaállító a sosem alkalmazott 2026-12-12-i javításhoz tartozik
+--   (policy c-list-team-fix-2026-12-12), ezért átnevezve `.sql.obsolete`
+--   névre. A 2026-12-13-i relink visszaállítója:
+--   scripts/corrections-2026-12-13-c-list-relink-rollback.sql
 --
--- Futtatás:
---   psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
---     -f scripts/corrections-2026-12-12-c-list-team-fix-rollback.sql
+-- Történeti leírás: visszaírja a meccseket és az országokat a
+-- javítás előtti állapotra, és törli a 3 új entitást.
 --
 -- Őr: ha a 3 új entitásra meccs, alias vagy forrás-ref mutat, a script megáll.
 

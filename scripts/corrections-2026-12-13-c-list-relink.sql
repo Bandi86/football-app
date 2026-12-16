@@ -48,8 +48,18 @@
 --   Élesítés: psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v apply=true \
 --               -f scripts/corrections-2026-12-13-c-list-relink.sql
 --
+-- KÖTELEZŐ UTÓLÉPÉS (apply után)
+--   A relink után a relinkelt meccsek publish_gate sora a régi csapatokkal
+--   számolt blokkolót őrizheti (6 meccsen FOREIGN blokkoló maradt). Ezért a
+--   relinkelt meccsek napjaira (a 4. pont listázza, UTC nap) újra kell mérni:
+--     footballctl reverify --from <nap> --to <nap>
+--   A wrapper ezt automatikusan elvégzi az érintett napokra:
+--     scripts/run-2026-12-13-c-list-relink.sh --apply
+--   Utóellenőrzés: scripts/check-2026-12-13-c-list-relink-reverify.sql
+--
 -- VISSZAÁLLÁS
 --   scripts/corrections-2026-12-13-c-list-relink-rollback.sql
+--   (rollback után ugyanaz a kötelező reverify az érintett napokra)
 
 \set ON_ERROR_STOP on
 \if :{?apply}
@@ -240,6 +250,36 @@ SELECT action, count(*) AS sorok
   FROM ops.audit_event
  WHERE detail->>'policy' = 'c-list-relink-2026-12-13'
  GROUP BY action ORDER BY 1;
+
+-- ---------------------------------------------------------------------------
+-- 4. Kötelező utólépés: érintett napok (reverify). Csak listázás.
+-- ---------------------------------------------------------------------------
+\echo '--- 4.1 érintett napok (UTC nap; a reverify UTC-dátum szerint válogat) ---'
+WITH moved AS (
+    SELECT a.subject_id AS match_id
+      FROM ops.audit_event a
+     WHERE a.action IN ('match_team_relink', 'match_team_relink_rollback')
+       AND a.detail->>'policy' = 'c-list-relink-2026-12-13'
+)
+SELECT to_char((m.kickoff_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS nap,
+       count(*) AS meccs
+  FROM moved JOIN core.match m ON m.id = moved.match_id
+ GROUP BY 1 ORDER BY 1;
+
+\echo '--- 4.2 KÖTELEZŐ apply után: footballctl reverify az érintett napokra ---'
+WITH moved AS (
+    SELECT a.subject_id AS match_id
+      FROM ops.audit_event a
+     WHERE a.action IN ('match_team_relink', 'match_team_relink_rollback')
+       AND a.detail->>'policy' = 'c-list-relink-2026-12-13'
+), days AS (
+    SELECT DISTINCT to_char((m.kickoff_at AT TIME ZONE 'UTC')::date, 'YYYY-MM-DD') AS nap
+      FROM moved JOIN core.match m ON m.id = moved.match_id
+)
+SELECT 'footballctl reverify --from ' || nap || ' --to ' || nap AS parancs
+  FROM days ORDER BY nap;
+
+\echo '--- 4.3 vagy egy lépésben: scripts/run-2026-12-13-c-list-relink.sh --apply ---'
 
 \if :apply
 \echo 'APPLY: COMMIT'
