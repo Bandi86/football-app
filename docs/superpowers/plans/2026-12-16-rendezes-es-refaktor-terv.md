@@ -117,7 +117,14 @@ Elvégzett szeletek:
       `cargo test -p football-api -- --test-threads=1` EXIT 0.
 - [ ] Szándékosan nyitva: `integrity::report_fast` további gyorsítása
       (migráció/szemantikai döntés), illetve a research stale sorok tisztítása.
-## 6. Felkészülés a teljes app-reformra — TERVEZÉS
+## 6. Felkészülés a teljes app-reformra — KÉSZ
 
-- [ ] 6a: tiszta új branch a `main`-ről, kiinduló állapot rögzítése.
-- [ ] 6b: reform-specifikáció és szelet-terv.
+- [x] 6a: a rendezési kör a `main`-re került (`adf7c02`, pusholva); a
+      `chore/rendezes-2026-12-16` ág törölve (helyi + távoli).
+- [x] 6b: új reform-ág létrehozva a `main`-ről:
+      `feat/app-reform-2026-12-16` (pusholva követésre).
+- [x] 6c: előkészítő dokumentum:
+      `docs/superpowers/plans/2026-12-16-app-reform-elokeszites.md` —
+      kiinduló állapot, architektúra, reform-szabályok, nyitott kérdések.
+- [x] Ellenőrzés: `git status --short --branch` tiszta;
+      `git branch -a` csak `main` + `feat/app-reform-2026-12-16`.

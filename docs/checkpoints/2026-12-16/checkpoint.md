@@ -439,3 +439,17 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
       időzítés-érzékeny tesztje egyszer elbukott; izoláltan és teljes
       futásban zöld (flake).
 - Következő döntési pont: 6. feladat (új reform-ág előkészítése).
+
+## 13. Rendezési kör — 6. szelet: App-reform előkészítés (2026-12-16)
+
+- [x] `main` fast-forward `bdc0730` → `adf7c02`, pusholva; a
+      `chore/rendezes-2026-12-16` ág helyi és távoli törlése (beépült).
+- [x] Új ág: `feat/app-reform-2026-12-16` a `main`-ről, pusholva.
+- [x] `docs/superpowers/plans/2026-12-16-app-reform-elokeszites.md`:
+      kiinduló állapot, kliens-leltár, architektúra, reform-szabályok,
+      nyitott kérdések a reform indulásához.
+- [x] Teljes rendezési terv lezárva: mind a 6 pont KÉSZ; a rendezési kör
+      teljes Rust kapuja zöld (139 bináris / 934 teszt); a Swift tesztek
+      ebben a körben nem futottak (a kliensfájlok nem változtak).
+- Következő döntési pont: a felhasználó válaszai a reform céljáról és
+      első szeletéről.
