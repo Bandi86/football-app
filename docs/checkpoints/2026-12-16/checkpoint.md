@@ -169,6 +169,46 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
       kézzel kezelt 3 is a szabályos úton) merge-elt; utána 0 csoport.
       A Liga F 2026/27 így **114** meccs (egyetlen verseny alatt). Reverify
       131 nap, 0 hiba; integrity **OK — de ADATHIÁNY**.
+- [x] S32 v1-import idegen klub-hivatkozások átkötése (a C-csoport 2
+      blokkolt meccsének forrás-egyeztetése + a vele azonos gyökerű hiba):
+      a v1 crosswalk több azonos nevű külföldi klubot kötött hazai klubok
+      helyére. **3 csapatiker merge** (`--via-alias`): Tigres FC → Tigres
+      (CO), Leones del Norte → Leones (EC), Racing FC Union Luxembourg → Racing
+      (LU). **1 523 csapat-hivatkozás** (761 home + 762 away) átkötése
+      `match_team_relink` auditált scripttel (old_row + rollback), 16
+      (rossz entitás → helyes entitás, verseny) párosra:
+      Liverpool GB → Liverpool FC UY (Liga AUF 649 + Libertadores 2),
+      Barcelona ES → Barcelona SC EC (Liga Pro 792 + Libertadores 19),
+      Nacional PY → Nacional UY (3), Cerro Porteño PY → Cerro UY (3),
+      Santander ES → Racing UY (4) és Racing LU (National Division 24),
+      Tigres UANL MX → Tigres CO (Primera B 5 + Copa Colombia 2),
+      Leones Negros MX → Leones CO (Primera B 3 + Copa Colombia 2) és Leones EC
+      (Liga Pro 2), Atlético Mineiro BR → Atlético FC CO (2) és Atlético FC EC
+      (Liga Pro Serie B 10), Dep. Quindio GB → Deportes Quindío CO (1).
+      Ezután `dedupe fixtures --from 2000 --to 2027 --apply`: 11 merge (utána 0
+      csoport, 0 kockázatos); reverify **1 401 nap, 0 hiba**.
+      Eredmény: `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2 → **0** (a C-csoport
+      mindkét meccse felszabadult), withheld 2 522 → 2 520 (a 2 520 blokkoló mind
+      `MATCH_RESULT_REQUIRED` S317 hold). Megj.: a reverify közben a daemon
+      12:38–12:44 között 36 új meccset és 2 új függő identitás-review-t
+      (CD FAS, Lion City Sailors) hozott létre; a 11 ideiglenes
+      `DUPLICATE_NATURAL_KEY` kapu-sor elavult volt (a jelenlegi azonos
+      természetes kulcsú aktív csoport 0) — 6 nap reverify-ja után 0.
+- [x] S33 XX országú válogatottak ország-pótlása: **273 csapat** (15 579 meccs)
+      zárt, kézi országnév→ISO358 táblával (France → FR, Turkiye → TR, UAE → AE,
+      Czechia → CZ, Congo DR → CD, Chinese Taipei → TW, Republic of Ireland → IE,
+      North Macedonia → MK, Curacao → CW, St. Kitts and Nevis → KN; Anglia →
+      GB-ENG, Skócia → GB-SCT, Wales → GB-WLS, Észak-Írország → GB-NIR).
+      Auditált `team_country_correction` + `entity_country_correction` (273 +
+      273 sor, old_row, policy, rollback script). A 273 csapat mind csak
+      nemzetközi (XX/INT/EUR országú) versenyben játszik → a FOREIGN szabály nem
+      érinti, a kapu-állapot változatlan. XX csapat: 725 → **452** (a maradék
+      klubok — Universitario, Zamalek, Newcastle Jets, skót amatőr csapatok —,
+      valamint a hiányzó ST/VI kódú Sao Tome E Principe és U.S. Virgin Islands).
+      Megj. operatív: a lemez 408 MB szabadeddig telt a reverify-körök alatt
+      (PostgreSQL temp), ezért a generált Cargo inkrementális cache törölve
+      (`rust/target/debug/incremental`, 9,2 GB, újragenerálható) — 10 GiB
+      szabad hely; a futó postgres adatbázist nem érintette.
 - [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
@@ -282,29 +322,30 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   naponta hibára fut. A v1 repó csak olvasható referencia, ezért vagy a v1
   `node_modules` javítása (v1 írás), vagy a két agent kikapcsolása kell — külön döntés.
 
-### Záró mérések (S16–S31 után)
+### Záró mérések (S16–S33 után)
 
-- Meccs: **1 235 600** (a C7 duplikátum-köteg 554 sorral csökkentette: 439
+- Meccs: **1 235 618** (a daemon 12:38–12:44 közötti köre 36 új meccset hozott, -
+közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökkentette: 439
   azonos-napos, 144 dátumon-átnyúló, 5 kézi pár, 1 limit-próba; a korábbi
   19 merge ezen felül van).
-- Publish gate: **695 225** `verified_publish`, **537 289**
-  `provisional_publish`, **2 522** `withheld`.
+- Publish gate: **695 275** `verified_publish`, **537 265**
+  `provisional_publish`, **2 520** `withheld`.
 - Duplikátum: `duplikált kickoff-csoport: 0`, `duplikált fixture-csoport: 0`,
   `feloldatlan cross-source duplikátum: 0`; a `dedupe fixtures` dry-run
   **0** kockázatos párt lát (a 2 ellentmondó pár S28-ban forrással lezárva).
 - Függő identitás-review: **18 → 0**. FOREIGN-blokkolt withheld: **2** (a két
   forrás-ellenőrzést igénylő C-csoportos meccs).
-- `XX` országú csapat: 1 727 → **725** (S27: 956 csapat ország-pótlás; a
-  maradó 639 meccses mind válogatott/vegyes/ikonikus entitás); nem ISO
-  országkód: 4 → **0** (csak `INT`).
+- `XX` országú csapat: 1 727 → **452** (S27: 956 klub, S33: 273 válogatott
+  ország-pótlás; a maradék 452-ből 366 meccsel bíró, többsége klub és vegyes
+  entitás); nem ISO országkód: 4 → **0** (csak `INT`).
 - `footballctl integrity`: hard hiba mind 0; `verdict: OK — de ADATHIÁNY`.
-  Maradó, tudatosan nyitott blokkolók (S25–S26 után): `MATCH_RESULT_REQUIRED`
-  2 515 (mind `S317_unresolved_result` hold alatt, forrás-adathiány),
-  `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2 (a két C-csoportos meccs). A
-  `PENS_WITHOUT_ET`, `MATERIAL_SOURCE_CONFLICT`, `SAME_TEAM_BOTH_SIDES`
-  blokkoló **0** (66 + 7 + 1 meccs feloldva, 58 + 6 + 1 nap reverify, 0 hiba).
-  `RESULT_STATUS_INVARIANT`, `DUPLICATE_NATURAL_KEY`: **0**;
-  `lezárt, eredmény nélkül`: **0**.
+  Maradó, tudatosan nyitott blokkolók (S32–S33 után): `MATCH_RESULT_REQUIRED`
+  2 516 (mind `S317_unresolved_result` hold alatt, forrás-adathiány).
+  `FOREIGN_TEAMS_DOMESTIC_COMPETITION`, `PENS_WITHOUT_ET`,
+  `MATERIAL_SOURCE_CONFLICT`, `SAME_TEAM_BOTH_SIDES` blokkoló **0**
+  (`RESULT_STATUS_INVARIANT`, `DUPLICATE_NATURAL_KEY`: **0**;
+  `lezárt, eredmény nélkül`: **0**). Függő identitás-review: **2** (a daemon
+  12:51-i köre: CD FAS, Lion City Sailors — új, még döntés előtti).
 - `lejárt, scheduled, eredmény nélkül`: **205** — mind 2026-12-10 és 12-15
   közötti meccs (a hét utolsó napjai), a források még nem publikáltak
   eredményt rájuk. Kitalált eredmény nem kerül be; a pótlás forrásból

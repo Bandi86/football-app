@@ -134,3 +134,38 @@ A fixture-duplikátum csak akkor vonható össze, ha az azonosság bizonyított:
   maradék 21 v1-meccs átírva a Liga F 2026/27 szezonba, a 12 duplikátum-párt a
   szabályos `dedupe fixtures` merge-elte. A régi `Primera División Femenina`
   entitás megmaradt a történelmi szezonjaihoz (2013–2025/26).
+
+## 7. v1 foreign-club crosswalk szennyezés (S32) — minta és nyitva maradó
+
+A v1-import crosswalkja néhány általános klubnevet (Racing, Cerro, Liverpool,
+Barcelona, Tigres, Leones, Nacional) nagy külföldi klubhoz kötött, ezért a
+hazai liga meccsei rossz entitás alatt éltek (pl. uruguayi Liverpool = angol
+Liverpool; ecuadori Barcelona SC = spanyol Barcelona; kolumbiai Tigres FC =
+mexikói Tigres UANL). A szennyezett sorok a verseny országához képest külföldi
+csapatot mutattak; a FOREIGN szabály csak akkor bukott, ha mindkét oldal
+külföldi volt.
+
+S32-ben javítva a 4 érintett verseny (Liga AUF, National Division LU,
+Primera B/Copa Colombia, Liga Pro EC) + a Barcelona/Liverpool Libertadores
+sorai: 3 iker-merge + 1 523 csapat-hivatkozás auditált `match_team_relink`-kel
+(policy `v1-foreign-club-relink-2026-12-16`, 1 523 audit sor, old_row,
+rollback script).
+
+**Nyitva maradó, azonos mintájú szennyezés** (globális szűrés, 2026-12-16;
+csak a nagyobb, egyoldalú külföldi klasszterek):
+- Al Ittihad [SA] a Premier League [EG] versenyben (597 sor) — egyiptomi
+  Al Ittihad Alexandria klub, nem a szaúdi;
+- Uruguay [UY] a Primera División [CR] versenyben (176) — Costa Rica-i
+  Municipal Uruguay;
+- Arsenal [GB] a Premier League [BY] versenyben (112) — fehérorosz Arsenal
+  Dzerzhinsk;
+- Juventus [IT] a Paulista A1 [BR] versenyben (47) — brazil Juventus (SP);
+- Lugano [CH] a Primera C [AR] versenyben (55);
+- Royal Blues [ZA] a Taiwan Football Premier League [TW] versenyben (63);
+- Velež [BA] a Segunda División RFEF [ES] versenyben (98);
+- Vitez [HR] a Premijer Liga [BA] versenyben (154).
+
+Ezek külön, forrás-ellenőrzött relink-szeletet igényelnek (a helyes cél-entitás
+azonosítása + a meccsek átkötése; a Budapest-országkódoktól eltekintve a
+GB-*/skót/norvég stb. sorok legitim kivételek: Derry City [IE], Toronto/Vancouver/
+Montreal [MLS US], Wellington Phoenix [AU], Eschen/Balzers [CH 1. Liga]).
