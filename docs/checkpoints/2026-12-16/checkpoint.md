@@ -88,6 +88,23 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
       `SAME_TEAM_BOTH_SIDES`-hez (a `U23` tartalék-oldal jelölő, mint a
       II/B/Jong; a `U17`/`U19` továbbra is blokkol), új teszt. Reverify
       2008-09-23 (98 meccs, 0 hiba) → `SAME_TEAM_BOTH_SIDES` 1 → **0**.
+- [x] S27 XX országú csapatok ország-pótlása (B4): **956** csapat, **27 279**
+      érintett meccs — 2 konzervatív, kétoldalú többségi szabállyal:
+      1) `xx-team-country-majority-2026-12-16`: minden meccsre nézve az ismert
+         országú ellenfelek >= 95%-a egy ország (opp_cc), és az ismert országú
+         versenyek >= 90%-a ugyanaz (GB-ENG↔GB azonosítással) — 828 csapat;
+      2) `xx-team-country-domestic-2026-12-16`: csak a belföldi (ismert országú
+         versenyű) meccsekre ugyanez — 128 csapat (nemzetközi kupás klubok,
+         pl. Hapoel Beer Sheva IL 1055/1055, Krasnodar RU 627/627).
+      Minden döntés `core.team` + `core.entity` ország + `ops.audit_event`
+      (team/entity_country_correction, old_row-ral, policy); rollback script
+      mindkettőhöz. A szabály kizárja a vegyes/ikonikus entitásokat (pl.
+      Universitario PE 808 / PA 670) és a válogatottakat (nincs ismert
+      országú belföldi versenyük). XX csapat: 1 681 → **725** (ebből **639**
+      meccsel bíró; 86 nulla meccses maradt). Gate-változás nincs
+      (verified 695 327 / provisional 537 315 / withheld 2 522), a FOREIGN
+      blokkoló maradt 2 (a C-csoportos meccsek), azaz a besorolás nem hozott
+      új blokkolót.
 - [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
@@ -193,6 +210,10 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   de országkódjuk hibás; külön, alacsonyabb prioritású szelet.
 - `dedupe fixtures --from 2026-07-01 --to 2026-12-31` dry-run: 691 csoport,
   693 biztonságos pár, 18 kockázatos — külön jóváhagyandó szelet.
+- Azonos-napos élő + `canceled` pár (387) triázs: mind a 387 `canceled` sor
+  `duplicate_placeholder=true` archivált placeholder, **0** valódi (nem
+  placeholder) leállított pár ugyanazon a napon ugyanarra a csapatpárra —
+  nincs teendő.
 - **v1 launchd jobok**: `hu.footballapp.hints` és `hu.footballapp.predictionreport`
   naponta hibára fut. A v1 repó csak olvasható referencia, ezért vagy a v1
   `node_modules` javítása (v1 írás), vagy a két agent kikapcsolása kell — külön döntés.
@@ -209,7 +230,9 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   legfeljebb **2** kockázatos párt lát (ellentmondó eredmény, lásd S24).
 - Függő identitás-review: **18 → 0**. FOREIGN-blokkolt withheld: **2** (a két
   forrás-ellenőrzést igénylő C-csoportos meccs).
-- `XX` országú csapat: 1 727 → **1 681**; nem ISO országkód: 4 → **0** (csak `INT`).
+- `XX` országú csapat: 1 727 → **725** (S27: 956 csapat ország-pótlás; a
+  maradó 639 meccses mind válogatott/vegyes/ikonikus entitás); nem ISO
+  országkód: 4 → **0** (csak `INT`).
 - `footballctl integrity`: hard hiba mind 0; `verdict: OK — de ADATHIÁNY`.
   Maradó, tudatosan nyitott blokkolók (S25–S26 után): `MATCH_RESULT_REQUIRED`
   2 515 (mind `S317_unresolved_result` hold alatt, forrás-adathiány),
