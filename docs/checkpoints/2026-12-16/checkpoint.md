@@ -153,6 +153,22 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
       Femenina 2026/27 másik 21 v1-meccse (az ellenfél-csapatnevek eltérő
       névvariánsai miatt még nem azonosított duplikátumok) — külön női-Liga F
       konszolidációs szelet.
+- [x] S31 Női Liga F 2026/27 konszolidáció (a S30b-ben nyitva hagyott
+      szelet): a spanyol női élvonal 2026/27-e két verseny-entitás alatt élt
+      (research: `Liga F`, v1-import: `Primera División Femenina`), és a
+      research csapatnevei is variáltak. **10 csapatvariáns merge-elve**
+      `--via-alias` bizonyítékkal: Badalona (női) ← Levante Badalona W + FC
+      Badalona; Logroño (női) ← Logroño United (W); Tenerife (női) ← UD Tenerife
+      (W) + UDG Tenerife W; Madrid (női) ← Madrid CFF W + Madrid CF W;
+      Deportivo Alavés (női) ← Alaves N; Athletic Club (női) ← Ath. Bilbao;
+      Deportivo La Coruña (női) ← Deportivo A Coruna. Ezután a maradék **21**
+      `Primera División Femenina` 2026/27-es meccs átírva a `Liga F` 2026/27
+      szezonba (`match_competition_reassign`, audit + old_row + rollback
+      script; a régi szezonban 0 meccs maradt). A `dedupe fixtures` **12**
+      duplikátum-párt (v1 vs research, azonos idő/eredmény — köztük az S30b-ben
+      kézzel kezelt 3 is a szabályos úton) merge-elt; utána 0 csoport.
+      A Liga F 2026/27 így **114** meccs (egyetlen verseny alatt). Reverify
+      131 nap, 0 hiba; integrity **OK — de ADATHIÁNY**.
 - [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
@@ -266,12 +282,12 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   naponta hibára fut. A v1 repó csak olvasható referencia, ezért vagy a v1
   `node_modules` javítása (v1 írás), vagy a két agent kikapcsolása kell — külön döntés.
 
-### Záró mérések (S16–S30 után)
+### Záró mérések (S16–S31 után)
 
-- Meccs: **1 235 613** (a C7 duplikátum-köteg 554 sorral csökkentette: 439
+- Meccs: **1 235 600** (a C7 duplikátum-köteg 554 sorral csökkentette: 439
   azonos-napos, 144 dátumon-átnyúló, 5 kézi pár, 1 limit-próba; a korábbi
   19 merge ezen felül van).
-- Publish gate: **695 220** `verified_publish`, **537 307**
+- Publish gate: **695 225** `verified_publish`, **537 289**
   `provisional_publish`, **2 522** `withheld`.
 - Duplikátum: `duplikált kickoff-csoport: 0`, `duplikált fixture-csoport: 0`,
   `feloldatlan cross-source duplikátum: 0`; a `dedupe fixtures` dry-run
@@ -289,7 +305,7 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   blokkoló **0** (66 + 7 + 1 meccs feloldva, 58 + 6 + 1 nap reverify, 0 hiba).
   `RESULT_STATUS_INVARIANT`, `DUPLICATE_NATURAL_KEY`: **0**;
   `lezárt, eredmény nélkül`: **0**.
-- `lejárt, scheduled, eredmény nélkül`: **207** — mind 2026-12-10 és 12-15
+- `lejárt, scheduled, eredmény nélkül`: **205** — mind 2026-12-10 és 12-15
   közötti meccs (a hét utolsó napjai), a források még nem publikáltak
   eredményt rájuk. Kitalált eredmény nem kerül be; a pótlás forrásból
   (`result-fill`) vagy a következő ingest-kör dolga.

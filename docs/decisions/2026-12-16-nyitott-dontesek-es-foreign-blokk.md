@@ -125,7 +125,12 @@ A fixture-duplikátum csak akkor vonható össze, ha az azonosság bizonyított:
   `dedupe fixtures` (eredmény-egyezés mellett) rendezte. Ahol a verseny-entitás
   is eltért (Liga F vs Primera División Femenina), kézi `dedupe pair` döntött a
   research (kanonikus nevű) Liga F sor javára.
-- **Nyitva**: a Primera División Femenina 2026/27 maradék 21 v1-meccse a Liga F
-  research soraival szemben (eltérő csapatnévvariánsok, pl. Logroño (női) vs
-  Logroño United (W), Badalona (női) vs Levante Badalona W, Madrid (női) vs
-  Madrid CFF W) — külön női-liga konszolidációs szelet.
+- **Liga F 2026/27 konszolidáció (S31)**: ugyanaz a spanyol női élvonal a
+  researchben `Liga F`, a v1-importban `Primera División Femenina` néven élt.
+  10 csapatnévvariáns merge-elve (Badalona ← Levante Badalona W / FC Badalona;
+  Logroño ← Logroño United W; Tenerife ← UD Tenerife W / UDG Tenerife W;
+  Madrid ← Madrid CFF W / Madrid CF W; Deportivo Alavés ← Alaves N;
+  Athletic Club ← Ath. Bilbao; Deportivo La Coruña ← Deportivo A Coruna), a
+  maradék 21 v1-meccs átírva a Liga F 2026/27 szezonba, a 12 duplikátum-párt a
+  szabályos `dedupe fixtures` merge-elte. A régi `Primera División Femenina`
+  entitás megmaradt a történelmi szezonjaihoz (2013–2025/26).
