@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # Napközbeni research szinkron: friss envelope gyűjtés + discovery job a v2-nek.
 #
-# A research napi gyűjtő launchd-ágense (com.footballresearch.daily) le van
-# tiltva, ezért a `api/v1/daily/<év>/<hó>/<nap>.json` csak kézi futásra
+# A research napi gyűjtő launchd-ágensei (com.footballresearch.daily és
+# hu.bandi86.football.researchsync) le vannak tiltva, ezért a
+# `api/v1/daily/<év>/<hó>/<nap>.json` külső ütemezéssel vagy kézi futásra
 # frissül. Ez a script egyetlen, idempotens belépőpontot ad:
 #
 #   1) lefuttatja a research projekt collect-only pipeline-ját a mai napra;

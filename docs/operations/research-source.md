@@ -55,17 +55,25 @@ megadott könyvtárból olvassa ugyanazokat a fájlokat, amelyeket a research a
   így a nap végül duplikátum-mentes (`dedupe matches`/`dedupe variants`: 0),
   `integrity` → OK.
 
-## Ismert nyitott pontok
+## Ismert nyitott pontok (2026-12-16)
 
 - A research oldali 35 fuzzy duplikátum-pár kezelése a forrásnál történik; a
   v2-ben a napi záró dedupe-pass hidalja át.
-- Verseny-név-feloldás: a „Ligue 1 McDonald's” / „LaLiga EA Sports” típusú
-  szponzor-szuffixek és a walesi „Premier League” jelenleg új versenyt
-  nyitnak, amit a dedupe merge zár le; a következő szelet ezt megelőző
-  verseny-alias réteget ad (S38b).
+- A verseny-név-feloldás (szponzor-szuffixek, brit hazai nemzetek ligái,
+  walesi Premier League) az S38b óta aktív; a fenti alias-tábla szerint
+  kanonizál. Az ismeretlen nevek továbbra sem találgatnak.
 - A napi láncba bekötött automatikus dedupe-pass (S37e) a research job után
   lefut: a pontos duplikátumokat (azonos kickoff + csapatpár) a legrégebbi sor
   felé merge-eli; a 2026-11-20-i éles futásban 22 duplikátumot zárt le.
+- A research envelope eredmény nélküli (stale `scheduled`/`live`) sorokat is
+  tartalmazhat: 2026-12-16-i mérés szerint **83** lejárt, research-kapcsolt
+  kanonikus sor volt ilyen (többségüknél a research napi fájlban is
+  eredmény nélkül szerepel). Ezek valódi forrás-adathiányok vagy név-variáns
+  duplikátumok, nem írhatók fel kitalált eredménnyel. Részletek:
+  `docs/operations/2026-12-16-research-audit.md`.
+- A napi offline importok (`match-insight-import`, `player-import`) a
+  `scripts/v2-imports.sh` scriptből futnak a worker után; a részletes
+  audit és a javított előellenőrző script szintén az audit dokumentumban.
 
 ## Versenynevek kanonizálása (S38b)
 
@@ -144,9 +152,14 @@ a részletes adattal rendelkező napok minden meccse detail jobot kap.
 
 A v2 oldal csak azt látja, ami a research envelope-ban és a detail JSON-okban
 szerepel. A napi envelope akkor frissül, amikor a research gyűjtő lefut; a
-`com.footballresearch.daily` launchd ágens jelenleg **le van tiltva**
-(`~/Library/LaunchAgents/com.footballresearch.daily.plist.disabled`), ezért a
-napközben lezárult meccsek eseményei csak kézi gyűjtés után kerülnek be.
+`com.footballresearch.daily` és a `hu.bandi86.football.researchsync`
+launchd ágens jelenleg **le van tiltva** (a plistek `.disabled`
+utótaggal élnek), ezért a napközben lezárult meccsek eseményei csak kézi vagy
+külső ütemezésű gyűjtés után kerülnek be. A v2 worker ettől függetlenül
+naponta discovery + 4 órás refresh-sávokat futtat a `research` policy-ra
+(`ops.source_policy.events`: discovery 1440 perc, refresh 360 perc), és a
+`scripts/research-sync.sh` egy idempotens belépőpontot ad a gyűjtés +
+discovery job indításához.
 
 Kézi frissítés egy napra (a repón kívül, a research gyökérből):
 

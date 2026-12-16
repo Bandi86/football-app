@@ -18,7 +18,39 @@ import subprocess
 import sys
 import unicodedata
 from collections import Counter
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
+from zoneinfo import ZoneInfo
+
+
+def load_dotenv() -> None:
+    """A repo .env fájljából pótolja a hiányzó DATABASE_URL-t (felülírás nélkül)."""
+    if os.environ.get("DATABASE_URL"):
+        return
+    env_path = Path(__file__).resolve().parent.parent / ".env"
+    if not env_path.exists():
+        return
+    for line in env_path.read_text().splitlines():
+        line = line.strip()
+        if not line or line.startswith("#") or "=" not in line:
+            continue
+        key, value = line.split("=", 1)
+        if key.strip() == "DATABASE_URL" and value.strip():
+            os.environ["DATABASE_URL"] = value.strip().strip('"').strip("'")
+            return
+
+
+def local_date(kickoff: dict) -> str | None:
+    """A kickoff helyi naptári napja (a forrás timezone mezője alapján)."""
+    utc = kickoff.get("utc")
+    if not utc:
+        return None
+    try:
+        parsed = datetime.fromisoformat(utc.replace("Z", "+00:00"))
+        tz = ZoneInfo(kickoff.get("timezone") or "Europe/Budapest")
+        return parsed.astimezone(tz).date().isoformat()
+    except (ValueError, KeyError):
+        return None
 
 API_ROOT = Path(
     os.environ.get(
@@ -62,6 +94,38 @@ def fold(value: str) -> str:
     return " ".join(re.sub(r"[^a-z0-9]+", " ", ascii_value.lower()).split())
 
 
+def _country_mapping() -> dict[str, str]:
+    """A domain `iso3_to_iso2` táblájának kiolvasása a Rust forrásból."""
+    src = Path(__file__).resolve().parent.parent / "rust/crates/domain/src/identity.rs"
+    try:
+        text = src.read_text()
+    except OSError:
+        return {}
+    block = re.search(r"fn iso3_to_iso2\(code: &str\).*?match code \{(.*?)\n    \}", text, re.S)
+    if not block:
+        return {}
+    table: dict[str, str] = {}
+    for left, right in re.findall(r'((?:"[A-Z]{3}"\s*(?:\|\s*)?)+)=>\s*"([A-Z]{2})"', block.group(1)):
+        for code in re.findall(r'"([A-Z]{3})"', left):
+            table[code] = right
+    return table
+
+
+ISO3_TO_ISO2 = _country_mapping()
+
+
+def canonical_country(raw: str) -> str:
+    """Research országkód → v2 verseny-országkód (GB alá, ISO3 → ISO2)."""
+    upper = raw.strip().upper()
+    if not upper:
+        return "INT"
+    if upper in {"ENG", "SCO", "WAL", "NIR"} or upper.startswith("GB-"):
+        return "GB"
+    if upper == "INT":
+        return "XX"
+    return ISO3_TO_ISO2.get(upper, upper)
+
+
 def canonical_competition(competition: dict) -> tuple[str, str]:
     name = (competition.get("name") or "").strip()
     if not name:
@@ -70,7 +134,7 @@ def canonical_competition(competition: dict) -> tuple[str, str]:
     alias = ALIASES.get((raw_country, name.lower()))
     if alias:
         return alias
-    return name or "Ismeretlen verseny", raw_country or "INT"
+    return name or "Ismeretlen verseny", canonical_country(raw_country)
 
 
 def v2_competitions(database_url: str | None) -> set[tuple[str, str]] | None:
@@ -107,6 +171,8 @@ def check_day(date: str, v2: set[tuple[str, str]] | None) -> None:
 
     missing_kickoff = [m for m in data if not (m.get("kickoff") or {}).get("utc")]
     match_day_shift = 0
+    stale_open = 0
+    cutoff = datetime.now(timezone.utc) - timedelta(hours=3)
     in_day_duplicates = Counter()
     finished_without_result = 0
     finished = 0
@@ -145,8 +211,14 @@ def check_day(date: str, v2: set[tuple[str, str]] | None) -> None:
         if YOUTH_RE.search(name):
             youth += 1
         kickoff = (m.get("kickoff") or {}).get("utc")
-        if kickoff and not kickoff.startswith(date):
-            match_day_shift += 1
+        if kickoff:
+            kd = local_date(m.get("kickoff") or {})
+            if kd and kd != date:
+                match_day_shift += 1
+            if status in ("scheduled", "live") and datetime.fromisoformat(
+                kickoff.replace("Z", "+00:00")
+            ) < cutoff:
+                stale_open += 1
 
     duplicates = sum(1 for count in in_day_duplicates.values() if count > 1)
     new_competitions = []
@@ -159,7 +231,8 @@ def check_day(date: str, v2: set[tuple[str, str]] | None) -> None:
     print(f"  meccsek: {matches}, befejezett: {finished}, eredmény nélkül: {finished_without_result}")
     print(f"  oddsos meccs: {odds_matches}, hiányzó kickoff: {len(missing_kickoff)}")
     print(f"  napon belüli duplikátum-kulcs: {duplicates}")
-    print(f"  kickoff a naptári napon kívül: {match_day_shift}")
+    print(f"  kickoff a helyi naptári napon kívül: {match_day_shift}")
+    print(f"  lejárt nyitott (scheduled/live): {stale_open}")
     print(f"  versenyek: {len(competitions)}, nemzetközi (INT) meccs: {empty_country}")
     print(f"  női meccsek: {women}, utánpótlás meccsek: {youth}")
     if v2 is not None:
@@ -175,6 +248,7 @@ def main() -> int:
     if not dates:
         print(__doc__)
         return 2
+    load_dotenv()
     v2 = v2_competitions(os.environ.get("DATABASE_URL"))
     if v2 is None:
         print("(a DATABASE_URL nincs beállítva vagy a psql nem elérhető: v2-összehasonlítás kihagyva)")

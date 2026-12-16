@@ -405,3 +405,21 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
       (`b981186`, `aaf00a6`), ezért néhány itteni változás azokban a commitokban
       szerepel; minden változás megvan, a fa tiszta, a branch pusholva.
 - Következő döntési pont: 4. feladat (research rész) hatóköre és szeletei.
+
+## 11. Rendezési kör — 4. szelet: Research integráció (2026-12-16)
+
+- [x] Audit: `docs/operations/2026-12-16-research-audit.md` — integrációs
+      pontok, talált hibák, adatállapot-elemzés, nyitott javaslatok.
+- [x] `scripts/precheck-research-days.py`: országkód-kanonizálás a v2
+      összehasonlításhoz (ISO3→ISO2, ENG/WAL/SCO/NIR→GB, INT→XX), helyi nap
+      a kickoff időzónájából, `.env` betöltése, új stale-open mérőszám.
+- [x] `scripts/research-sync.sh` komment + `docs/operations/research-source.md`
+      és `research-sync.md` frissítve (letiltott launchd ágensek, worker
+      discovery 1440 / refresh 360 perc, `v2-imports.sh`).
+- [x] Adatállapot: 83 lejárt research-kapcsolt scheduled/live sor; 78 forrás-
+      adathiány, 5 finished-UID esetéből mind duplikátum/placeholder/rossz
+      nemi hozzárendelés -> nincs biztonságos eredménypótlás, DB nem módosult.
+- [x] Ellenőrzés: `python3 -m py_compile` EXIT 0, `bash -n` EXIT 0,
+      `cargo test -p football-ingest --test research --test research_materialize`
+      EXIT 0 (15 + 5 teszt).
+- Következő döntési pont: 5. feladat (teljes backend átnézése).

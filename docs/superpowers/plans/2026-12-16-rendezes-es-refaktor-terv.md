@@ -78,12 +78,30 @@ Elvégzett szeletek:
       a .env betöltésével); `cargo clippy -p football-storage -p football-api -p footballctl` zöld.
 - [ ] Megjegyzés: a production `unwrap/expect` átvizsgálás szerint nincs
       kérésfeldolgozási útvonalon; a 28 találat konstans vagy invariáns.
-## 4. Research rész felülvizsgálata — TERVEZÉS
+## 4. Research rész felülvizsgálata — KÉSZ (audit + eszközjavítás)
 
-- [ ] 4a: a research források, adapterek, integrációs pontok és dokumentáció
-      feltérképezése.
-- [ ] 4b: hibák, hiányok pótlása, bővítés tesztekkel.
-
+- [x] 4a: teljes v2-oldali research integráció áttekintve (adapter,
+      esemény/insight/player modulok, worker scheduler/tick, offline
+      importok, `v2-imports.sh`, `research-sync.sh`, dokumentáció).
+      Részletes eredmény: `docs/operations/2026-12-16-research-audit.md`.
+- [x] 4b: `scripts/precheck-research-days.py` javítások:
+      (1) a v2-összehasonlítás országkód-kanonizálása (ISO3→ISO2, GB, INT→XX)
+      a domain táblájából — korábban minden versenyt újnak jelzett;
+      (2) a kickoff nap-ellenőrzés a helyi időzónából számol, nem UTC-ből;
+      (3) hiányzó `DATABASE_URL` esetén a repo `.env`-jét olvassa;
+      (4) új „lejárt nyitott (scheduled/live)” mérőszám.
+      `scripts/research-sync.sh` és a két research dokumentum frissítve a
+      jelenlegi (letiltott launchd ágens, worker 1440/360 perces policy,
+      `v2-imports.sh`) állapotra.
+- [x] 4c: adatállapot-elemzés: 83 lejárt research-kapcsolt kanonikus sor
+      (78 esetben a research napi fájl is eredmény nélküli — forrás-adathiány;
+      5 esetben a research finished, de mind duplikátum/placeholder/rossz
+      nemi hozzárendelés, ezért biztonságos, forrásból pótolható eredmény
+      nincs). Adatmódosítás nem történt; a tisztítás külön auditált szelet.
+- [x] Ellenőrzés: `python3 -m py_compile scripts/precheck-research-days.py`
+      EXIT 0; `bash -n scripts/research-sync.sh` EXIT 0;
+      `cargo test -p football-ingest --test research --test research_materialize -- --test-threads=1`
+      EXIT 0 (15 + 5 teszt).
 ## 5. Backend átnézése — TERVEZÉS
 
 - [ ] 5a: crate-enkénti audit (domain, storage, ingest, identity, verification,
