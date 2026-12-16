@@ -52,6 +52,18 @@ checkpoint + commit; a v1 launchd jobok külön döntési pont.
       archívumból pótolva (`match_result_restore`), így a „lezárt, eredmény
       nélkül” 9 → 0. Mért záró állapot: verified 695 427, provisional 537 279,
       withheld 2 607; integrity OK — de ADATHIÁNY.
+- [x] S24 Duplikátum-köteg (C7): a 2026-os ablakban **439 azonos-napos** és
+      **144 dátumon-átnyúló** élő fixture-pár összevonva. Két kód-hiba okozta
+      a korábbi kudarcot: a csoportosítás a placeholder/canceled sort is
+      jelöltnek látta, az azonosság-őr pedig a szezont a pár részének
+      tekintette. Kód: `duplicate_fixture_groups` csak élő sort jelöl;
+      `is_same_fixture` szezon nélkül; új `straddling_fixture_pairs` +
+      `same_fixture_any_day` őr a 24 órán belüli, más UTC-napra eső párokra
+      (egyező eredmény vagy date_only kell). 5 kézi pár-merge bizonyítékkal
+      (3 AFCON fordított orientációjú v1-sor, ukrán Premier League,
+      NCAAM postponed → lejátszott). Maradt **2** ellentmondó eredményű pár
+      (Stabæk–Lyn 2026-08-08: 4-3 vs 2-0; AmaZulu–Milford 2026-11-28:
+      0-2 vs 1-0) — forrás-egyeztetés kell, addig nincs merge.
 - [x] S17 18 függő identitás-review lezárása (B5): 9 csonk-merge (Lens, Saint-Malo,
       Toulouse, Nantes, Strasbourg, Marseille, Fleury 91, Burnley, CS Dinamo), 8 új
       forrás-ref, Sporting San José ország XX→CR, 18 döntés. Függő review: **18 → 0**.
@@ -161,18 +173,26 @@ idejű, fordulóval ellátott sorba (`match_dedupe_merge` 5); ezután a
   naponta hibára fut. A v1 repó csak olvasható referencia, ezért vagy a v1
   `node_modules` javítása (v1 írás), vagy a két agent kikapcsolása kell — külön döntés.
 
-### Záró mérések (S16–S20 után)
+### Záró mérések (S16–S24 után)
 
-- Meccs: **1 236 282** (a merge-ek 19-cel csökkentették: 15 Première Ligue + 4
-  természetes-kulcs duplikátum).
-- Publish gate: **695 427** `verified_publish`, **537 279** `provisional_publish`,
-  **2 607** `withheld` (S21–S23 után; a placeholder-kapu sorok törlése és a
-  371 visszaállított meccs miatt).
+- Meccs: **1 235 728** (a C7 duplikátum-köteg 554 sorral csökkentette: 439
+  azonos-napos, 144 dátumon-átnyúló, 5 kézi pár, 1 limit-próba; a korábbi
+  19 merge ezen felül van).
+- Publish gate: **695 266** `verified_publish`, **537 296**
+  `provisional_publish`, **2 602** `withheld`.
+- Duplikátum: `duplikált kickoff-csoport: 0`, `duplikált fixture-csoport: 0`,
+  `feloldatlan cross-source duplikátum: 0`; a `dedupe fixtures` dry-run
+  legfeljebb **2** kockázatos párt lát (ellentmondó eredmény, lásd S24).
 - Függő identitás-review: **18 → 0**. FOREIGN-blokkolt withheld: **2** (a két
   forrás-ellenőrzést igénylő C-csoportos meccs).
 - `XX` országú csapat: 1 727 → **1 681**; nem ISO országkód: 4 → **0** (csak `INT`).
 - `footballctl integrity`: hard hiba mind 0; `verdict: OK — de ADATHIÁNY`.
-  Maradó, tudatosan nyitott blokkolók S21–S23 után: `MATCH_RESULT_REQUIRED` 2 521,
-  `PENS_WITHOUT_ET` 69, `MATERIAL_SOURCE_CONFLICT` 6,
+  Maradó, tudatosan nyitott blokkolók: `MATCH_RESULT_REQUIRED` 2 521,
+  `PENS_WITHOUT_ET` 66, `MATERIAL_SOURCE_CONFLICT` 7,
   `FOREIGN_TEAMS_DOMESTIC_COMPETITION` 2, `SAME_TEAM_BOTH_SIDES` 1.
-  `RESULT_STATUS_INVARIANT` és `DUPLICATE_NATURAL_KEY`: **0**.
+  `RESULT_STATUS_INVARIANT`, `DUPLICATE_NATURAL_KEY`: **0**;
+  `lezárt, eredmény nélkül`: **0**.
+- `lejárt, scheduled, eredmény nélkül`: **209** — mind 2026-12-10 és 12-15
+  közötti meccs (a hét utolsó napjai), a források még nem publikáltak
+  eredményt rájuk. Kitalált eredmény nem kerül be; a pótlás forrásból
+  (`result-fill`) vagy a következő ingest-kör dolga.

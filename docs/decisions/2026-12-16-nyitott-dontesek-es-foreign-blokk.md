@@ -72,3 +72,27 @@ oldódik.
 - A v1 launchd jobok (`hu.footballapp.hints`, `hu.footballapp.predictionreport`)
   továbbra is naponta hibára futnak (a v1 `node_modules`-ból hiányzó `pg`);
   a javításuk a v1 repó írása vagy a jobok kikapcsolása — külön döntés.
+
+## 5. Duplikátum-rendezés (S24) — bizonyíték-szabály
+
+A fixture-duplikátum csak akkor vonható össze, ha az azonosság bizonyított:
+
+1. **Azonos napon** (UTC): azonos verseny + csapatpár + orientáció, és az
+   eredmény egyezik vagy az egyik oldalon hiányzik. A szezon **nem** része a
+   kulcsnak: ugyanaz a verseny + csapatpár + nap nem lehet két külön szezonban
+   valódi, a `season_id` eltérés forrás-feloldási hiba. Tükrözött orientáció
+   (A–B / B–A) soha nem auto-merge.
+2. **Dátumon átnyúló** (24 órán belül, más UTC-nap): ugyanaz a szabály, de az
+   eredmény-őr szigorúbb: vagy mindkét oldalon van eredmény és azonos, vagy csak
+   az egyik oldalon van eredmény és a másik `date_only`. Ez a v1-import
+   helyi-dátum + 13:00/14:00 UTC placeholder idejű sorait fedi le.
+3. **Leállított (`canceled`) és archivált placeholder sor nem jelölt** — sem
+   túlélőként, sem áldozatként. Korábban egy placeholder győztes az élő sort is
+   leállította, és a fixture mindkét sorból eltűnt.
+4. **Ellentmondó eredmény → nincs merge.** Két pár maradt ilyen
+   (Stabæk–Lyn 2026-08-08: 4-3 vs 2-0; AmaZulu–Milford 2026-11-28: 0-2 vs 1-0);
+   ezekhez forrás-ellenőrzés kell, kitalált eredmény nem kerülhet be.
+5. **Fordított orientációjú, de azonos eredményű v1-sor** (3 AFCON-selejtező,
+   ukrán Premier League) kézi merge, jegyzettel: a v1-sor eredménye a kanonikus
+   irányban szerepel, tehát a csapat-orientáció a hiba, nem az eredmény. A
+   túlélő mindig a pontos idejű, provenance-szel bíró research sor.

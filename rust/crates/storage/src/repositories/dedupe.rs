@@ -1574,6 +1574,12 @@ pub async fn duplicate_fixture_groups(
                     OR m.kickoff_at >= (($1::date)::timestamp AT TIME ZONE 'UTC'))
                AND ($2::date IS NULL
                     OR m.kickoff_at < ((($2::date + 1))::timestamp AT TIME ZONE 'UTC'))
+               -- S319: csak élő sor lehet fixture-duplikátum jelölt. A
+               -- canceled sor leállított/elmaradt meccs, a placeholder
+               -- archivált duplikátum; egyiket sem szabad túlélőként
+               -- megtartani vagy élő sorral összeolvasztani.
+               AND m.status <> 'canceled'
+               AND NOT m.duplicate_placeholder
         ),
         grp AS (
             -- S97b: a szezon NEM része a duplikátum-kulcsnak. Ugyanaz a
@@ -1654,9 +1660,15 @@ pub async fn duplicate_fixture_groups(
     Ok(groups)
 }
 
-/// Auto-merge őr fixture-párra: azonos verseny/szezon/csapat-pár/UTC-nap,
+/// Auto-merge őr fixture-párra: azonos verseny/csapat-pár/UTC-nap,
 /// AZONOS orientáció (tükrözött pár → false, kézi döntés), és az eredmények
 /// egyeznek vagy az egyik hiányzik. Eltérő eredmény → false (fail-closed).
+///
+/// S97b/S319: a szezon szándékosan NEM része az azonosságnak — ugyanaz a
+/// verseny + csapatpár + UTC-nap nem lehet két külön szezonban valódi, a
+/// season_id eltérés forrás-feloldási hiba. A csoportosító kulcs is így
+/// számol; korábban az őr emiatt utasította el a valódi párokat (mért:
+/// ~400 pár a 2026-os fixture-dedupe körben).
 pub async fn is_same_fixture(pool: &PgPool, survivor: Uuid, duplicate: Uuid) -> Result<bool> {
     let same: bool = sqlx::query_scalar(
         "SELECT EXISTS(
@@ -1667,7 +1679,6 @@ pub async fn is_same_fixture(pool: &PgPool, survivor: Uuid, duplicate: Uuid) -> 
               LEFT JOIN core.match_result rd ON rd.match_id = d.id
              WHERE s.id = $1
                AND s.competition_id = d.competition_id
-               AND s.season_id = d.season_id
                AND (s.kickoff_at AT TIME ZONE 'UTC')::date = (d.kickoff_at AT TIME ZONE 'UTC')::date
                AND s.home_team_id = d.home_team_id
                AND s.away_team_id = d.away_team_id
@@ -1767,6 +1778,227 @@ pub async fn same_fixture_identity_any_day(
     Ok(same)
 }
 
+// ---------------------------------------------------------------------------
+// S319b — dátumon átnyúló (24 órán belüli) fixture-duplikátumok
+// ---------------------------------------------------------------------------
+//
+// A források eltérő dátum-pontossággal dolgoznak: a v1-import sokszor csak a
+// HELYI dátumot ismeri (date_only, 14:00/00:00 UTC placeholder idővel), a
+// research sor a pontos UTC-kickoffot. Amerikai/ázsiai esti meccseknél a két
+// dátum egy UTC-nappal elcsúszik, ezért a nap-kulcsú csoportosítás nem látja
+// őket — a duplikátum a naptárban két egymást követő napon jelenik meg.
+
+/// Egy dátumon átnyúló duplikátum-pár egy oldala.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StraddlingSide {
+    pub match_id: Uuid,
+    pub kickoff_at: DateTime<Utc>,
+    pub kickoff_precision: String,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub provenance_count: i64,
+    pub source_codes: String,
+    pub gate_state: Option<String>,
+    pub home_ft: Option<i16>,
+    pub away_ft: Option<i16>,
+}
+
+impl StraddlingSide {
+    /// Csak akkor van eredmény, ha mindkét félidő-érték megvan.
+    pub fn has_result(&self) -> bool {
+        self.home_ft.is_some() && self.away_ft.is_some()
+    }
+}
+
+/// Azonos verseny + csapatpár + orientáció, 24 órán belüli kickoff, DE eltérő
+/// UTC-nap. Az `earlier` a korábbi kickoffú sor.
+#[derive(Debug, Clone, serde::Serialize)]
+pub struct StraddlingFixturePair {
+    pub competition_name: String,
+    pub home_name: String,
+    pub away_name: String,
+    pub earlier: StraddlingSide,
+    pub later: StraddlingSide,
+    pub mirrored: bool,
+}
+
+#[derive(sqlx::FromRow)]
+struct StraddlingFlatRow {
+    competition_name: String,
+    home_name: String,
+    away_name: String,
+    mirrored: bool,
+    a_id: Uuid,
+    a_kickoff: DateTime<Utc>,
+    a_precision: String,
+    a_status: String,
+    a_created: DateTime<Utc>,
+    a_sources: String,
+    a_prov: i64,
+    a_gate: Option<String>,
+    a_home_ft: Option<i16>,
+    a_away_ft: Option<i16>,
+    b_id: Uuid,
+    b_kickoff: DateTime<Utc>,
+    b_precision: String,
+    b_status: String,
+    b_created: DateTime<Utc>,
+    b_sources: String,
+    b_prov: i64,
+    b_gate: Option<String>,
+    b_home_ft: Option<i16>,
+    b_away_ft: Option<i16>,
+}
+
+/// Dátumon átnyúló, élő fixture-duplikátum párok. Csak élő sorok (nem
+/// leállított, nem archivált placeholder), és csak 24 órán belüli, de más
+/// UTC-napra eső kickoffok.
+pub async fn straddling_fixture_pairs(
+    pool: &PgPool,
+    from: Option<chrono::NaiveDate>,
+    to: Option<chrono::NaiveDate>,
+) -> Result<Vec<StraddlingFixturePair>> {
+    let rows = sqlx::query_as::<_, StraddlingFlatRow>(
+        "WITH live AS (
+            SELECT m.id, m.competition_id, m.home_team_id, m.away_team_id,
+                   m.kickoff_at, m.kickoff_precision, m.status, m.created_at,
+                   LEAST(m.home_team_id, m.away_team_id) AS lo,
+                   GREATEST(m.home_team_id, m.away_team_id) AS hi,
+                   (m.kickoff_at AT TIME ZONE 'UTC')::date AS kd
+              FROM core.match m
+             WHERE m.status <> 'canceled'
+               AND NOT m.duplicate_placeholder
+               AND ($1::date IS NULL
+                    OR (m.kickoff_at AT TIME ZONE 'UTC')::date >= ($1::date - 1))
+               AND ($2::date IS NULL
+                    OR (m.kickoff_at AT TIME ZONE 'UTC')::date <= ($2::date + 1))
+         )
+         SELECT c.name AS competition_name, th.name AS home_name, ta.name AS away_name,
+                (a.home_team_id = b.away_team_id
+                 AND a.away_team_id = b.home_team_id) AS mirrored,
+                a.id AS a_id, a.kickoff_at AS a_kickoff,
+                a.kickoff_precision AS a_precision, a.status AS a_status,
+                a.created_at AS a_created,
+                COALESCE((SELECT string_agg(DISTINCT src.code, ',' ORDER BY src.code)
+                            FROM fact.provenance p
+                            JOIN stage.observation o ON o.id = p.observation_id
+                            JOIN ops.source src ON src.id = o.source_id
+                           WHERE p.subject_kind = 'match' AND p.subject_id = a.id), '') AS a_sources,
+                (SELECT count(*) FROM fact.provenance p
+                  WHERE p.subject_kind = 'match' AND p.subject_id = a.id)::bigint AS a_prov,
+                (SELECT g.state FROM ops.publish_gate g WHERE g.match_id = a.id
+                  ORDER BY g.publish_date DESC LIMIT 1) AS a_gate,
+                ra.home_ft AS a_home_ft, ra.away_ft AS a_away_ft,
+                b.id AS b_id, b.kickoff_at AS b_kickoff,
+                b.kickoff_precision AS b_precision, b.status AS b_status,
+                b.created_at AS b_created,
+                COALESCE((SELECT string_agg(DISTINCT src.code, ',' ORDER BY src.code)
+                            FROM fact.provenance p
+                            JOIN stage.observation o ON o.id = p.observation_id
+                            JOIN ops.source src ON src.id = o.source_id
+                           WHERE p.subject_kind = 'match' AND p.subject_id = b.id), '') AS b_sources,
+                (SELECT count(*) FROM fact.provenance p
+                  WHERE p.subject_kind = 'match' AND p.subject_id = b.id)::bigint AS b_prov,
+                (SELECT g.state FROM ops.publish_gate g WHERE g.match_id = b.id
+                  ORDER BY g.publish_date DESC LIMIT 1) AS b_gate,
+                rb.home_ft AS b_home_ft, rb.away_ft AS b_away_ft
+           FROM live a
+           JOIN live b
+             ON b.competition_id = a.competition_id
+            AND b.lo = a.lo AND b.hi = a.hi
+            AND b.kickoff_at > a.kickoff_at
+            AND b.kickoff_at - a.kickoff_at < interval '24 hours'
+            AND b.kd <> a.kd
+           JOIN core.competition c ON c.id = a.competition_id
+           JOIN core.team th ON th.id = a.home_team_id
+           JOIN core.team ta ON ta.id = a.away_team_id
+           LEFT JOIN core.match_result ra ON ra.match_id = a.id
+           LEFT JOIN core.match_result rb ON rb.match_id = b.id
+          ORDER BY a.kickoff_at, c.name",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await?;
+
+    Ok(rows
+        .into_iter()
+        .map(|r| StraddlingFixturePair {
+            competition_name: r.competition_name,
+            home_name: r.home_name,
+            away_name: r.away_name,
+            mirrored: r.mirrored,
+            earlier: StraddlingSide {
+                match_id: r.a_id,
+                kickoff_at: r.a_kickoff,
+                kickoff_precision: r.a_precision,
+                status: r.a_status,
+                created_at: r.a_created,
+                provenance_count: r.a_prov,
+                source_codes: r.a_sources,
+                gate_state: r.a_gate,
+                home_ft: r.a_home_ft,
+                away_ft: r.a_away_ft,
+            },
+            later: StraddlingSide {
+                match_id: r.b_id,
+                kickoff_at: r.b_kickoff,
+                kickoff_precision: r.b_precision,
+                status: r.b_status,
+                created_at: r.b_created,
+                provenance_count: r.b_prov,
+                source_codes: r.b_sources,
+                gate_state: r.b_gate,
+                home_ft: r.b_home_ft,
+                away_ft: r.b_away_ft,
+            },
+        })
+        .collect())
+}
+
+/// Dátumon átnyúló (24 órán belüli) duplikátum-pár biztonsági őre. Akkor igaz,
+/// ha azonos verseny + csapatpár + orientáció, a kickoff 24 órán belül van,
+/// mindkét sor él, ÉS az eredmények nem mondanak ellent:
+///   * mindkettőnek van eredménye és azonos, vagy
+///   * csak az egyiknek van eredménye, a másik date_only (durva dátum), vagy
+///   * egyiknek sincs eredménye.
+///
+/// A szezon szándékosan nem feltétel (S97b/S319): az eltérő season_id
+/// forrás-feloldási hiba, nem valódi különbség.
+pub async fn same_fixture_any_day(pool: &PgPool, survivor: Uuid, duplicate: Uuid) -> Result<bool> {
+    let same: bool = sqlx::query_scalar(
+        "SELECT EXISTS(
+            SELECT 1
+              FROM core.match s
+              JOIN core.match d ON d.id = $2
+              LEFT JOIN core.match_result rs ON rs.match_id = s.id
+              LEFT JOIN core.match_result rd ON rd.match_id = d.id
+             WHERE s.id = $1
+               AND s.competition_id = d.competition_id
+               AND s.home_team_id = d.home_team_id
+               AND s.away_team_id = d.away_team_id
+               AND s.status <> 'canceled' AND d.status <> 'canceled'
+               AND NOT s.duplicate_placeholder AND NOT d.duplicate_placeholder
+               AND s.kickoff_at <> d.kickoff_at
+               AND abs(extract(epoch FROM (s.kickoff_at - d.kickoff_at))) < 86400
+               AND (
+                 (rs.match_id IS NOT NULL AND rd.match_id IS NOT NULL
+                  AND rs.home_ft IS NOT DISTINCT FROM rd.home_ft
+                  AND rs.away_ft IS NOT DISTINCT FROM rd.away_ft)
+                 OR (rs.match_id IS NULL AND rd.match_id IS NULL)
+                 OR (rs.match_id IS NOT NULL AND rd.match_id IS NULL
+                     AND d.kickoff_precision = 'date_only')
+                 OR (rs.match_id IS NULL AND rd.match_id IS NOT NULL
+                     AND s.kickoff_precision = 'date_only')
+               )
+        )",
+    )
+    .bind(survivor)
+    .bind(duplicate)
+    .fetch_one(pool)
+    .await?;
+    Ok(same)
+}
 // ---------------------------------------------------------------------------
 // S96 — cross-source csapatnév-változat duplikátumok (bizonyíték-alapú)
 // ---------------------------------------------------------------------------

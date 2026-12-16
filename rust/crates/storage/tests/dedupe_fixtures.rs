@@ -6,7 +6,7 @@ use chrono::{TimeZone, Utc};
 use football_storage::object_store::StoredArtifact;
 use football_storage::repositories::dedupe::{
     duplicate_fixture_groups, is_same_fixture, is_same_instant_fixture, merge_duplicate,
-    same_fixture_identity,
+    same_fixture_any_day, same_fixture_identity, straddling_fixture_pairs,
 };
 use football_storage::repositories::worker::{RawCapture, persist_raw};
 use football_storage::test_support::test_pool;
@@ -365,9 +365,9 @@ async fn different_season_same_instant_is_one_group_and_mergeable() {
         .await
         .unwrap();
 
-    // A régi napi csoportosítás (szezonnal) nem látta őket...
-    assert!(!is_same_fixture(&pool, id_a, id_b).await.unwrap());
-    // ...a szezon nélküli csoportosítás igen.
+    // S97b/S319: a szezon nélküli őr azonosnak látja őket.
+    assert!(is_same_fixture(&pool, id_a, id_b).await.unwrap());
+    // A szezon nélküli csoportosítás is egy csoportba teszi őket.
     let groups = duplicate_fixture_groups(
         &pool,
         Some(instant.date_naive()),
@@ -388,4 +388,209 @@ async fn different_season_same_instant_is_one_group_and_mergeable() {
         .await
         .unwrap();
     assert_eq!(left, 1);
+}
+
+/// S319: eltérő szezon ÉS eltérő kickoff, de azonos verseny/csapatpár/UTC-nap
+/// — ugyanaz a fixture, a season_id forrás-feloldási hiba. Korábban az őr
+/// emiatt utasította el (~400 pár a 2026-os körben).
+#[tokio::test]
+async fn different_season_different_kickoff_is_mergeable() {
+    let pool = test_pool().await;
+    let a = Utc.with_ymd_and_hms(2015, 10, 4, 12, 0, 0).unwrap();
+    let b = Utc.with_ymd_and_hms(2015, 10, 4, 15, 0, 0).unwrap();
+    let (comp, _season, _h, _a, id_a, id_b) =
+        seed_fixture_pair(&pool, a, b, Some((2, 1)), Some((2, 1)), false).await;
+    let other_season = Uuid::now_v7();
+    sqlx::query("INSERT INTO core.season (id, competition_id, label) VALUES ($1,$2,'2016')")
+        .bind(other_season)
+        .bind(comp)
+        .execute(&pool)
+        .await
+        .unwrap();
+    sqlx::query("UPDATE core.match SET season_id = $2 WHERE id = $1")
+        .bind(id_b)
+        .bind(other_season)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert!(is_same_fixture(&pool, id_a, id_b).await.unwrap());
+    merge_duplicate(&pool, id_a, id_b, "S319 teszt: eltérő szezon")
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM core.match")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 1);
+}
+
+/// S319: a leállított (canceled) és az archivált placeholder sor nem
+/// fixture-duplikátum jelölt — nem lehet élő sorral összeolvasztani.
+#[tokio::test]
+async fn canceled_and_placeholder_rows_are_not_fixture_candidates() {
+    let pool = test_pool().await;
+    let a = Utc.with_ymd_and_hms(2015, 9, 19, 12, 0, 0).unwrap();
+    let b = Utc.with_ymd_and_hms(2015, 9, 19, 13, 0, 0).unwrap();
+    let (_c, _s, _h, _a, _id_a, id_b) =
+        seed_fixture_pair(&pool, a, b, Some((1, 1)), Some((1, 1)), false).await;
+    sqlx::query("UPDATE core.match SET status='canceled' WHERE id=$1")
+        .bind(id_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        duplicate_fixture_groups(&pool, None, None, None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "canceled sor nem alkot csoportot"
+    );
+
+    sqlx::query("UPDATE core.match SET status='canceled', duplicate_placeholder=true WHERE id=$1")
+        .bind(id_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        duplicate_fixture_groups(&pool, None, None, None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "placeholder sor nem alkot csoportot"
+    );
+}
+
+/// S319b: a UTC-éjfélen átnyúló (más UTC-napra eső) duplikátumot a nap-kulcsú
+/// csoportosítás nem látja; a dátumon átnyúló párlista igen, és a pár
+/// bizonyítottan merge-elhető (a pontos kickoffú sor marad).
+#[tokio::test]
+async fn straddling_pair_across_utc_midnight_is_found_and_mergeable() {
+    let pool = test_pool().await;
+    let a = Utc.with_ymd_and_hms(2015, 9, 19, 22, 30, 0).unwrap();
+    let b = Utc.with_ymd_and_hms(2015, 9, 20, 14, 0, 0).unwrap();
+    let (_c, _s, _h, _a, id_a, id_b) =
+        seed_fixture_pair(&pool, a, b, Some((2, 1)), Some((2, 1)), false).await;
+    sqlx::query("UPDATE core.match SET kickoff_precision='date_only' WHERE id=$1")
+        .bind(id_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    assert!(
+        duplicate_fixture_groups(&pool, None, None, None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "a nap-kulcsú csoportosítás nem látja"
+    );
+
+    let pairs = straddling_fixture_pairs(&pool, None, None).await.unwrap();
+    assert_eq!(pairs.len(), 1, "egy dátumon átnyúló pár");
+    assert_eq!(pairs[0].earlier.match_id, id_a);
+    assert_eq!(pairs[0].later.match_id, id_b);
+    assert!(!pairs[0].mirrored);
+    assert!(pairs[0].earlier.has_result() && pairs[0].later.has_result());
+    assert!(same_fixture_any_day(&pool, id_a, id_b).await.unwrap());
+
+    merge_duplicate(&pool, id_a, id_b, "S319b teszt")
+        .await
+        .unwrap();
+    let left: i64 = sqlx::query_scalar("SELECT count(*) FROM core.match")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    assert_eq!(left, 1, "az áldozat törölve");
+    let (kickoff, precision): (chrono::DateTime<Utc>, String) =
+        sqlx::query_as("SELECT kickoff_at, kickoff_precision FROM core.match WHERE id=$1")
+            .bind(id_a)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kickoff, a, "a pontos kickoff marad");
+    assert_eq!(precision, "exact");
+    // Az archívum megőrzi a durva (date_only) időpontot.
+    let archived: String = sqlx::query_scalar(
+        "SELECT payload->'match'->>'kickoff_at' FROM ops.dedupe_archive WHERE duplicate_id=$1",
+    )
+    .bind(id_b)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert!(archived.starts_with("2015-09-20"));
+}
+
+/// S319b: ha a két sor eredménye ellentmond, a pár listázódik (kézi döntés),
+/// de az őr nem engedi az auto-merge-et.
+#[tokio::test]
+async fn straddling_guard_refuses_different_results() {
+    let pool = test_pool().await;
+    let a = Utc.with_ymd_and_hms(2015, 9, 19, 22, 30, 0).unwrap();
+    let b = Utc.with_ymd_and_hms(2015, 9, 20, 14, 0, 0).unwrap();
+    let (_c, _s, _h, _a, id_a, id_b) =
+        seed_fixture_pair(&pool, a, b, Some((2, 1)), Some((1, 0)), false).await;
+    sqlx::query("UPDATE core.match SET kickoff_precision='date_only' WHERE id=$1")
+        .bind(id_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let pairs = straddling_fixture_pairs(&pool, None, None).await.unwrap();
+    assert_eq!(pairs.len(), 1);
+    assert!(
+        !same_fixture_any_day(&pool, id_a, id_b).await.unwrap(),
+        "ellentmondó eredmény nem mehet át"
+    );
+}
+
+/// S319b: tükrözött orientáció (ugyanaz a pár fordítva) nem bizonyított
+/// duplikátum — kézi döntés kell, az auto-merge nem futhat.
+#[tokio::test]
+async fn straddling_mirrored_orientation_is_refused() {
+    let pool = test_pool().await;
+    let a = Utc.with_ymd_and_hms(2015, 9, 19, 22, 30, 0).unwrap();
+    let b = Utc.with_ymd_and_hms(2015, 9, 20, 14, 0, 0).unwrap();
+    let (_c, _s, _h, _a, id_a, id_b) =
+        seed_fixture_pair(&pool, a, b, Some((2, 1)), Some((2, 1)), true).await;
+
+    let pairs = straddling_fixture_pairs(&pool, None, None).await.unwrap();
+    assert_eq!(pairs.len(), 1);
+    assert!(pairs[0].mirrored, "tükrözött párként jelölve");
+    assert!(!same_fixture_any_day(&pool, id_a, id_b).await.unwrap());
+}
+
+/// S319b: leállított és archivált placeholder sor nem duplikátum-jelölt.
+#[tokio::test]
+async fn straddling_ignores_canceled_and_placeholder_rows() {
+    let pool = test_pool().await;
+    let a = Utc.with_ymd_and_hms(2015, 9, 19, 22, 30, 0).unwrap();
+    let b = Utc.with_ymd_and_hms(2015, 9, 20, 14, 0, 0).unwrap();
+    let (_c, _s, _h, _a, _id_a, id_b) =
+        seed_fixture_pair(&pool, a, b, Some((2, 1)), Some((2, 1)), false).await;
+
+    sqlx::query("UPDATE core.match SET status='canceled' WHERE id=$1")
+        .bind(id_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        straddling_fixture_pairs(&pool, None, None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "leállított sor nem jelölt"
+    );
+
+    sqlx::query("UPDATE core.match SET duplicate_placeholder=true WHERE id=$1")
+        .bind(id_b)
+        .execute(&pool)
+        .await
+        .unwrap();
+    assert!(
+        straddling_fixture_pairs(&pool, None, None)
+            .await
+            .unwrap()
+            .is_empty(),
+        "placeholder sor nem jelölt"
+    );
 }

@@ -1544,61 +1544,92 @@ async fn main() -> Result<()> {
                 }
                 // Dátumon átnyúló párok (kickoff <24h, de más UTC-nap) — a
                 // nap-kulcsú csoportosítás ezeket nem látja; külön lista.
-                let straddling: Vec<(String, String, String, String, String, Uuid, Uuid)> =
-                    sqlx::query_as(
-                        "WITH g AS (
-                        SELECT competition_id, season_id,
-                               LEAST(home_team_id, away_team_id) h,
-                               GREATEST(home_team_id, away_team_id) a,
-                               min(kickoff_at) k1, max(kickoff_at) k2
-                          FROM core.match
-                         GROUP BY 1, 2, 3, 4
-                        HAVING count(*) = 2
-                           AND min(kickoff_at)::date <> max(kickoff_at)::date
-                           AND max(kickoff_at) - min(kickoff_at) < interval '24 hours'
-                    )
-                    SELECT c.name, th.name, ta.name, g.k1::text, g.k2::text,
-                           m1.id, m2.id
-                      FROM g
-                      JOIN core.competition c ON c.id = g.competition_id
-                      JOIN core.match m1 ON m1.competition_id = g.competition_id
-                       AND m1.season_id = g.season_id AND m1.kickoff_at = g.k1
-                       AND LEAST(m1.home_team_id,m1.away_team_id)=g.h
-                       AND GREATEST(m1.home_team_id,m1.away_team_id)=g.a
-                      JOIN core.match m2 ON m2.competition_id = g.competition_id
-                       AND m2.season_id = g.season_id AND m2.kickoff_at = g.k2
-                       AND LEAST(m2.home_team_id,m2.away_team_id)=g.h
-                       AND GREATEST(m2.home_team_id,m2.away_team_id)=g.a
-                      JOIN core.team th ON th.id = m1.home_team_id
-                      JOIN core.team ta ON ta.id = m1.away_team_id",
-                    )
-                    .fetch_all(&pool)
-                    .await?;
-                for (comp, home, away, k1, k2, id1, id2) in &straddling {
+                // S319b: auto-merge csak bizonyított azonosságnál fut (azonos
+                // verseny + csapatpár + orientáció, 24 órán belüli kickoff,
+                // nem ellentmondó eredmény). A tükrözött párt és az eltérő
+                // eredményt kézi döntésre hagyjuk.
+                let straddling = football_storage::repositories::dedupe::straddling_fixture_pairs(
+                    &pool, from, to,
+                )
+                .await?;
+                for pair in &straddling {
                     risky += 1;
-                    println!("KOCKÁZAT [dátumon átnyúló] {comp}: {home} vs {away} | {k1} / {k2}");
-                    if apply && let Some(review) = review_note.as_ref() {
-                        // A későbbi kickoff a halasztott/átütemezett fixture.
-                        let same =
-                            football_storage::repositories::dedupe::same_fixture_identity_any_day(
-                                &pool, *id2, *id1,
-                            )
-                            .await?;
-                        if !same {
-                            println!("  kihagyva: nem azonos fixture ({id1} / {id2})");
-                            continue;
-                        }
-                        football_storage::repositories::dedupe::merge_duplicate(
+                    println!(
+                        "KOCKÁZAT [dátumon átnyúló] {}: {} vs {} | {} {} / {} {}{}",
+                        pair.competition_name,
+                        pair.home_name,
+                        pair.away_name,
+                        pair.earlier.kickoff_at,
+                        pair.earlier.kickoff_precision,
+                        pair.later.kickoff_at,
+                        pair.later.kickoff_precision,
+                        if pair.mirrored { " | tükrözött" } else { "" }
+                    );
+                    if !apply {
+                        continue;
+                    }
+                    // Túlélő: eredmény, pontos kickoff, több provenance, korábbi
+                    // sor. A `date_only` placeholder idejű sor csak végső esetben
+                    // marad meg.
+                    let rank = |s: &football_storage::repositories::dedupe::StraddlingSide| {
+                        (
+                            s.has_result(),
+                            s.kickoff_precision != "date_only",
+                            s.provenance_count,
+                            std::cmp::Reverse(s.created_at),
+                        )
+                    };
+                    let (survivor, victim) = if rank(&pair.earlier) >= rank(&pair.later) {
+                        (&pair.earlier, &pair.later)
+                    } else {
+                        (&pair.later, &pair.earlier)
+                    };
+                    let same = if review_note.is_some() {
+                        football_storage::repositories::dedupe::same_fixture_identity_any_day(
+                            &pool,
+                            survivor.match_id,
+                            victim.match_id,
+                        )
+                        .await?
+                    } else {
+                        !pair.mirrored
+                            && football_storage::repositories::dedupe::same_fixture_any_day(
                                 &pool,
-                                *id2,
-                                *id1,
-                                &format!(
-                                    "S26 felülvizsgált dátumon-átnyúló fixture: {review} | korábbi {k1} → halasztott {k2}"
-                                ),
+                                survivor.match_id,
+                                victim.match_id,
                             )
-                            .await?;
-                        merges += 1;
-                        risky -= 1;
+                            .await?
+                    };
+                    if !same {
+                        println!(
+                            "  kihagyva: nem bizonyított ugyanaz a fixture ({} / {})",
+                            pair.earlier.match_id, pair.later.match_id
+                        );
+                        continue;
+                    }
+                    let note = match review_note.as_ref() {
+                        Some(review) => format!(
+                            "S26 felülvizsgált dátumon-átnyúló fixture: {review} | {} → {}",
+                            victim.kickoff_at, survivor.kickoff_at
+                        ),
+                        None => format!(
+                            "S319b dátumon-átnyúló fixture (azonos verseny/csapatpár, <24h, egyező eredmény): {} → {}",
+                            victim.kickoff_at, survivor.kickoff_at
+                        ),
+                    };
+                    let merged = football_storage::repositories::dedupe::merge_duplicate(
+                        &pool,
+                        survivor.match_id,
+                        victim.match_id,
+                        &note,
+                    )
+                    .await;
+                    match merged {
+                        Ok(_) => {
+                            merges += 1;
+                            risky -= 1;
+                        }
+                        Err(err) => println!("  kihagyva: {err:#}"),
                     }
                 }
                 println!(
