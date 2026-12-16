@@ -303,7 +303,6 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var overviewContent: some View {
-        // S233: a csapatcímeres hero elöl — a bevezető csak utána jön.
         MatchHeroHeader(
             detail: detail,
             scoreText: scoreText,
@@ -315,23 +314,7 @@ struct MatchDetailContent: View {
             onSelectCompetition: onSelectCompetition
         )
 
-        // S280: a bevezető minden meccsnél megjelenik. Ha a forrás ad
-        // szöveges preview-t, azt generáltként jelezzük; ha nem, az
-        // IntroBlock ténysorral és kifejezett hiányüzenettel él — a kártya
-        // eltüntetése korábban ezt a hasznos tartalmat is elvette.
-        DetailSectionCard(title: "Bevezető", symbol: "text.alignleft",
-                          warning: detail.insight?.previewHu != nil ? "Generált — nem ellenőrzött" : nil,
-                          accessibilityID: "\(accessibilityPrefix).block.intro.card") {
-            IntroBlock(
-                preview: detail.insight?.previewHu,
-                competition: detail.competitionName,
-                round: detail.roundLabel,
-                kickoff: kickoffDisplay.fullText,
-                status: MatchRowView.statusLabel(for: effectiveStatus),
-                accessibilityPrefix: accessibilityPrefix
-            )
-        }
-
+        ReformMatchKpiStrip(detail: detail, analysis: analysis, prediction: prediction)
 
         if let note = MatchCardModel.unresolvedPairNote(home: detail.homeName,
                                                         away: detail.awayName) {
@@ -340,7 +323,6 @@ struct MatchDetailContent: View {
                 .foregroundStyle(AppTheme.secondaryText)
                 .accessibilityIdentifier("\(accessibilityPrefix).unresolved-pair")
         }
-
 
         if isFinished, detail.homePrematch != nil, detail.awayPrematch != nil {
             PrematchVsActualBlock(
@@ -351,6 +333,52 @@ struct MatchDetailContent: View {
             )
         }
 
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 12)],
+                  alignment: .leading, spacing: 12) {
+            DetailSectionCard(title: "Bevezető", symbol: "text.alignleft",
+                              warning: detail.insight?.previewHu != nil ? "Generált — nem ellenőrzött" : nil,
+                              accessibilityID: "\(accessibilityPrefix).block.intro.card") {
+                IntroBlock(
+                    preview: detail.insight?.previewHu,
+                    competition: detail.competitionName,
+                    round: detail.roundLabel,
+                    kickoff: kickoffDisplay.fullText,
+                    status: MatchRowView.statusLabel(for: effectiveStatus),
+                    accessibilityPrefix: accessibilityPrefix
+                )
+            }
+
+            DetailSectionCard(title: "Hiányzók, sérülések", symbol: "cross.case",
+                              note: "Forrás-tény",
+                              accessibilityID: "\(accessibilityPrefix).block.availability.card") {
+                AvailabilityBlock(
+                    injuries: detail.insight?.injuries?.items ?? [],
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    homeLogo: detail.homeLogo,
+                    awayLogo: detail.awayLogo,
+                    logos: logos,
+                    accessibilityPrefix: accessibilityPrefix
+                )
+            }
+
+            DetailSectionCard(title: "Kulcsjátékosok", symbol: "star",
+                              warning: "Forrás szerinti szerep — nem megerősített kezdő",
+                              accessibilityID: "\(accessibilityPrefix).block.keyplayers.card") {
+                KeyPlayersBlock(
+                    micro: micro,
+                    incidents: detail.incidents,
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    homeLogo: detail.homeLogo,
+                    awayLogo: detail.awayLogo,
+                    logos: logos,
+                    accessibilityPrefix: accessibilityPrefix,
+                    onSelectPlayer: onSelectPlayer
+                )
+            }
+        }
+
         VerificationStrip(
             gateState: detail.gateState,
             ruleSetVersion: detail.gateRuleSetVersion,
@@ -358,37 +386,6 @@ struct MatchDetailContent: View {
             blockers: detail.gateBlockers
         )
         .accessibilityIdentifier("\(accessibilityPrefix).verification")
-
-        DetailSectionCard(title: "Hiányzók, sérülések", symbol: "cross.case",
-                          note: "Forrás-tény",
-                          accessibilityID: "\(accessibilityPrefix).block.availability.card") {
-            AvailabilityBlock(
-                injuries: detail.insight?.injuries?.items ?? [],
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                homeLogo: detail.homeLogo,
-                awayLogo: detail.awayLogo,
-                logos: logos,
-                accessibilityPrefix: accessibilityPrefix
-            )
-        }
-
-        DetailSectionCard(title: "Kulcsjátékosok", symbol: "star",
-                          warning: "Forrás szerinti szerep — nem megerősített kezdő",
-                          accessibilityID: "\(accessibilityPrefix).block.keyplayers.card") {
-            KeyPlayersBlock(
-                micro: micro,
-                incidents: detail.incidents,
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                homeLogo: detail.homeLogo,
-                awayLogo: detail.awayLogo,
-                logos: logos,
-                accessibilityPrefix: accessibilityPrefix,
-                onSelectPlayer: onSelectPlayer
-            )
-        }
-
     }
 
     @ViewBuilder
@@ -420,48 +417,54 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var prematchContent: some View {
-        PrematchMetricsBlock(
-            home: detail.homePrematch,
-            away: detail.awayPrematch,
-            homeName: detail.homeName,
-            awayName: detail.awayName,
-            accessibilityPrefix: accessibilityPrefix
-        )
-        if detail.insight?.seasonStats != nil {
-            SeasonComparisonBlock(
-                stats: detail.insight?.seasonStats,
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
+                  alignment: .leading, spacing: 12) {
+            PrematchMetricsBlock(
+                home: detail.homePrematch,
+                away: detail.awayPrematch,
                 homeName: detail.homeName,
                 awayName: detail.awayName,
-                generatedAt: detail.insight?.capturedAt,
                 accessibilityPrefix: accessibilityPrefix
             )
+            if detail.insight?.seasonStats != nil {
+                SeasonComparisonBlock(
+                    stats: detail.insight?.seasonStats,
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
+                    generatedAt: detail.insight?.capturedAt,
+                    accessibilityPrefix: accessibilityPrefix
+                )
+            }
         }
     }
 
     @ViewBuilder
     private var h2hContent: some View {
-        HeadToHeadWidget(
-            summary: detail.h2hSummary,
-            entries: detail.headToHead ?? [],
-            homeName: detail.homeName,
-            awayName: detail.awayName,
-            accessibilityPrefix: accessibilityPrefix,
-            onSelectMatch: onSelectMatch
-        )
-        if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
-            DetailSectionCard(
-                title: "Következő meccsek",
-                symbol: "calendar",
-                accessibilityID: "\(accessibilityPrefix).block.next"
-            ) {
-                NextMatchesStrip(
-                    homeName: detail.homeName,
-                    awayName: detail.awayName,
-                    homeNext: detail.homeNext ?? [],
-                    awayNext: detail.awayNext ?? [],
-                    accessibilityPrefix: accessibilityPrefix,
-                    onSelectMatch: onSelectMatch
-                )
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
+                  alignment: .leading, spacing: 12) {
+            HeadToHeadWidget(
+                summary: detail.h2hSummary,
+                entries: detail.headToHead ?? [],
+                homeName: detail.homeName,
+                awayName: detail.awayName,
+                accessibilityPrefix: accessibilityPrefix,
+                onSelectMatch: onSelectMatch
+            )
+            if !(detail.homeNext ?? []).isEmpty || !(detail.awayNext ?? []).isEmpty {
+                DetailSectionCard(
+                    title: "Következő meccsek",
+                    symbol: "calendar",
+                    accessibilityID: "\(accessibilityPrefix).block.next"
+                ) {
+                    NextMatchesStrip(
+                        homeName: detail.homeName,
+                        awayName: detail.awayName,
+                        homeNext: detail.homeNext ?? [],
+                        awayNext: detail.awayNext ?? [],
+                        accessibilityPrefix: accessibilityPrefix,
+                        onSelectMatch: onSelectMatch
+                    )
+                }
             }
         }
     }
@@ -485,36 +488,38 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var statsContent: some View {
-        if let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
-            DetailSectionCard(
-                title: "Tabella · környezet",
-                symbol: "tablecells",
-                accessibilityID: "\(accessibilityPrefix).block.table"
-            ) {
-                StandingsSlice(
-                    homeName: detail.homeName,
-                    awayName: detail.awayName,
-                    rows: tableSlice,
-                    store: logos
-                )
-                .accessibilityIdentifier("\(accessibilityPrefix).table")
+        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
+                  alignment: .leading, spacing: 12) {
+            if let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
+                DetailSectionCard(
+                    title: "Tabella · környezet",
+                    symbol: "tablecells",
+                    accessibilityID: "\(accessibilityPrefix).block.table"
+                ) {
+                    StandingsSlice(
+                        homeName: detail.homeName,
+                        awayName: detail.awayName,
+                        rows: tableSlice,
+                        store: logos
+                    )
+                    .accessibilityIdentifier("\(accessibilityPrefix).table")
+                }
             }
-        }
-
-        if hasStats {
-            DetailSectionCard(
-                title: "Meccsstatisztika",
-                symbol: "chart.bar.xaxis",
-                note: DetailPresentation.sourceLabel(detail.statsSource),
-                accessibilityID: "\(accessibilityPrefix).block.stats"
-            ) {
-                StatsDuel(
-                    homeName: detail.homeName,
-                    awayName: detail.awayName,
-                    rows: statRows,
-                    source: nil
-                )
-                .accessibilityIdentifier("\(accessibilityPrefix).stats")
+            if hasStats {
+                DetailSectionCard(
+                    title: "Meccsstatisztika",
+                    symbol: "chart.bar.xaxis",
+                    note: DetailPresentation.sourceLabel(detail.statsSource),
+                    accessibilityID: "\(accessibilityPrefix).block.stats"
+                ) {
+                    StatsDuel(
+                        homeName: detail.homeName,
+                        awayName: detail.awayName,
+                        rows: statRows,
+                        source: nil
+                    )
+                    .accessibilityIdentifier("\(accessibilityPrefix).stats")
+                }
             }
         }
     }

@@ -248,8 +248,11 @@ struct ReformAnalysisPanel: View {
                     }
                 }
             }
-            ForEach(analysis.marketGroups) { group in
-                ReformMarketGroupCard(group: group)
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 10)],
+                      alignment: .leading, spacing: 10) {
+                ForEach(analysis.marketGroups) { group in
+                    ReformMarketGroupCard(group: group)
+                }
             }
             if !analysis.missingLabels.isEmpty {
                 VStack(alignment: .leading, spacing: 4) {

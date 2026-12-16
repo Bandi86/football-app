@@ -1,0 +1,138 @@
+import SwiftUI
+import FootballAppCore
+
+/// Meccs-részletező KPI-sáv (teljes ablakos átalakítás): 5 egyforma magasságú
+/// összefoglaló widget a hero alatt — Elo, forma, tabella, modell 1X2, H2H.
+struct ReformMatchKpiStrip: View {
+    let detail: MatchDetail
+    let analysis: MatchAnalysisResponseDTO?
+    let prediction: ShadowPrediction?
+
+    private var columns: [GridItem] {
+        [GridItem(.adaptive(minimum: 190), spacing: 10)]
+    }
+
+    var body: some View {
+        LazyVGrid(columns: columns, alignment: .leading, spacing: 10) {
+            eloCard
+            formCard
+            tableCard
+            modelCard
+            h2hCard
+        }
+        .accessibilityIdentifier("match.kpi.strip")
+    }
+
+    private func card<Content: View>(_ title: String, _ symbol: String,
+                                    @ViewBuilder content: () -> Content) -> some View {
+        VStack(alignment: .leading, spacing: 5) {
+            HStack(spacing: 5) {
+                Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(AppTheme.accent)
+                Text(title).sectionLabel()
+            }
+            content()
+        }
+        .padding(10)
+        .frame(maxWidth: .infinity, minHeight: 84, maxHeight: 84, alignment: .topLeading)
+        .appCard()
+    }
+
+    private func caption(_ text: String) -> some View {
+        Text(text).font(.appLabel(8)).foregroundStyle(AppTheme.tertiaryText).lineLimit(1)
+    }
+
+    private var eloCard: some View {
+        card("Elo", "chart.line.uptrend.xyaxis") {
+            if let h = detail.homeElo, let a = detail.awayElo {
+                Text("\(Int(h.rounded())) – \(Int(a.rounded()))")
+                    .font(.system(size: 15, weight: .bold).monospacedDigit())
+                    .foregroundStyle(AppTheme.primaryText)
+                caption("\(detail.homeName) vs \(detail.awayName) · Δ\(Int(abs(h - a).rounded()))")
+            } else {
+                caption("Nincs Elo-adat")
+            }
+        }
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(eloAccessibility)
+    }
+
+    private var eloAccessibility: String {
+        guard let h = detail.homeElo, let a = detail.awayElo else { return "Elo: nincs adat" }
+        return "Elo: \(detail.homeName) \(Int(h.rounded())), \(detail.awayName) \(Int(a.rounded()))"
+    }
+
+    private var formCard: some View {
+        let home = (detail.homeForm ?? []).map(\.outcome)
+        let away = (detail.awayForm ?? []).map(\.outcome)
+        return card("Forma (utolsó 5)", "circle.grid.3x3") {
+            if home.isEmpty && away.isEmpty {
+                caption("Nincs formaadat")
+            } else {
+                HStack(spacing: 6) {
+                    Text(detail.homeName).font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText).frame(width: 42, alignment: .leading).lineLimit(1)
+                    ReformFormDots(outcomes: home, size: 14)
+                }
+                HStack(spacing: 6) {
+                    Text(detail.awayName).font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText).frame(width: 42, alignment: .leading).lineLimit(1)
+                    ReformFormDots(outcomes: away, size: 14)
+                }
+            }
+        }
+    }
+
+    private var tableCard: some View {
+        card("Tabella", "tablecells") {
+            if let hp = detail.homePosition, let ap = detail.awayPosition {
+                Text("\(hp). – \(ap).")
+                    .font(.system(size: 15, weight: .bold).monospacedDigit())
+                    .foregroundStyle(AppTheme.primaryText)
+                caption("\(detail.homeName) \(hp). hely · \(detail.awayName) \(ap). hely")
+            } else {
+                caption("Nincs tabella-helyezés")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private var modelCard: some View {
+        let model = analysis?.model1x2
+        let home = model?.home ?? prediction?.home
+        let draw = model?.draw ?? prediction?.draw
+        let away = model?.away ?? prediction?.away
+        return card("Modell 1X2", "function") {
+            if let home, let draw, let away {
+                ReformProbabilityBar(home: home, draw: draw, away: away, height: 6)
+                HStack {
+                    Text("1 \(AnalysisDisplay.percent(home))").foregroundStyle(AppTheme.predictionHome)
+                    Spacer()
+                    Text("X \(AnalysisDisplay.percent(draw))").foregroundStyle(AppTheme.predictionDraw)
+                    Spacer()
+                    Text("2 \(AnalysisDisplay.percent(away))").foregroundStyle(AppTheme.predictionAway)
+                }
+                .font(.system(size: 10, weight: .semibold).monospacedDigit())
+            } else {
+                caption("Nincs modell-előrejelzés")
+            }
+        }
+    }
+
+    private var h2hCaption: String {
+        guard let s = detail.h2hSummary, s.matches > 0 else { return "" }
+        var parts: [String] = []
+        if let goals = s.totalGoals { parts.append("\(goals) gól") }
+        if let btts = s.bttsPct { parts.append("BTTS \(AnalysisDisplay.percent(btts, fractionDigits: 0))") }
+        return parts.joined(separator: " · ")
+    }
+
+    private var h2hCard: some View {
+        card("Egymás ellen", "arrow.left.arrow.right") {
+            if let s = detail.h2hSummary, s.matches > 0 {
+                Text("\(s.matches) meccs").font(.system(size: 15, weight: .bold).monospacedDigit()).foregroundStyle(AppTheme.primaryText)
+                caption(h2hCaption)
+            } else {
+                caption("Nincs H2H-összesítő")
+            }
+        }
+        .accessibilityElement(children: .combine)
+    }
+}

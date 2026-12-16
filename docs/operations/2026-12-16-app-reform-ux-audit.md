@@ -83,3 +83,16 @@ Az „Ezen a napon régen” widget eltávolítva; helyette a főoldali dashboar
 6. Ligák a napon (top versenyek meccsszámmal, kattintásra verseny-adatlap).
 
 Minden widget azonos magasságú, kattintható, és a valós napi adatokból dolgozik.
+
+## Frissítés — teljes ablakos meccs-részletező elrendezés (2026-12-16)
+
+A teljes ablakos részletező a nagyobb felületet kihasználva widget-rácsot kapott:
+
+- a hero alatt 5 azonos magas KPI-widget: Elo, Forma (utolsó 5 pöttyei),
+  Tabella-helyezés, Modell 1X2 valószínűségi sáv, H2H-összesítő;
+- az Áttekintés kártyái (Bevezető, Hiányzók/sérülések, Kulcsjátékosok)
+  adaptív rácsban, egymás mellett;
+- a Pre-match, Statisztika (tabella + statisztika) és H2H (H2H + következő
+  meccsek) szekciók kétoszlopos adaptív rácsban;
+- az Elemzés piac-csoportjai (1X2, kétesély, BTTS, O/U, kapott gól nélkül)
+  többoszlopos kártyarácsban jelennek meg.
