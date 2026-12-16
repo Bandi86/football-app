@@ -1,6 +1,6 @@
 # Kuwait U23 (soccerway YPYOUEU6) — a „forrás SA / csapat KW” ellentmondás javítási terve (2026-12-16)
 
-**Státusz: VÉGREHAJTVA (2026-12-16).** A review-sor javítva (`review_queue_correction` 1), a pár másik fele is rendben (lásd `scripts/corrections-2026-12-16-kuwait-u23-review-pair.sql`: ULvtOuns review → `Saudi Arabia U23` / `SA`, entitás- és csapat-ország `SA`), és a `Kuwait U23` [XX] duplikátum beolvadt a fő entitásba (3 meccs, `team_merge`).
+**Státusz: VÉGREHAJTVA (2026-12-16).** A review-sor javítva (`review_queue_correction` 1), a pár másik fele is rendben (lásd `scripts/archive/2026-12/corrections-2026-12-16-kuwait-u23-review-pair.sql`: ULvtOuns review → `Saudi Arabia U23` / `SA`, entitás- és csapat-ország `SA`), és a `Kuwait U23` [XX] duplikátum beolvadt a fő entitásba (3 meccs, `team_merge`).
 
 ## 1. A probléma
 
@@ -57,12 +57,12 @@ a review-sorba átment név és országkód.
 
 ## 4. Scriptek és dry-run (2026-12-16)
 
-- `scripts/corrections-2026-12-16-kuwait-u23-review-context.sql`
+- `scripts/archive/2026-12/corrections-2026-12-16-kuwait-u23-review-context.sql`
   (dry-run alapból, `-v apply=true` élesít; őrök: review-sor létezik és
   `approved`, forráskód `YPYOUEU6`, ref aktív és a Kuwait U23 [KW] entitásra
   mutat, a csapat országa KW, a jelenlegi érték pontosan a régi `Saudi Arabia
   U23` / `SA` vagy már az új; bármi más → `MEGÁLLVA` hiba, írás nélkül).
-- `scripts/rollback-2026-12-16-kuwait-u23-review-context.sql` (az audit
+- `scripts/archive/2026-12/rollback-2026-12-16-kuwait-u23-review-context.sql` (az audit
   `old_row`-jából állít vissza).
 
 Dry-run eredménye (exit 0, ROLLBACK, adat nem változott):
@@ -87,7 +87,7 @@ policy-ra 0. A rollback dry-run exit 0 (még nincs mit visszaállítani).
 2. **Kuwait U23 duplikátum:** van egy másik `Kuwait U23` entitás
    (`01a21208-f7a0-74ca-a2be-b84d98ddee95`, `XX`, research `fm:608810`,
    3 meccs 2026-09-ből) — a P2 merge-előnézet csoportja
-   (`scripts/check-2026-12-14-p2-preview.sql`); a merge-őr ország-pótlás
+   (`scripts/archive/2026-12/check-2026-12-14-p2-preview.sql`); a merge-őr ország-pótlás
    után engedné.
 
 ## 6. Következő döntési pont

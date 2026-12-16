@@ -38,7 +38,7 @@ nem változik.
 
 ## 3. Írási terv (script)
 
-`scripts/corrections-2026-12-15-uy-round-label-fill.sql`
+`scripts/archive/2026-12/corrections-2026-12-15-uy-round-label-fill.sql`
 - alapból dry-run (a tranzakció ROLLBACK); íráshoz `-v apply=true`;
 - `core.match.round_label`: 2 sor (`18`, `21`);
 - `fact.match_link`: 2 új sor, `kind = 'source'`, `label = 'Meccs forrása'`,

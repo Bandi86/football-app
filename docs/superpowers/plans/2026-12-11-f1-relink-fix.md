@@ -104,17 +104,17 @@ forrás-név a helyes oldal.
 
 ## 5. Script
 
-`scripts/corrections-2026-12-11-f1-relink-fix.sql` — alapból dry-run,
+`scripts/archive/2026-12/corrections-2026-12-11-f1-relink-fix.sql` — alapból dry-run,
 íráshoz `-v apply=true`. Az audit batch: `f1-relink-fix-2026-12-11`,
 `rule=source_page_slug`, `evidence_url` és `source_name` mezővel.
 
 ```bash
 # dry-run
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -f scripts/corrections-2026-12-11-f1-relink-fix.sql
+  -f scripts/archive/2026-12/corrections-2026-12-11-f1-relink-fix.sql
 # élesítés
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v apply=true \
-  -f scripts/corrections-2026-12-11-f1-relink-fix.sql
+  -f scripts/archive/2026-12/corrections-2026-12-11-f1-relink-fix.sql
 ```
 
 ## 6. Dry-run eredmény (futtatva, exit 0)

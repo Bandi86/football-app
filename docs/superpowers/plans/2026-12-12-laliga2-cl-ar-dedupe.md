@@ -63,13 +63,13 @@ hívás azonnal ír. Ezért a futtató script alapból csak kiírja a parancsoka
 
 | Fájl | Szerep |
 |---|---|
-| `scripts/corrections-2026-12-12-laliga2-cl-ar-dedupe-pairs.tsv` | 13 pár: duplicate, survivor, dátum, meccs, verseny |
-| `scripts/check-2026-12-12-laliga2-cl-ar-dedupe.sql` | read-only dry-run: páronkénti kép + összesítő + lánc-ellenőrzés |
-| `scripts/run-2026-12-12-laliga2-cl-ar-dedupe.sh` | futtató; alapból dry-run, `--apply` a végrehajtáshoz |
+| `scripts/archive/2026-12/corrections-2026-12-12-laliga2-cl-ar-dedupe-pairs.tsv` | 13 pár: duplicate, survivor, dátum, meccs, verseny |
+| `scripts/archive/2026-12/check-2026-12-12-laliga2-cl-ar-dedupe.sql` | read-only dry-run: páronkénti kép + összesítő + lánc-ellenőrzés |
+| `scripts/archive/2026-12/run-2026-12-12-laliga2-cl-ar-dedupe.sh` | futtató; alapból dry-run, `--apply` a végrehajtáshoz |
 
 ### 3.3. Dry-run eredmény (2026-12-12, lefutott)
 
-`scripts/check-2026-12-12-laliga2-cl-ar-dedupe.sql`:
+`scripts/archive/2026-12/check-2026-12-12-laliga2-cl-ar-dedupe.sql`:
 
 | Mérés | Érték |
 |---|---|
@@ -83,14 +83,14 @@ hívás azonnal ír. Ezért a futtató script alapból csak kiírja a parancsoka
 | már archivalt | 0 |
 | survivor is duplikátum | 0 |
 
-`scripts/run-2026-12-12-laliga2-cl-ar-dedupe.sh` (dry-run): 13 pár kiírva,
+`scripts/archive/2026-12/run-2026-12-12-laliga2-cl-ar-dedupe.sh` (dry-run): 13 pár kiírva,
 nincs írás.
 
 ## 4. Végrehajtás
 
-1. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -f scripts/check-2026-12-12-laliga2-cl-ar-dedupe.sql` → ellenőrzés.
-2. `bash scripts/run-2026-12-12-laliga2-cl-ar-dedupe.sh` → parancsok.
-3. `bash scripts/run-2026-12-12-laliga2-cl-ar-dedupe.sh --apply` → 13 törlés.
+1. `psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -P pager=off -f scripts/archive/2026-12/check-2026-12-12-laliga2-cl-ar-dedupe.sql` → ellenőrzés.
+2. `bash scripts/archive/2026-12/run-2026-12-12-laliga2-cl-ar-dedupe.sh` → parancsok.
+3. `bash scripts/archive/2026-12/run-2026-12-12-laliga2-cl-ar-dedupe.sh --apply` → 13 törlés.
 
 ## 5. Ellenőrzés futtatás után
 
@@ -145,7 +145,7 @@ A `2026-07-11`-i Huracán–Colón sor a korábbi tervben
 csapathivatkozás-átírást kapott volna. Ez téves volt: a sornak van párja a
 `Primera Nacional` [AR] versenyben, azonos kickoffal, csapatpárral és
 eredménnyel. Ezért ez a sor is duplikátum, nem relink. A relink script
-(`scripts/corrections-2026-12-12-laliga2-uy-team-relink.sql`) nem futtatható;
+(`scripts/archive/2026-12/corrections-2026-12-12-laliga2-uy-team-relink.sql`) nem futtatható;
 a korábbi terv javítva.
 
 Nyitott: a Primera Nacional sornál a hazai csapat a `Huracán Ingeniero White`

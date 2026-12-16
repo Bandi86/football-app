@@ -166,8 +166,8 @@ csak történeti értékűek.
 
 ## 7. Kiegészítés (2026-12-12): a 33 iker nélküli sor újramérése (S310)
 
-Script: `scripts/corrections-2026-12-12-xx-country-fill.sql` (dry-run alapból),
-rollback: `scripts/corrections-2026-12-12-xx-country-fill-rollback.sql`.
+Script: `scripts/archive/2026-12/corrections-2026-12-12-xx-country-fill.sql` (dry-run alapból),
+rollback: `scripts/archive/2026-12/corrections-2026-12-12-xx-country-fill-rollback.sql`.
 A script a ref id-t oldja fel `identity.source_entity_ref`-en át, és öt őrt
 futtat minden sorra (aktív ref, élő nem merge-ölt entitás, mostani ország `XX`,
 név-egyezés, forrás-kontextus kódja, nincs névazonos iker).
@@ -189,7 +189,7 @@ Dry-run: `to_fix 27`, `already_fixed 0`, `conflict 1`, `skipped 5`,
 
 ## 8. Kiegészítés (2026-12-12): Linares Deportivo országjavítás (S311)
 
-Script: `scripts/corrections-2026-12-12-linares-country-fix.sql` (dry-run
+Script: `scripts/archive/2026-12/corrections-2026-12-12-linares-country-fix.sql` (dry-run
 alapból), rollback: `…-linares-country-fix-rollback.sql`.
 
 Meccs-verseny bizonyíték (188 meccs, 2026-12-12):
@@ -218,7 +218,7 @@ tehát nem automatikus javítás, hanem tudatos kézi döntés eszköze.
 
 ## 9. A `3 ×` küszöb helyett pontos szabály (2026-12-12, S312)
 
-Script: `scripts/check-2026-12-12-country-only-rule.sql` (csak olvasás).
+Script: `scripts/archive/2026-12/check-2026-12-12-country-only-rule.sql` (csak olvasás).
 
 ### 9.1. Fogalmak
 

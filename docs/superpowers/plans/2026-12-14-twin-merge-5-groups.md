@@ -3,7 +3,7 @@
 **Státusz: VÉGREHAJTVA (2026-12-16)** — 5 országpótlás + 9 merge; a túlélők meccsszáma 10/2/702/18/5. Minden szám mért; a merge dry-run parancsok
 lefutottak (`identity merge-team` alapból dry-run, nulla írás).
 
-Mérés: `scripts/check-2026-12-14-twin-merge-5-groups.sql` (csak olvasás, `ROLLBACK`).
+Mérés: `scripts/archive/2026-12/check-2026-12-14-twin-merge-5-groups.sql` (csak olvasás, `ROLLBACK`).
 
 ## 1. Összegzés
 

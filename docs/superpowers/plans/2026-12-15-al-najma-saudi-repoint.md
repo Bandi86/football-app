@@ -13,9 +13,9 @@ ezt (a kombináltat) szabad futtatni; a 122-es script a kombinált futás után
 már nem talál BH-oldalt.
 
 Fájlok:
-- javítás: `scripts/corrections-2026-12-15-al-najma-saudi-repoint.sql`
-- visszaállítás: `scripts/rollback-2026-12-15-al-najma-saudi-repoint.sql`
-- ellenőrzés (read-only): `scripts/check-2026-12-15-al-najma-saudi-repoint.sql`
+- javítás: `scripts/archive/2026-12/corrections-2026-12-15-al-najma-saudi-repoint.sql`
+- visszaállítás: `scripts/archive/2026-12/rollback-2026-12-15-al-najma-saudi-repoint.sql`
+- ellenőrzés (read-only): `scripts/archive/2026-12/check-2026-12-15-al-najma-saudi-repoint.sql`
 
 ## 1. Kiinduló állapot és eltérés a kérés számaitól
 
@@ -105,13 +105,13 @@ cd /Users/susleczandras/Documents/Code/football-app-v2
 set -a && . ./.env && set +a
 
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/corrections-2026-12-15-al-najma-saudi-repoint.sql
+  -f scripts/archive/2026-12/corrections-2026-12-15-al-najma-saudi-repoint.sql
 
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/rollback-2026-12-15-al-najma-saudi-repoint.sql
+  -f scripts/archive/2026-12/rollback-2026-12-15-al-najma-saudi-repoint.sql
 
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/check-2026-12-15-al-najma-saudi-repoint.sql
+  -f scripts/archive/2026-12/check-2026-12-15-al-najma-saudi-repoint.sql
 ```
 
 Alapértelmezés a dry-run: a javítás és a rollback csak SELECT + temp táblákat
@@ -158,9 +158,9 @@ A hiba a `ROLLBACK` miatt nem érintett adatot.
 
 ```bash
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -v apply=true -f scripts/corrections-2026-12-15-al-najma-saudi-repoint.sql
+  -v apply=true -f scripts/archive/2026-12/corrections-2026-12-15-al-najma-saudi-repoint.sql
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/check-2026-12-15-al-najma-saudi-repoint.sql
+  -f scripts/archive/2026-12/check-2026-12-15-al-najma-saudi-repoint.sql
 ```
 
 Elvárt check-értékek élesítés után: BH-oldal 2 / SA-oldal 183; audit 163
@@ -171,7 +171,7 @@ Visszaállítás (ha kell), szintén egy tranzakcióban:
 
 ```bash
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -v apply=true -f scripts/rollback-2026-12-15-al-najma-saudi-repoint.sql
+  -v apply=true -f scripts/archive/2026-12/rollback-2026-12-15-al-najma-saudi-repoint.sql
 ```
 
 A rollback az audit `old_row`-jából állítja vissza mindkét csapatoldalt és az

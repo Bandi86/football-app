@@ -975,7 +975,7 @@ app unit 101/0, UI **34/34**, `daily-check` ZÖLD, `integrity` OK, `git diff --c
   - Holland 17. forduló: a Voetbalkrant pontosan az öt elhalasztott és három
     lejátszott meccset mutatja, aminek megfelel a DB; a két 11-29-i meccs
     azért hiányzott, mert nem volt 11-29-i napi JSON.
-- [x] **Végrehajtás:** `scripts/corrections-2026-11-27.sql` — 6 elavult
+- [x] **Végrehajtás:** `scripts/archive/2026-11/corrections-2026-11-27.sql` — 6 elavult
     paraguayi sor canceled, 8 ciprusi kickoff javítva, Emmen–Helmond
     postponed; minden sorhoz `ops.audit_event` (**15** event). Újrafuttatása
     idempotens. A 11-29-i research feed `scripts/research-sync.sh 2026-11-29`
@@ -1000,7 +1000,7 @@ app unit 101/0, UI **34/34**, `daily-check` ZÖLD, `integrity` OK, `git diff --c
 
 ### Visszaállás (S217)
 
-- A `scripts/corrections-2026-11-27.sql` minden UPDATE-je audit eventtel
+- A `scripts/archive/2026-11/corrections-2026-11-27.sql` minden UPDATE-je audit eventtel
     írt; az `ops.audit_event` `detail` mezője tartalmazza a régi értékeket.
     A `git revert` a kódot állítja vissza, az adatkorrekció az auditból
     visszafordítható.

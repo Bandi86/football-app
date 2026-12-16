@@ -5,7 +5,7 @@
 A maradék FOREIGN-blokkolt (`FOREIGN_TEAMS_DOMESTIC_COMPETITION`, `withheld`)
 meccsek legnagyobb csoportja: **USL Championship, 23 meccs**. Mérő script
 (read-only, `ROLLBACK`):
-`scripts/check-2026-12-15-usl-championship-foreign.sql`.
+`scripts/archive/2026-12/check-2026-12-15-usl-championship-foreign.sql`.
 
 ## 1. Kiinduló állapot (mérés: 2026-12-15)
 
@@ -95,10 +95,10 @@ Hatás (mért szimuláció): FOREIGN 88 → **66**; USL Championship 23 → **1*
 
 | Fájl | Szerep |
 |---|---|
-| `scripts/check-2026-12-15-usl-championship-foreign.sql` | read-only mérés + szimuláció (`ROLLBACK`) |
-| `scripts/corrections-2026-12-15-usl-championship-country-fix.sql` | a 4 sor javítása; dry-run alapból, `-v apply=true` ír; őrök; `old_row` audit; idempotens |
-| `scripts/corrections-2026-12-15-usl-championship-country-fix-rollback.sql` | visszaállítás az audit `old_row`-jából; dry-run alap; idempotens |
-| `scripts/run-2026-12-15-usl-championship-country-fix.sh` | wrapper: dry-run / `--apply` (apply + auto reverify a 22 napra + ellenőrzés) / `--reverify` |
+| `scripts/archive/2026-12/check-2026-12-15-usl-championship-foreign.sql` | read-only mérés + szimuláció (`ROLLBACK`) |
+| `scripts/archive/2026-12/corrections-2026-12-15-usl-championship-country-fix.sql` | a 4 sor javítása; dry-run alapból, `-v apply=true` ír; őrök; `old_row` audit; idempotens |
+| `scripts/archive/2026-12/corrections-2026-12-15-usl-championship-country-fix-rollback.sql` | visszaállítás az audit `old_row`-jából; dry-run alap; idempotens |
+| `scripts/archive/2026-12/run-2026-12-15-usl-championship-country-fix.sh` | wrapper: dry-run / `--apply` (apply + auto reverify a 22 napra + ellenőrzés) / `--reverify` |
 
 Futtatás:
 
@@ -106,10 +106,10 @@ Futtatás:
 cd /Users/susleczandras/Documents/Code/football-app-v2
 set -a && . ./.env && set +a
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/check-2026-12-15-usl-championship-foreign.sql
+  -f scripts/archive/2026-12/check-2026-12-15-usl-championship-foreign.sql
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/corrections-2026-12-15-usl-championship-country-fix.sql
-# apply (külön jóváhagyás): scripts/run-2026-12-15-usl-championship-country-fix.sh --apply
+  -f scripts/archive/2026-12/corrections-2026-12-15-usl-championship-country-fix.sql
+# apply (külön jóváhagyás): scripts/archive/2026-12/run-2026-12-15-usl-championship-country-fix.sh --apply
 ```
 
 ## 5. Dry-run eredménye (2026-12-15, adatírás nélkül)

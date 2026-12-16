@@ -56,9 +56,9 @@ finished sor a survivor, a másik kettő törlendő.
 
 ### 4.1. 41 duplikátum — archivált törlés
 
-- Párlista: `scripts/corrections-2026-12-12-laliga2-uy-dedupe-pairs.tsv`
+- Párlista: `scripts/archive/2026-12/corrections-2026-12-12-laliga2-uy-dedupe-pairs.tsv`
   (duplicate = törlendő LaLiga 2-es sor, survivor = megtartott Segunda sor).
-- Futtató: `scripts/run-2026-12-12-laliga2-uy-dedupe.sh`.
+- Futtató: `scripts/archive/2026-12/run-2026-12-12-laliga2-uy-dedupe.sh`.
   Alapból **csak kiírja** a parancsokat; `--apply` kell a futáshoz. Ez azért
   kell, mert a `footballctl dedupe pair` alparancsnak nincs dry-run
   kapcsolója: minden hívás azonnal ír (`ops.dedupe_archive` + törlés).
@@ -68,7 +68,7 @@ finished sor a survivor, a másik kettő törlendő.
 
 ### 4.2. ~~1 egyedi meccs — csapathivatkozás-átírás~~ (TÉVES, lásd 7. pont)
 
-- Script: `scripts/corrections-2026-12-12-laliga2-uy-team-relink.sql`
+- Script: `scripts/archive/2026-12/corrections-2026-12-12-laliga2-uy-team-relink.sql`
   (**ne futtasd**, a fejléc jelzi).
 - Meccs: `01a24afd-96ef-76ed-a55f-a7bfc6e6fdfa`, 2026-07-11,
   Huracán Ingeniero White – Colón.
@@ -91,8 +91,8 @@ finished sor a survivor, a másik kettő törlendő.
 
 ## 5. Végrehajtás sorrendje
 
-1. `bash scripts/run-2026-12-12-laliga2-uy-dedupe.sh` → parancsok ellenőrzése.
-2. `bash scripts/run-2026-12-12-laliga2-uy-dedupe.sh --apply` → 41 törlés.
+1. `bash scripts/archive/2026-12/run-2026-12-12-laliga2-uy-dedupe.sh` → parancsok ellenőrzése.
+2. `bash scripts/archive/2026-12/run-2026-12-12-laliga2-uy-dedupe.sh --apply` → 41 törlés.
 3. ~~relink~~ — a 42. sor is duplikátum, a dedupe-ja a
    `2026-12-12-laliga2-cl-ar-dedupe.md` tervben van.
 4. Ellenőrzés (6. pont).
@@ -181,7 +181,7 @@ külön csapathivatkozás-kérdés.
 
 ### 10.1. 41 duplikátum
 
-- `bash scripts/run-2026-12-12-laliga2-uy-dedupe.sh --apply`
+- `bash scripts/archive/2026-12/run-2026-12-12-laliga2-uy-dedupe.sh --apply`
 - Első futás: 40 pár lement, a **41. pár elhasalt**:
   `no rows returned by a query that expected to return at least one row`.
 - Ok: a párlista 41. sorában a survivor id (`01a20dbc-5d50-70dd-bd9a-edb709ff68d0`)

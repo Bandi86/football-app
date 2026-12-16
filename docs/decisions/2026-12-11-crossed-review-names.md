@@ -39,7 +39,7 @@ kód — ezért a mérkőzés-URL a bizonyíték.
 
 ## 4. Végrehajtás
 
-`scripts/corrections-2026-12-11-crossed-review-close.sql` — dry-run alapból,
+`scripts/archive/2026-12/corrections-2026-12-11-crossed-review-close.sql` — dry-run alapból,
 `-v apply=true` íráshoz.
 
 - Dry-run: 2 ref, mindkettő `active`, review `approved`, 0 már lezárt.

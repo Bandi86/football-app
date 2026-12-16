@@ -48,8 +48,8 @@ A meccs-repointok előképe (`home_before`, `away_before`, `home_after`,
 ## Végrehajtás
 
 ```bash
-scripts/replay-2026-12-02-wwcq-w-teams.sh dry-run   # tranzakció + ellenőrzés + ROLLBACK
-scripts/replay-2026-12-02-wwcq-w-teams.sh apply     # ugyanaz + COMMIT
+scripts/archive/2026-12/replay-2026-12-02-wwcq-w-teams.sh dry-run   # tranzakció + ellenőrzés + ROLLBACK
+scripts/archive/2026-12/replay-2026-12-02-wwcq-w-teams.sh apply     # ugyanaz + COMMIT
 ```
 
 A script idempotens: férfi slot 36 / meccs 40 / orphan 7 preflight után fut,

@@ -17,7 +17,7 @@ Kapcsolódó döntés: `docs/decisions/2026-12-14-linares-cl-match-relink.md`.
 
 ## 2. Mért állapot
 
-Mérő script: `scripts/check-2026-12-16-primera-b-cl-third-division-rows.sql`
+Mérő script: `scripts/archive/2026-12/check-2026-12-16-primera-b-cl-third-division-rows.sql`
 (csak olvasás, `ROLLBACK`; futott: exit 0).
 
 ### 2.1 Összesítő
@@ -110,9 +110,9 @@ mechanizmusa („kézi visszatartás”, `docs/operations/2026-12-08-napi-feed-s
 
 | Cél | Fájl |
 |---|---|
-| Mérés (csak olvas) | `scripts/check-2026-12-16-primera-b-cl-third-division-rows.sql` |
-| Kivétel: hold + audit (dry-run alapból, `-v apply=true`) | `scripts/corrections-2026-12-16-primera-b-cl-third-division-hold.sql` |
-| Visszaállítás (dry-run alapból, `-v apply=true`) | `scripts/rollback-2026-12-16-primera-b-cl-third-division-hold.sql` |
+| Mérés (csak olvas) | `scripts/archive/2026-12/check-2026-12-16-primera-b-cl-third-division-rows.sql` |
+| Kivétel: hold + audit (dry-run alapból, `-v apply=true`) | `scripts/archive/2026-12/corrections-2026-12-16-primera-b-cl-third-division-hold.sql` |
+| Visszaállítás (dry-run alapból, `-v apply=true`) | `scripts/archive/2026-12/rollback-2026-12-16-primera-b-cl-third-division-hold.sql` |
 
 ### 4.2 Mit ír apply-kor
 
@@ -161,7 +161,7 @@ SELECT (SELECT count(*) FROM ops.editorial_hold WHERE reason='COMPETITION_THIRD_
 
 ### 4.6 Visszaállás
 
-`scripts/rollback-2026-12-16-primera-b-cl-third-division-hold.sql -v apply=true`:
+`scripts/archive/2026-12/rollback-2026-12-16-primera-b-cl-third-division-hold.sql -v apply=true`:
 törli a 12 hold sort (csak a batch auditjával egyező `match_id`-kra), és 12
 `match_editorial_hold_rollback` audit sort ír. Idempotens.
 

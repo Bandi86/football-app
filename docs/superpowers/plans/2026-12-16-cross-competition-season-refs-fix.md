@@ -14,7 +14,7 @@ Kapcsolódó döntés: `docs/decisions/2026-12-15-segunda-division-uy-season-mer
 
 ## 2. Mért állapot (2026-12-16)
 
-Mérő script: `scripts/check-2026-12-16-cross-competition-season-refs.sql`
+Mérő script: `scripts/archive/2026-12/check-2026-12-16-cross-competition-season-refs.sql`
 (csak olvasás, `ROLLBACK`; futott: exit 0; napló:
 `/tmp/cross_refs_check_20261216.log`).
 
@@ -154,9 +154,9 @@ azonos címkéjű szezonjába való átkötés** — kivéve ott, ahol ilyen sze
 | Batch | Policy / batch név | Sorok | Tartalom | Fájl |
 |---|---|---:|---|---|
 | **1A** | `cross-competition-season-refs-2026-12-16` | **12 679** | az összes repointolható sor a 10 párból: CH 9 607; BR Serie A 1 613 (8 címke); BR Serie B 1 206; DK 1st Division 93; DK 3rd Division 89; AR 64; ID 3; WSL 2; PLIC 1; Serie C 1 | `scripts/corrections-2026-12-16-cross-competition-season-refs.sql` + `scripts/rollback-2026-12-16-cross-competition-season-refs.sql` (TERVEZET) |
-| **1B** | `segunda-division-uy-season-merge-2026-12-15` | **27** | Segunda División [UY] 2026/27 (már kész script, dry-run: 27 `javítandó`) | `scripts/corrections-2026-12-15-segunda-division-uy-season-merge.sql` + rollback (KÉSZ) |
+| **1B** | `segunda-division-uy-season-merge-2026-12-15` | **27** | Segunda División [UY] 2026/27 (már kész script, dry-run: 27 `javítandó`) | `scripts/archive/2026-12/corrections-2026-12-15-segunda-division-uy-season-merge.sql` + rollback (KÉSZ) |
 | **2** | `serie-a-br-missing-seasons-2026-12-16` | **391** | Serie A [BR] 2005 (11) + 2006 (380); a saját 2005 és 2006 szezon létrehozása, majd átkötés | `scripts/corrections-2026-12-16-serie-a-br-missing-seasons.sql` + rollback (TERVEZET) |
-| **3** | `primera-b-cl-third-division-hold-2026-12-16` | **11** | NEM repoint: a Primera B [CL] 11 sor a chilei harmadik osztályú kivétel-terv alá tartozik | `scripts/corrections-2026-12-16-primera-b-cl-third-division-hold.sql` (KÉSZ, dry-run, apply nem futott) |
+| **3** | `primera-b-cl-third-division-hold-2026-12-16` | **11** | NEM repoint: a Primera B [CL] 11 sor a chilei harmadik osztályú kivétel-terv alá tartozik | `scripts/archive/2026-12/corrections-2026-12-16-primera-b-cl-third-division-hold.sql` (KÉSZ, dry-run, apply nem futott) |
 
 Összesen: 12 679 + 27 + 391 + 11 = **13 108** sor.
 
@@ -226,7 +226,7 @@ idempotens.
 
 ### 4.3 Batch 1B (kész, nem futott)
 
-`scripts/corrections-2026-12-15-segunda-division-uy-season-merge.sql` — dry-run
+`scripts/archive/2026-12/corrections-2026-12-15-segunda-division-uy-season-merge.sql` — dry-run
 2026-12-16: 27 `javítandó`, 0 átfedés ≤2 nap, 27 rollback UPDATE; apply-teszt
 tranzakcióban + `ROLLBACK`: 27 update, 27 audit. A `core.standing`-őr teljesül.
 Futtatás külön jóváhagyásra.

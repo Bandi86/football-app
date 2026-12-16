@@ -12,10 +12,10 @@ eredményt ad. A csoportokat most **entitás-merge** viszi egy entitásra.
 
 ## 1. Mért állapot (dev DB, 2026-12-15)
 
-`scripts/check-2026-12-12-referee-canonical.sql` 6. szakasza: a 47 csoportból
+`scripts/archive/2026-12/check-2026-12-12-referee-canonical.sql` 6. szakasza: a 47 csoportból
 **46 csoportban 2 entitás van** (a G44-ben 4 névhez tartozó entitások), a 96
 névre 96 entitás és 96 reviewed alias él; review-sor mind `approved`; országos
-kontextus nincs (0 sor). Célzott mérés: `scripts/check-2026-12-15-referee-merge-g05.sql`.
+kontextus nincs (0 sor). Célzott mérés: `scripts/archive/2026-12/check-2026-12-15-referee-merge-g05.sql`.
 
 ### G05 csoport (Carlos Andrés Gariano)
 
@@ -91,7 +91,7 @@ két névre; a linker mindkét nevet a túlélőre oldja.
 
 ## 4. Visszaállítás (rollback)
 
-`scripts/rollback-2026-12-15-referee-entity-merge.sql` — az archívum
+`scripts/archive/2026-12/rollback-2026-12-15-referee-entity-merge.sql` — az archívum
 `id`-jával (az audit `archive_id`-ja), egy tranzakcióban, guarddal:
 
 1. megáll, ha az archívum nem létezik, nem `referee` kind, vagy az áldozat
@@ -106,7 +106,7 @@ két névre; a linker mindkét nevet a túlélőre oldja.
 ```bash
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
   -v archive_id=<archive-uuid> \
-  -f scripts/rollback-2026-12-15-referee-entity-merge.sql
+  -f scripts/archive/2026-12/rollback-2026-12-15-referee-entity-merge.sql
 ```
 
 Az archív sor és a `referee_merge` audit megmarad (append-only bizonyíték).
@@ -122,7 +122,7 @@ Az archív sor és a `referee_merge` audit megmarad (append-only bizonyíték).
   (exit 3, nulla írás). Az „új alias készül” ág + rollback is: `DELETE 1`,
   visszaállítás után 0 alias, `merged_into_id` NULL.
 - Dev DB-n csak read-only futott: `merge-referee` dry-run és
-  `scripts/check-2026-12-15-referee-merge-g05.sql` (exit 0).
+  `scripts/archive/2026-12/check-2026-12-15-referee-merge-g05.sql` (exit 0).
 
 ## 6. Nyitott döntési pont
 

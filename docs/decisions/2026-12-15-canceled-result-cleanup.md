@@ -71,7 +71,7 @@ meccshez rögzített eredményt blokkolónak jelöli. A `ops.validation_finding`
    audit `detail`-jébe. Így a jövőbeli S229 futások nem hagynak hátra eredményt.
    Ugyanezt a mintát a `dedupe.rs` azon ágán is ellenőrizni kell, ahol
    `duplicate_placeholder=true`-t állít.
-2. **Egyszeri, auditált takarítás:** `scripts/corrections-2026-12-15-canceled-result-clear.sql`
+2. **Egyszeri, auditált takarítás:** `scripts/archive/2026-12/corrections-2026-12-15-canceled-result-clear.sql`
    (alapból dry-run, `-v apply=true` ír):
    - A-ág (739): `DELETE FROM core.match_result` + `ops.audit_event`
      (`duplicate_fixture_result_clear`, `old_result`), policy

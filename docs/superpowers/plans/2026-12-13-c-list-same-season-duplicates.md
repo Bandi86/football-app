@@ -2,7 +2,7 @@
 
 **Állapot: elemzés + dry-run. Adat nem változott.**
 
-Mérés: `scripts/check-2026-12-13-c-list-same-season-duplicates.sql` (csak
+Mérés: `scripts/archive/2026-12/check-2026-12-13-c-list-same-season-duplicates.sql` (csak
 olvasás, `ROLLBACK`).
 
 ---
@@ -108,7 +108,7 @@ második szakasz. Egy sor szezon-címkéje hibás, egy másiknál a hazai-vendé
 - Minden UPDATE feltételes a mostani értékre (`WHERE season_id = régi`,
   `WHERE home_team_id = régi`). Második futás: 0 UPDATE, 0 audit.
 - A dry-run alapból fut (`-v apply=true` nélkül `ROLLBACK`), a minta a
-  `scripts/corrections-2026-12-13-c-list-match-rewrite.sql` szerint.
+  `scripts/archive/2026-12/corrections-2026-12-13-c-list-match-rewrite.sql` szerint.
 
 ### 4.3. Gate
 

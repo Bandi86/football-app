@@ -319,7 +319,7 @@ helyes — a meccs ezért a nap-listából kiesik, és csak a `gaps.withheld` /
 
 ## Szelet: WWCQ — maradék 3 meccs + 8 orphan (döntési doksi szerint)
 
-- [x] Script javítva (`scripts/replay-2026-12-02-wwcq-w-teams.sh`): a preflight
+- [x] Script javítva (`scripts/archive/2026-12/replay-2026-12-02-wwcq-w-teams.sh`): a preflight
   orphan-lekérdezéséből hiányzó `t` alias (ez volt a korábbi dry-run hiba),
   preflight a hátralévő **6** férfi slotra, idempotens „már kész” ág,
   fail-closed tranzakciós utóellenőrzések, és új **3b** lépés: a beolvasztott
@@ -414,7 +414,7 @@ helyes — a meccs ezért a nap-listából kiesik, és csak a `gaps.withheld` /
   már korábban lefutott), a Poland–Republic of Ireland sor `Poland (W)`/`Republic
   of Ireland (W)`. Az egyetlen férfi entitást használó sor a **2 CONCACAF
   play-in** volt (4 slot).
-- [x] `scripts/replay-2026-12-03-w-women-orphans.sh dry-run` → apply, idempotens
+- [x] `scripts/archive/2026-12/replay-2026-12-03-w-women-orphans.sh dry-run` → apply, idempotens
   (második dry-run: „már kész”). 4 slot repoint (`repoint_w_team` audit),
   5 team-merge (`ops.entity_merge_archive`: Netherlands/Sweden/Switzerland/
   Germany/Latvia Women → `… (W)`), refek és aliasok áthelyezve, entity

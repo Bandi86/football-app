@@ -42,13 +42,13 @@ A valódi 20. fordulós pár ezzel hely nélkül maradt.
 
 ## 5. Scriptek
 
-- `scripts/check-2026-12-15-colon-central-norte.sql` — read-only állapotkép és duplikátum-próba.
-- `scripts/corrections-2026-12-15-colon-central-norte-fill.sql` — javítás, alapból dry-run;
+- `scripts/archive/2026-12/check-2026-12-15-colon-central-norte.sql` — read-only állapotkép és duplikátum-próba.
+- `scripts/archive/2026-12/corrections-2026-12-15-colon-central-norte-fill.sql` — javítás, alapból dry-run;
   `-v apply=true` ír. Őrök: verseny/csapat/szezon, duplikátum-tilalom; idempotens
   (meglévő természetes kulcs → NOTICE, nincs írás). Ír: `core.match` (1), `core.match_result` (1,
   4:0), `fact.match_link` (2), `ops.audit_event` (1, `match_create_fill`, policy
   `primera-nacional-colon-central-norte-fill-2026-12-15`, `detail`: match + result + links JSON).
-- `scripts/rollback-2026-12-15-colon-central-norte-fill.sql` — a pótolt sor eltávolítása
+- `scripts/archive/2026-12/rollback-2026-12-15-colon-central-norte-fill.sql` — a pótolt sor eltávolítása
   az audit alapján (dry-run alapból).
 - A kapu-sort (`ops.publish_gate`) a `footballctl reverify --from 2026-07-12 --to 2026-07-12`
   számolja ki a tárolt adatokból (a script nem ír kaput).

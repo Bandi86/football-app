@@ -73,10 +73,10 @@ Sorrend (minden lépés egy tranzakcióban, alapból `ROLLBACK`):
 
 Scriptek:
 
-- `scripts/check-2026-12-13-huracan-iw-colon-row.sql` — read-only állapotkép.
-- `scripts/corrections-2026-12-13-huracan-iw-colon-delete.sql` — javítás,
+- `scripts/archive/2026-12/check-2026-12-13-huracan-iw-colon-row.sql` — read-only állapotkép.
+- `scripts/archive/2026-12/corrections-2026-12-13-huracan-iw-colon-delete.sql` — javítás,
   dry-run alapból; `-v apply=true` ír.
-- `scripts/rollback-2026-12-13-huracan-iw-colon-delete.sql` — visszaállítás az
+- `scripts/archive/2026-12/rollback-2026-12-13-huracan-iw-colon-delete.sql` — visszaállítás az
   audit JSON-ből, szintén dry-run alapból.
 
 ## 5. Mért eredmény (2026-12-13, dry-run)

@@ -212,7 +212,7 @@ van, pl. `Argentina U17` férfi duplikátum).
 
 ## 7. Script és dry-run (2026-12-11)
 
-Script: `scripts/corrections-2026-12-11-ab-relink-149.sql` (dry-run alapból,
+Script: `scripts/archive/2026-12/corrections-2026-12-11-ab-relink-149.sql` (dry-run alapból,
 `-v apply=true` íráshoz; audit `identity_ref_relink`, batch
 `team-ref-repair-2026-12-10`).
 
@@ -244,7 +244,7 @@ F1 javításnál.
 
 ### 7.1. Apply futás (2026-12-11)
 
-`psql -v apply=true -f scripts/corrections-2026-12-11-ab-relink-149.sql`
+`psql -v apply=true -f scripts/archive/2026-12/corrections-2026-12-11-ab-relink-149.sql`
 
 - Eredmény: **0 UPDATE, 0 audit** (`identity_ref_relink`, batch
   `team-ref-repair-2026-12-10` = 0 sor). A tranzakció COMMIT-tal zárt, írás nélkül.
@@ -273,7 +273,7 @@ F1 javításnál.
 A bizonyíték ugyanaz a módszer, mint az F1 126-nál: a soccerway mérkőzés-URL
 `x-<saját kód>/y-<ellenfél kód>` alakja 307-tel a kanonikus
 `/match/<saját név>-<saját kód>/…` URL-re megy, és a slug a forrás saját neve.
-Lekérés: 1 kérés/másodperc. Fetcher: `scripts/audit-2026-12-12-ab149-source-check.py`.
+Lekérés: 1 kérés/másodperc. Fetcher: `scripts/archive/2026-12/audit-2026-12-12-ab149-source-check.py`.
 
 Következtetés: az A/B lista 47 sora **elavult**, mert a benne szereplő nevek a
 keresztezett review-nevek. A mostani célok a forrás szerint helyesek, ezért a
@@ -288,7 +288,7 @@ Két kézi sor (duplikált youth entitás, ezért a cél nem egyértelmű):
 | `01a1e8a9-88d3-76a9-8486-641c4135ef81` | `6XL3Bqvb` | Germany U19 (forrás: lithuania) | `Lithuania U19` LT ×2 |
 | `01a1e8a9-88e0-76e2-8e9a-59a71e2fd38a` | `6ed4wPvO` | Azerbaijan U19 (forrás: faroe islands) | `Faroe Islands U19` FO ×2 |
 
-Script: `scripts/corrections-2026-12-12-ab149-source-verified-relink.sql`.
+Script: `scripts/archive/2026-12/corrections-2026-12-12-ab149-source-verified-relink.sql`.
 Dry-run: `sorok 47 / ok 45 / manual 2 / relink_van 0 / verify_van 45`.
 Szimulált apply (a végén ROLLBACK): 0 relink, 45 `identity_ref_verify` audit,
 DB-ben 0 sor maradt.

@@ -10,7 +10,7 @@ ország nélküli meccseinek teljes átmozgatása, entitás-merge, új entitáso
 
 ## 1. Kiinduló állapot (mért)
 
-Mérés: `scripts/check-2026-12-13-c-list-withheld.sql` (csak olvasás).
+Mérés: `scripts/archive/2026-12/check-2026-12-13-c-list-withheld.sql` (csak olvasás).
 
 | Mérce | Érték |
 |---|---|
@@ -139,7 +139,7 @@ a 6 érintettet. Ez idempotens, de a napi gate-sorokat is újraírja.
 
 ## 4. Elvárt eredmény (szimuláció, mért)
 
-A `scripts/check-2026-12-13-c-list-withheld.sql` 3–4. pontja a terv utáni
+A `scripts/archive/2026-12/check-2026-12-13-c-list-withheld.sql` 3–4. pontja a terv utáni
 állapotot számolja:
 
 | Mérce | Most | Terv után |
@@ -166,7 +166,7 @@ set -a && . ./.env && set +a
 
 # 1) Írás (jóváhagyás után; lásd 3. pont, a script ott készül el)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/corrections-2026-12-13-c-list-match-rewrite.sql
+  -f scripts/archive/2026-12/corrections-2026-12-13-c-list-match-rewrite.sql
 
 # 2) Gate újraszámítás a 6 érintett napra
 for d in 2010-10-27 2011-02-24 2012-09-13 2013-01-23 2023-09-01 2024-02-13; do
@@ -176,12 +176,12 @@ done
 
 # 3) Ellenőrzés: 8 PASS várt; hibánál nem 0 a kilépés
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/verify-2026-12-13-c-list-match-rewrite.sql
+  -f scripts/archive/2026-12/verify-2026-12-13-c-list-match-rewrite.sql
 ```
 
 ### 5.2. Az ellenőrzés 8 pontja
 
-Script: `scripts/verify-2026-12-13-c-list-match-rewrite.sql` (csak olvasás,
+Script: `scripts/archive/2026-12/verify-2026-12-13-c-list-match-rewrite.sql` (csak olvasás,
 `ROLLBACK`-kel zárul).
 
 | # | Ellenőrzés | Várt |
@@ -214,9 +214,9 @@ ha később reverify éri őket, blokkolhatnak.
 
 | Lépés | Parancs | Eredmény |
 |---|---|---|
-| Apply | `psql … -v apply=true -f scripts/corrections-2026-12-13-c-list-match-rewrite.sql` | 1 ország + 6 meccs, `INSERT 0 1` + `INSERT 0 6`, audit 7 sor |
+| Apply | `psql … -v apply=true -f scripts/archive/2026-12/corrections-2026-12-13-c-list-match-rewrite.sql` | 1 ország + 6 meccs, `INSERT 0 1` + `INSERT 0 6`, audit 7 sor |
 | Reverify | `footballctl reverify` 6 napra | 557 meccs, **0 hiba** |
-| Ellenőrzés | `psql … -f scripts/verify-2026-12-13-c-list-match-rewrite.sql` | **8 / 8 PASS** |
+| Ellenőrzés | `psql … -f scripts/archive/2026-12/verify-2026-12-13-c-list-match-rewrite.sql` | **8 / 8 PASS** |
 
 Mért állapot apply után:
 

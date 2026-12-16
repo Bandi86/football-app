@@ -22,7 +22,7 @@
 
 ## Záró eredmény
 
-- UY dedupe lefutott: `scripts/run-2026-12-12-laliga2-uy-dedupe.sh --apply`,
+- UY dedupe lefutott: `scripts/archive/2026-12/run-2026-12-12-laliga2-uy-dedupe.sh --apply`,
   exit 0, 41 pár feldolgozva, ebből 20 merge és 21 SKIP (a duplikátum már nem
   volt a DB-ben).
 - Meccsszám: 1 236 282 → **1 236 262** (−20).

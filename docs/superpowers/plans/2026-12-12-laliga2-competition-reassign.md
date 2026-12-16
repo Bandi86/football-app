@@ -47,7 +47,7 @@ A 2007–2021 közötti LaLiga 2 soroknál a `XX` országú csapat a hiba
 
 ## 4. Script
 
-`scripts/corrections-2026-12-12-laliga2-competition-reassign.sql`
+`scripts/archive/2026-12/corrections-2026-12-12-laliga2-competition-reassign.sql`
 
 - Szabály-alapú jelöltkeresés (nem beégetett lista), célverseny ellenőrzéssel.
 - Alapból dry-run; íráshoz `-v apply=true`.

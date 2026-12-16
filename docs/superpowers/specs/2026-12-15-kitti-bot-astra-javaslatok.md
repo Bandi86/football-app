@@ -429,3 +429,72 @@ Az xG továbbra is 0 (a FotMob a külső forrás).
   a meccsoldal `__NEXT_DATA__` is üres statisztikát ad (csak élőben tölti).
 - Az ESPN xG-je nincs a boxscore-ban — ha kell, más forrás (pl. Understat
   — de az üres héj, SofaScore 403, FBref 403; lásd FORRASOK-KATALOGUS).
+
+### 13. 2026-12-16 — A NAPI AUTOMATA LÁNC HELYREÁLLÍTÁSA (4 hiba, ami csendben üresen hagyta a v2-t)
+
+A user: „Ilyen súlyos hibák ne legyenek többet… a háttérben önműködő javító".
+A vizsgálat 4 külön hibát talált, mindegyik ugyanabba az irányba:
+a napi lánc zöld volt, de a fact-táblák üresek maradtak.
+
+**Hiba 3 — a két offline import nem volt cronban.**
+A worker csak az observationöket írja (`match_core`, `match_stats`,
+`match_events`, `match_odds`, `match_insight`). A
+`fact.match_insight`, `fact.match_lineups`, `fact.match_player_stats`,
+`fact.match_shots` két KÜLÖN CLI-ból jön:
+`footballctl match-insight-import --apply` és `footballctl player-import
+--apply`. Ezeket csak a kézi `scripts/backfill-day.sh` hívta — SEMELYIK
+cronban nem voltak. Ezért 2026-12-03 óta 0 sor.
+
+**Hiba 4 — az ESPN-fájlokat a szűrő kihagyta.**
+Mindkét import fájlszűrője csak a `*_fm.json` / `fm-*` nevet ismerte.
+2026-12-01 óta (FotMob 403) csak `..._espn<id>.json` létezik →
+`match-insight-import` 0 fájlt talált.
+
+**Hiba 5 — az ESPN játékos-statisztika eldobva.**
+`research_players.rs` `parse_espn()` beolvasta a `rosters[].roster[].stats`
+mezőt (totalGoals, totalShots, shotsOnTarget, goalAssists, saves,
+foulsCommitted, yellowCards, redCards, appearances…) de SOHA nem írta be
+a `player_statistics` listába (mindig `None`). A játékos-statisztika az
+egyetlen helyen maradt: a nyers JSON-ban.
+
+**Hiba 6 — az archíváló a feldolgozás előtt törölt.**
+`football-research-archive.py` csak azt nézte, hogy a nap minden
+`natural_key`-je ott van-e a `stage.observation`-ben, majd törölte a
+nyers/API fájlokat. Azt nem ellenőrizte, hogy a downstream importok
+(insight, player-stats) lefutottak-e. Ezért a 12-01..12-09 napok
+archívba kerültek és az eredetik törlődtek, mielőtt az importok
+lefutottak volna.
+
+**Javítások:**
+- `research_players.rs`: `EspnRosterPlayer.stats` + `espn_stat_value()`
+  + `parse_espn` kitölti a `player_statistics`-t (commit `33f7f09`).
+- `match_insight_import.rs` / `player_import.rs`: szűrő `_espn` +
+  `espn-` előtagra is.
+- `scripts/v2-imports.sh`: a két import (ma+tegnap) + SQL-kapu
+  (finished/insight/lineup/player_stats; WARNING ha 0).
+- `~/.hermes/scripts/v2-gap-guardian.py`: 10 lezárt nap ellenőrzése a 4
+  kötelező fact-táblára; hiány → helyi újraimport (csak ahol van
+  research JSON); match_stats hiány → discovery job.
+- `~/.hermes/scripts/v2-data-audit.py`: napi lefedettségi JSON
+  (`api/v1/data-audit/<év>/<hó>/<nap>.json`), ESPN-meccsref a nevező
+  (csak azokra várható ESPN-statisztika).
+- `football-research-archive.py`: csak akkor archivál, ha a nap
+  insight + player-stats SORAI is megvannak.
+- Cron `d79a589eaf3c` „V2 adat-őr": `35 8-18 * * *`, script
+  `v2-data-guardian.sh`.
+
+**Visszatöltés (mind a 15 decemberi nap):**
+- player-import: 2026-12-01..15 → 575 862 sor, 443 826 lineup-sor
+- match-insight: 1 189 sor (12-01..15)
+- match_stats: 1 420 sor shot-tal (a 12-16-i ESPN-parser javítás után)
+- 12-01..12-09 a `archive/research-202612DD.tar.zst`-ből visszafejtve
+- `v2-data-audit`: 12-13, 12-14, 12-15 = `verdict=ok`
+
+**Ami továbbra sem megoldott (külső):**
+- xG: a FotMob 403 (Turnstile) mind a 3 útvonalon (API, HTML,
+  data.fotmob.com match-detail); az ESPN boxscore nem ad xG-t.
+  A `data.fotmob.com/stats/<league>/season/<id>/expected_goals.json`
+  (ligánkénti játékos-xG) 200-at ad, de csak a top-ligákra, és
+  league/season-ID térkép kellene hozzá — nincs bekötve.
+- A liga-tabella (`core.standing`) csak 38 sor, 2026-11-11-i; az ESPN
+  `/standings` és a FotMob liga-oldal adja, de nincs import-út.

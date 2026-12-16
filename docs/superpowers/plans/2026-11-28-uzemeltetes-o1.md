@@ -12,7 +12,7 @@
 
 ## Global Constraints
 
-- A munka kizárólag a `feat/ops-o1-worker-fencing` branch izolált worktreeában történik; a fő checkout és a `scripts/corrections-2026-11-27.sql` nem érintett.
+- A munka kizárólag a `feat/ops-o1-worker-fencing` branch izolált worktreeában történik; a fő checkout és a `scripts/archive/2026-11/corrections-2026-11-27.sql` nem érintett.
 - Minden szöveg magyar; kódazonosítók angolok. A Write/Edit után vissza kell olvasni a módosított magyar szöveget, és CJK/replacement karakter nem maradhat.
 - A `domain` tiszta marad: adatbázis- vagy HTTP-detail nem kerül bele.
 - Adatbázis-hozzáférés csak `storage` rétegből történik; az API-handler és a worker nem ír közvetlen SQL-t, kivéve a már meglévő, jól körülhatárolt storage-tesztek.

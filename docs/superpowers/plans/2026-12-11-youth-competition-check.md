@@ -134,5 +134,5 @@ Mindkettő barátságos vagy nemzetközi kupa; kis hatás, de a marker eltér.
 
 ```bash
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -f scripts/audit-2026-12-11-youth-competition-check.sql
+  -f scripts/archive/2026-12/audit-2026-12-11-youth-competition-check.sql
 ```

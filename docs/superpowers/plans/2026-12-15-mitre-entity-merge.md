@@ -1,7 +1,7 @@
 # 2026-12-15 — Mitre (Santiago del Estero): helyes sor és entitás-merge terv
 
 **Státusz: VÉGREHAJTVA (2026-12-16)** — Mitre + Güemes merge, 6 duplikált fixture pár a valódi sorba olvasztva. Read-only mérés + `identity merge-team`
-dry-run. Ellenőrző script: `scripts/check-2026-12-15-mitre-entity-merge.sql`
+dry-run. Ellenőrző script: `scripts/archive/2026-12/check-2026-12-15-mitre-entity-merge.sql`
 (csak SELECT).
 
 ## 1. A két 2026-10-11-i Mitre – Colón sor

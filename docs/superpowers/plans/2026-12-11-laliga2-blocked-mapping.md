@@ -119,7 +119,7 @@ javítaná a csapat-hivatkozást.
 
 ## 7. Párlista újrapárosítása (2026-12-13)
 
-`scripts/corrections-2026-12-12-laliga2-uy-dedupe-pairs.tsv` átírva, adat nem
+`scripts/archive/2026-12/corrections-2026-12-12-laliga2-uy-dedupe-pairs.tsv` átírva, adat nem
 változott (dry-run).
 
 - 41 pár. Ebből **21 változatlan**: a survivor már `finished`, a duplikátum
@@ -143,7 +143,7 @@ változott (dry-run).
   Oriental–Plaza Colonia, Miramar Misiones–Colon, Oriental–Fénix,
   Huracan FC–Miramar Misiones), uruguayi helyi időben ez még az előző nap.
 - A 20 pár egyike sincs az `ops.dedupe_archive`-ban: a dedupe még nem futott le.
-- **Lefutott (2026-12-14):** `scripts/run-2026-12-12-laliga2-uy-dedupe.sh --apply`,
+- **Lefutott (2026-12-14):** `scripts/archive/2026-12/run-2026-12-12-laliga2-uy-dedupe.sh --apply`,
   exit 0, 41 pár feldolgozva (20 merge, 21 SKIP). Meccsszám 1 236 282 →
   1 236 262, `ops.dedupe_archive` 45 490 → 45 510. Ellenőrzés: 20/20 duplikátum
   törölve, 20/20 survivor megvan és `finished`, 20/20 archív sor a helyes

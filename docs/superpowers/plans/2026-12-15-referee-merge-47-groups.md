@@ -48,7 +48,7 @@ már létezik, ezért „új alias: nem” (átmozgatásból lesz a túlélőn).
 
 ## 3. Futtatandó parancsok (`--apply` esetén)
 
-Futtató script: `scripts/run-2026-12-15-referee-merge.sh` — alapból dry-run,
+Futtató script: `scripts/archive/2026-12/run-2026-12-15-referee-merge.sh` — alapból dry-run,
 `--group G44` egy csoport, `--apply` merge, `--rollback [--apply]` visszaállítás;
 meccs-hivatkozás (`core.match.referee_entity_id`) esetén FAIL, nincs néma
 meccs-átmozgatás; a már merge-elt csoport/áldozat SKIP (idempotens); a merge
@@ -122,13 +122,13 @@ Elvárt számok a teljes 47 csoportos merge után: **49 archív sor** (45 + 1 + 
 
 ## 6. Visszaállítás (rollback)
 
-`scripts/rollback-2026-12-15-referee-entity-merge.sql` — áldozatonként/archív
+`scripts/archive/2026-12/rollback-2026-12-15-referee-entity-merge.sql` — áldozatonként/archív
 soronként, `archive_id`-val (az audit `archive_id`-ja), egy tranzakcióban:
 
 ```bash
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
   -v archive_id=<archive-uuid> \
-  -f scripts/rollback-2026-12-15-referee-entity-merge.sql
+  -f scripts/archive/2026-12/rollback-2026-12-15-referee-entity-merge.sql
 ```
 
 A script megáll, ha az archívum nem létezik / nem referee-kind / az áldozat már
@@ -142,8 +142,8 @@ a korábbi 45 archív id a `ops.entity_merge_archive`-ból listázható
 
 ## 7. Záró ellenőrzések
 
-- `scripts/check-2026-12-15-referee-merge-all.sql` (read-only, lásd 8. pont).
-- `scripts/check-2026-12-12-referee-canonical.sql` (read-only): a 6. szakasz
+- `scripts/archive/2026-12/check-2026-12-15-referee-merge-all.sql` (read-only, lásd 8. pont).
+- `scripts/archive/2026-12/check-2026-12-12-referee-canonical.sql` (read-only): a 6. szakasz
   (több entitásos csoport) a teljes merge után üres; 3. szakasz 47 entitás;
   4. szakasz 96 alias; 8. szakasz `referee_merge` 49.
 - Idempotencia-ellenőrzés: ugyanaz a `merge-referee --apply` parancs még
@@ -165,7 +165,7 @@ Várt záró értékek (teljes merge után):
 
 ## 8. Aktuális (dry-run) ellenőrző kimenet
 
-`scripts/check-2026-12-15-referee-merge-all.sql` a mostani (G05/G44 merge
+`scripts/archive/2026-12/check-2026-12-15-referee-merge-all.sql` a mostani (G05/G44 merge
 előtti) állapotra: csoport entitásszám: 1 → 45, 2 → 1, 4 → 1; több entitásos
 csoport: G05, G44; aktív entitás 51/51; alias 96/51; archív 45; audit 45/0;
 merge-ölt áldozat 45; ref/meccs merge-ölt entitásra 0/0; fold-ütközés 0;

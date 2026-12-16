@@ -26,7 +26,7 @@ Kiinduló számok:
   Ebből 98 `corrections-*`, 25 `rollback-*`, 28 `check-*`, 9 `run-*`,
   4 `replay-*`, 4 `audit-*`, 2 `verify-*`, 2 `.obsolete`.
 - `docs/`: 213 fájl; 2 kifejezetten régi, dátumozott gyökér-dokumentum
-  (`ORA-LEFEDETTSEG-2026-12-04.md`, `v1-project-offboarding-2026-12-04.md`).
+  (`2026-12-04-adatlefedettseg.md`, `2026-12-04-v1-project-offboarding.md`).
 - `docs/superpowers/plans/`: 79 fájl, `specs/`: 27 fájl.
 - Törékeny pontok: CI (`.github/workflows/ci.yml`) és a launchd agentek
   (`~/Library/LaunchAgents/hu.bandi86.football.v2.plist`) konkrét scriptutakat

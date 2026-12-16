@@ -224,5 +224,5 @@ review után a gate újranyit. A parse-karantén (S2a) érintetlen.
   `merged_into_id`), de a gyermekek: aliasok, `identity.source_entity_ref`
   és `core.match.referee_entity_id`. A már a túlélőbe merge-ölt áldozat
   idempotens „már merge-elve” (nincs írás). Visszaállítás:
-  `scripts/rollback-2026-12-15-referee-entity-merge.sql` az archívum id-jával.
+  `scripts/archive/2026-12/rollback-2026-12-15-referee-entity-merge.sql` az archívum id-jával.
   Részletek: `docs/superpowers/plans/2026-12-15-referee-entity-merge.md`.

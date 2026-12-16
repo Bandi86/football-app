@@ -246,7 +246,7 @@ Mind az öt commit elérhető az `origin/feat/ops-o1-worker-fencing` ágon.
       `U+FFFD` szkennelése: **0 találat**.
 - [x] A stagingot csak a fenti O1-fájlok alkották; titok, `.env`, nyers adat,
       dump vagy generált fájl nem került be.
-- [x] A fő checkout idegen untracked `scripts/corrections-2026-11-27.sql` fájlját
+- [x] A fő checkout idegen untracked `scripts/archive/2026-11/corrections-2026-11-27.sql` fájlját
       nem olvastuk, nem futtattuk, nem módosítottuk és nem töröltük.
 
 ### Független review

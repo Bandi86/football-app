@@ -31,7 +31,7 @@
 
 ### Adat (auditált, visszafordítható)
 
-- `scripts/corrections-2026-12-02-league-two-competition-country.sql`:
+- `scripts/archive/2026-12/corrections-2026-12-02-league-two-competition-country.sql`:
   a téves verseny országának javítása GB-SCT → GB-ENG, előfeltétel- és
   utóellenőrzéssel, `ops.audit_event`-tel. Futott: 1 sor + 1 audit.
 - `footballctl identity merge-competition`: a téves GB-SCT League Two
@@ -291,7 +291,7 @@ verseny-merge-ekkel.
 
 ## A 12 meccs-merge újrajátszó scriptje
 
-- Új: `scripts/replay-2026-12-02-dedupe-12.sh` (futtatható, `bash -n` 0).
+- Új: `scripts/archive/2026-12/replay-2026-12-02-dedupe-12.sh` (futtatható, `bash -n` 0).
   A Coventry placeholder + 11 League Two pár (12 bejegyzés, 09:18:25) fix
   manifestje, amelyet az `ops.dedupe_archive` soraiból generáltam; a merge-eket
   a meglévő, auditált `footballctl dedupe pair` rutinnal játssza újra
@@ -412,7 +412,7 @@ került a kanonikus sorba:
 - **SZELET:** ZÖLD — a Coventry placeholder és a League Two eredményelfedés javítva, kapu zöld.
 - **VÁLTOZOTT:** `rust/crates/storage/src/repositories/day.rs`,
   `rust/crates/storage/tests/day_query.rs`,
-  `scripts/corrections-2026-12-02-league-two-competition-country.sql`,
+  `scripts/archive/2026-12/corrections-2026-12-02-league-two-competition-country.sql`,
   `docs/checkpoints/2026-12-02/checkpoint.md`.
 - **FUTOTT:** fenti táblázat, minden sor mért eredménnyel.
 - **NEM ELLENŐRZÖTT:** app-UI, historikus hullám, a lassú `gaps` lekérdezés oka.

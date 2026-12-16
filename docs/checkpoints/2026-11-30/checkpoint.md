@@ -167,7 +167,7 @@ mérés és kód).
   él, 2 argentin sorban (`01a220da-12f4…`, `01a220da-12f9…`) a nyertes későbbi
   `match_dedupe_merge` miatt megszűnt, a sor maradt a kanonikus fixture — ott
   nem az eredmény a felesleg, hanem a `canceled` státusz elavult.
-- **Javítás:** `scripts/corrections-2026-12-01-duplicate-fixture-results.sql`
+- **Javítás:** `scripts/archive/2026-12/corrections-2026-12-01-duplicate-fixture-results.sql`
   (tranzakciós, idempotens, régi értékre illeszkedő): 21 `core.match_result`
   törlés (`duplicate_fixture_result_clear` audit, teljes régi eredmény JSON-nal)
   + 2 `canceled → finished` (`external_source_correction` audit). Rollback a
@@ -213,7 +213,7 @@ mérés és kód).
   14 iraki összevetett meccsből 11 pontosan egyezik, és a 4ó15 nem valós
   időzóna-eltolás — nem pipeline-hiba.
 - **Kanadai MLS-klubok országa + cross-border kivétel (futott):**
-  `scripts/corrections-2026-12-01-mls-canadian-teams-country.sql` (auditált,
+  `scripts/archive/2026-12/corrections-2026-12-01-mls-canadian-teams-country.sql` (auditált,
   idempotens, rollbackkel) US → CA állította a Toronto FC-t, a CF Montréalt és
   a Vancouver Whitecapsot (3 sor, `team_country_correction`). A
   `FOREIGN_TEAMS_DOMESTIC_COMPETITION` szabály új

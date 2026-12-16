@@ -2,7 +2,7 @@
 
 **Státusz: VÉGREHAJTVA (2026-12-16)** — az A-bucket 11 sora javítva; B 2 + C 9 érintetlen (a C-hez továbbra is kézi döntés kell).
 
-Mérés: `scripts/check-2026-12-14-dedupe-archive-self-survivor.sql` (csak olvasás, `ROLLBACK`).
+Mérés: `scripts/archive/2026-12/check-2026-12-14-dedupe-archive-self-survivor.sql` (csak olvasás, `ROLLBACK`).
 
 ## 1. Probléma
 

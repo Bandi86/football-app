@@ -10,9 +10,9 @@ Fájlok:
 
 | Fájl | Szerep |
 |---|---|
-| `scripts/corrections-2026-12-15-referee-null-backfill.sql` | backfill, alapból dry-run (`-v apply=true` ír), egy tranzakció, `FOR UPDATE` + `old_row` audit |
-| `scripts/rollback-2026-12-15-referee-null-backfill.sql` | visszaállítás az auditból, alapból dry-run (`-v apply=true` ír) |
-| `scripts/check-2026-12-15-referee-null-backfill.sql` | read-only záró ellenőrzés |
+| `scripts/archive/2026-12/corrections-2026-12-15-referee-null-backfill.sql` | backfill, alapból dry-run (`-v apply=true` ír), egy tranzakció, `FOR UPDATE` + `old_row` audit |
+| `scripts/archive/2026-12/rollback-2026-12-15-referee-null-backfill.sql` | visszaállítás az auditból, alapból dry-run (`-v apply=true` ír) |
+| `scripts/archive/2026-12/check-2026-12-15-referee-null-backfill.sql` | read-only záró ellenőrzés |
 
 ## 1. Mért állapot (dev DB, 2026-12-15, read-only)
 
@@ -91,15 +91,15 @@ set -a; . ./.env; set +a
 
 # 1) Dry-run (alapértelmezett; csak SELECT + temp táblák, ROLLBACK)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/corrections-2026-12-15-referee-null-backfill.sql
+  -f scripts/archive/2026-12/corrections-2026-12-15-referee-null-backfill.sql
 
 # 2) Élesítés (jóváhagyás után; egy tranzakció)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -v apply=true -f scripts/corrections-2026-12-15-referee-null-backfill.sql
+  -v apply=true -f scripts/archive/2026-12/corrections-2026-12-15-referee-null-backfill.sql
 
 # 3) Záró ellenőrzés (read-only)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/check-2026-12-15-referee-null-backfill.sql
+  -f scripts/archive/2026-12/check-2026-12-15-referee-null-backfill.sql
 ```
 
 ## 6. Dry-run eredmény (2026-12-15, lefutott, írás nélkül)
@@ -131,7 +131,7 @@ maradt írás):
 
 ## 8. Visszaállítás (rollback)
 
-`scripts/rollback-2026-12-15-referee-null-backfill.sql`:
+`scripts/archive/2026-12/rollback-2026-12-15-referee-null-backfill.sql`:
 
 - alapból dry-run, `-v apply=true` ír, egy tranzakció;
 - minden `referee_null_backfill` audit-sorra (policy szerint), amelyet még nem
@@ -147,9 +147,9 @@ maradt írás):
 
 ```bash
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/rollback-2026-12-15-referee-null-backfill.sql          # dry-run
+  -f scripts/archive/2026-12/rollback-2026-12-15-referee-null-backfill.sql          # dry-run
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -v apply=true -f scripts/rollback-2026-12-15-referee-null-backfill.sql
+  -v apply=true -f scripts/archive/2026-12/rollback-2026-12-15-referee-null-backfill.sql
 ```
 
 Az audit append-only: a `referee_null_backfill` sorok megmaradnak, a rollback
@@ -157,7 +157,7 @@ külön akcióval zárja le őket.
 
 ## 9. Záró ellenőrzés (elvárt értékek)
 
-`scripts/check-2026-12-15-referee-null-backfill.sql` (read-only):
+`scripts/archive/2026-12/check-2026-12-15-referee-null-backfill.sql` (read-only):
 
 | Szakasz | Backfill előtt (most) | Backfill után | Teljes rollback után |
 |---|---:|---:|---:|

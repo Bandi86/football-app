@@ -73,7 +73,7 @@ hiányzott.
 
 ## 7. Dry-run újrafuttatás (2026-12-11, csak olvasás)
 
-Script: `scripts/corrections-2026-12-11-f1-relink-dryrun.sql`.
+Script: `scripts/archive/2026-12/corrections-2026-12-11-f1-relink-dryrun.sql`.
 
 | Mérés | Érték |
 |---|---|

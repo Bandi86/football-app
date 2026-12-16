@@ -9,9 +9,9 @@ Fájlok:
 
 | Fájl | Szerep |
 |---|---|
-| `scripts/corrections-2026-12-15-al-najma-first-division-repoint.sql` | repoint, alapból dry-run (`-v apply=true` ír), egy tranzakció, `FOR UPDATE` + `old_row` audit |
-| `scripts/rollback-2026-12-15-al-najma-first-division-repoint.sql` | visszaállítás az auditból, alapból dry-run (`-v apply=true` ír) |
-| `scripts/check-2026-12-15-al-najma-first-division-repoint.sql` | read-only záró ellenőrzés |
+| `scripts/archive/2026-12/corrections-2026-12-15-al-najma-first-division-repoint.sql` | repoint, alapból dry-run (`-v apply=true` ír), egy tranzakció, `FOR UPDATE` + `old_row` audit |
+| `scripts/archive/2026-12/rollback-2026-12-15-al-najma-first-division-repoint.sql` | visszaállítás az auditból, alapból dry-run (`-v apply=true` ír) |
+| `scripts/archive/2026-12/check-2026-12-15-al-najma-first-division-repoint.sql` | read-only záró ellenőrzés |
 
 ## 1. Mért állapot (dev DB, 2026-12-15, read-only)
 
@@ -88,24 +88,24 @@ set -a && . ./.env && set +a
 
 # 1) Ütemterv dry-run (alapértelmezett: csak SELECT + temp táblák, ROLLBACK)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/corrections-2026-12-15-al-najma-first-division-repoint.sql
+  -f scripts/archive/2026-12/corrections-2026-12-15-al-najma-first-division-repoint.sql
 
 # 2) Záró ellenőrzés (read-only; a jelenlegi állapotot méri)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/check-2026-12-15-al-najma-first-division-repoint.sql
+  -f scripts/archive/2026-12/check-2026-12-15-al-najma-first-division-repoint.sql
 
 # 3) Rollback terv dry-run (jelenleg 0 visszaállítandó)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/rollback-2026-12-15-al-najma-first-division-repoint.sql
+  -f scripts/archive/2026-12/rollback-2026-12-15-al-najma-first-division-repoint.sql
 ```
 
 Élesítés (csak jóváhagyás után, ugyanezekkel a scriptekkel):
 
 ```bash
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -v apply=true -f scripts/corrections-2026-12-15-al-najma-first-division-repoint.sql
+  -v apply=true -f scripts/archive/2026-12/corrections-2026-12-15-al-najma-first-division-repoint.sql
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/check-2026-12-15-al-najma-first-division-repoint.sql
+  -f scripts/archive/2026-12/check-2026-12-15-al-najma-first-division-repoint.sql
 ```
 
 ## 5. Dry-run eredmény (2026-12-15, lefutott, írás nélkül)
@@ -137,7 +137,7 @@ A két script `apply=true` ága egyetlen `BEGIN … ROLLBACK` tranzakcióban fut
 
 ## 7. Visszaállítás (rollback)
 
-`scripts/rollback-2026-12-15-al-najma-first-division-repoint.sql`:
+`scripts/archive/2026-12/rollback-2026-12-15-al-najma-first-division-repoint.sql`:
 
 - alapból dry-run, `-v apply=true` ír, egy tranzakció;
 - minden `match_team_repoint` audit-sorra (policy), amelyet még nem állítottunk
@@ -152,7 +152,7 @@ A két script `apply=true` ága egyetlen `BEGIN … ROLLBACK` tranzakcióban fut
 
 ## 8. Záró ellenőrzés (elvárt értékek)
 
-`scripts/check-2026-12-15-al-najma-first-division-repoint.sql` (read-only):
+`scripts/archive/2026-12/check-2026-12-15-al-najma-first-division-repoint.sql` (read-only):
 
 | Szakasz | Repoint előtt (most) | Repoint után | Teljes rollback után |
 |---|---:|---:|---:|

@@ -128,7 +128,7 @@ Minden csoportban 2 tag: 1 db 0 meccses áldozat, 1 meccses túlélő.
 
 Ok: a `identity merge-team` őre azonos országot követel, az áldozat viszont
 `XX`. A 4. szakasz szerinti sorrend érvényes: **előbb ország-pótlás, aztán
-merge** (a `scripts/corrections-2026-12-12-xx-country-fill.sql` dry-runja
+merge** (a `scripts/archive/2026-12/corrections-2026-12-12-xx-country-fill.sql` dry-runja
 27 javítandót mért).
 
 Apply (Austria U21):
@@ -205,7 +205,7 @@ számot (**4 csoport / 8 csapat**) használja addig, amíg a 8/16 forrása nem t
 
 **Státusz: KÉSZ — 4 csoport ország-pótolva és merge-ölve.**
 
-1. Ország-pótlás: `scripts/corrections-2026-12-14-p1-country-fill.sql`.
+1. Ország-pótlás: `scripts/archive/2026-12/corrections-2026-12-14-p1-country-fill.sql`.
    Dry-run: 4 `javítandó`, 0 ütközés, 0 kihagyás. Apply: 4 UPDATE +
    4 `team_country_correction` audit (policy `team-country-p1-fill-2026-12-14`,
    batch `youth-p1-blocked-2026-12-14`).
@@ -239,7 +239,7 @@ a merge újrafuttatása `Error: valamelyik entitás már merge-ölt`.
 
 Definíció: azonos `canonical_name` + nem, élő youth entitás, a kisebbik oldal
 20 meccs alatt, és az országa `XX`. Mérőszkript:
-`scripts/check-2026-12-14-p2-preview.sql` (olvasó, ROLLBACK).
+`scripts/archive/2026-12/check-2026-12-14-p2-preview.sql` (olvasó, ROLLBACK).
 
 Összesen **21 csoport / 42 csapat**. Mind 2 tagú, a kisebbik oldal 1–8 meccses.
 A csoportokban a kisebbik oldal országa `XX`, a túlélőé valódi ország, ezért a

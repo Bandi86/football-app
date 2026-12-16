@@ -70,7 +70,7 @@ kérdés), a kezdés (dátum, `date_only`), az állapot (`finished`), az eredmé
 
 ## 5. Végrehajtás
 
-`scripts/corrections-2026-12-14-laliga2-96f1-competition-reassign.sql`
+`scripts/archive/2026-12/corrections-2026-12-14-laliga2-96f1-competition-reassign.sql`
 
 - dry-run: 1 jelölt, 0 ütközés (mért: 2026-12-14);
 - írás: `core.match.competition_id`, `season_id`, `round_label` + 1 `ops.audit_event`

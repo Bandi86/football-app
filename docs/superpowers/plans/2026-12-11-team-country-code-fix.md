@@ -277,7 +277,7 @@ A visszaállítás után új audit sor készül (`team_country_correction_rollba
 ugyanazzal a `policy`-kulccsal), hogy a lánc teljes legyen. Törlés nem történik.
 
 > **Kulcs-egyeztetés (2026-12-13):** a script a batch-nevet a `detail->>'policy'`
-> kulcsba írja (`scripts/corrections-2026-12-11-team-country-fix.sql`), nem a
+> kulcsba írja (`scripts/archive/2026-12/corrections-2026-12-11-team-country-fix.sql`), nem a
 > `batch` kulcsba. Ezért a fenti ellenőrző és visszaállító lekérdezés is a
 > `policy` kulcsot használja. A dev adatbázisban a `team_country_correction`
 > sorok `policy` értéke `team-country-fix-2026-12-11` (37 sor), a `batch`
@@ -366,7 +366,7 @@ Dalmine`). Az `Al Ansar` 24 oldala 22 meccsen van.
 > Ez téves. A mérés szerint 5 sor van, de **5 különböző szezonban**
 > (2015/16, 2016/17, 2017/18, 2018/19, 2020/21), különböző napon és
 > eredménnyel; a fordított páros is 5 szezonban. Duplikátum nincs, merge nem
-> kell. Ellenőrzés: `scripts/check-2026-12-12-c-list-fixture-duplicates.sql`.
+> kell. Ellenőrzés: `scripts/archive/2026-12/check-2026-12-12-c-list-fixture-duplicates.sql`.
 
 ### 10.4. Dry-run parancsok
 
@@ -380,20 +380,20 @@ országával. A javítási lista (37 entitás) a 4.1–4.2 táblában van.
 > a C-lista miatt ma **6** meccs van `withheld` állapotban (mind az Al-Najma
 > BH entitáson, szaúdi First Division League-ben). A mérés és a meccs-átírás
 > terve: `docs/superpowers/plans/2026-12-13-c-list-match-rewrite.md`, a
-> méréshez `scripts/check-2026-12-13-c-list-withheld.sql`.
+> méréshez `scripts/archive/2026-12/check-2026-12-13-c-list-withheld.sql`.
 
 ## 11. Futtatható javítási script (2026-12-11)
 
-A terv végrehajtható változata: `scripts/corrections-2026-12-11-team-country-fix.sql`.
+A terv végrehajtható változata: `scripts/archive/2026-12/corrections-2026-12-11-team-country-fix.sql`.
 Alapból **dry-run** (csak SELECT, a végén `ROLLBACK`), íráshoz `-v apply=true` kell.
 
 ```bash
 # dry-run
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 \
-  -f scripts/corrections-2026-12-11-team-country-fix.sql
+  -f scripts/archive/2026-12/corrections-2026-12-11-team-country-fix.sql
 # élesítés (jóváhagyás után)
 psql "$DATABASE_URL" -v ON_ERROR_STOP=1 -v apply=true \
-  -f scripts/corrections-2026-12-11-team-country-fix.sql
+  -f scripts/archive/2026-12/corrections-2026-12-11-team-country-fix.sql
 ```
 
 ### 11.1. A script felépítése

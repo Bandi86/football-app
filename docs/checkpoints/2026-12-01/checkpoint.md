@@ -8,7 +8,7 @@
   docs/checkpoints/2026-11-30/checkpoint.md,
   rust/crates/storage/src/repositories/dedupe.rs,
   rust/crates/storage/tests/dedupe_merge.rs,
-  scripts/corrections-2026-12-01-duplicate-fixture-results.sql (untracked).
+  scripts/archive/2026-12/corrections-2026-12-01-duplicate-fixture-results.sql (untracked).
 - A footballd daemon fut (hu.bandi86.football.v2, pid 11327).
 
 ## Mai szelet — tervezés, adatírás nélkül

@@ -58,7 +58,7 @@ Nem változik: verseny, szezon, állapot (`finished`), forrás-refek, archívum.
 
 ## 6. Végrehajtás
 
-`scripts/corrections-2026-12-14-primera-nacional-colon-central-norte.sql`
+`scripts/archive/2026-12/corrections-2026-12-14-primera-nacional-colon-central-norte.sql`
 
 - dry-run: 1 jelölt, 0 ütközés (mért: 2026-12-14);
 - írás: `core.match` (4 mező) + `core.match_result` (2 mező) + 1 `ops.audit_event`

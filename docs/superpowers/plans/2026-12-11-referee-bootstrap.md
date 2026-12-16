@@ -65,8 +65,8 @@ forrás ismét feldolgozza a meccseket.
 ## 5. Futtatás
 
 ```bash
-./scripts/referee-bootstrap-2026-12-11.sh            # dry-run
-./scripts/referee-bootstrap-2026-12-11.sh --apply    # írás
+./scripts/archive/2026-12/referee-bootstrap-2026-12-11.sh            # dry-run
+./scripts/archive/2026-12/referee-bootstrap-2026-12-11.sh --apply    # írás
 ```
 
 A script a végén kiírja: létrehozva / hiba, maradt pending, audit sorok száma,
@@ -155,10 +155,10 @@ a lánc teljes legyen.
 
 A terv eredeti változata minden pending sort létrehozott volna, köztük a
 2026-12-11-es triázs 95 duplikátum-alakját (48 pár-csoport). Ez duplikált
-entitásokat adott volna. A `scripts/referee-bootstrap-2026-12-11.sh` most
+entitásokat adott volna. A `scripts/archive/2026-12/referee-bootstrap-2026-12-11.sh` most
 **kizárja** ezeket.
 
-Kizárólista: `scripts/corrections-2026-12-12-referee-canonical-groups.tsv`
+Kizárólista: `scripts/archive/2026-12/corrections-2026-12-12-referee-canonical-groups.tsv`
 (96 név: 45 kanonikus, 45 variáns, 6 HOLD; a HOLD a döntésig szintén kizárt).
 Az egyezés foldolt néven történik (`identity.fold_name`). Ha a lista nem
 található, a script **megáll**, nem fut kizárás nélkül.
@@ -191,7 +191,7 @@ használja újra (egyező foldolt név), ezért a létrehozandó entitás száma
 
 ## 11. Futtatás eredménye (2026-12-12, `--apply`)
 
-Futott: `./scripts/referee-bootstrap-2026-12-11.sh --apply` (2 660 soros hatókör).
+Futott: `./scripts/archive/2026-12/referee-bootstrap-2026-12-11.sh --apply` (2 660 soros hatókör).
 Futásidő ~1 perc, hiba: 0.
 
 | Ellenőrzés | Előtte | Utána | Elvárt |

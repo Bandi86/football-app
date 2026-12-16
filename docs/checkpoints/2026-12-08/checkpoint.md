@@ -118,7 +118,7 @@ rendesen mentve”. Mérés a dev DB-n (`core.*`, `fact.*`, `identity.*`) és a
   vs prov 10/0 odds.
 - [x] `duplicates-resolve --from 2026-12-07 --to 2026-12-10 --apply` → **1**
   placeholder `canceled`-re állítva, audit eventtel.
-- [x] `scripts/corrections-2026-12-08-competition-priority.sql` (tranzakciós,
+- [x] `scripts/archive/2026-12/corrections-2026-12-08-competition-priority.sql` (tranzakciós,
   idempotens, auditált, dry-run a `COMMIT`→`ROLLBACK` cserével): Champions League
   60 → **5**, UEFA Champions League 30 → **5**, Europa League 60 → **8**,
   Conference League 60 → **9**. **4 sor, 4 audit event**, újrafuttatás után is 4.
@@ -1753,7 +1753,7 @@ Döntés és végrehajtás (egy tranzakció, 11 audit-esemény):
 ### 2026-12-10: G osztály — team-mezők névjelölőből, scriptelve (S301)
 
 - [x] A javítás végleges, újrafuttatható scriptje:
-      `scripts/corrections-2026-12-10-team-markers.sql`.
+      `scripts/archive/2026-12/corrections-2026-12-10-team-markers.sql`.
       Tartalmazza a dry-run szakaszt, az auditot és a visszaállítási SQL-t.
 - [x] 2026-12-10-i futás (S300): **246 team sor**, 246
       `team_attribute_correction` audit sor, `batch='team-marker-fix-2026-12-10'`,
@@ -1772,7 +1772,7 @@ Döntés és végrehajtás (egy tranzakció, 11 audit-esemény):
       (`batch='archive-restored-2026-12-10'`, `old_note`).
 - [x] Ellenőrzés: jelöletlen élő archív sor **0**; ismételt futás
       `0 / INSERT 0 0 / UPDATE 0`; `db-check.sh` OK.
-- [x] Script: `scripts/corrections-2026-12-10-archive-restored.sql`.
+- [x] Script: `scripts/archive/2026-12/corrections-2026-12-10-archive-restored.sql`.
 - [ ] Külön megállapítás: további **6** archív sor (`S96` 4, `S97` 2)
       `duplicate_id`-je ma is él — ezek automatikus dedupe sorok, nem kézi
       visszaállítások. Nincs jelölve, külön döntés kell.
@@ -1788,7 +1788,7 @@ Döntés és végrehajtás (egy tranzakció, 11 audit-esemény):
 - [x] Ellenőrzés: audit id-szám = archív id-szám minden batch-nél
       (S68c 2/2, S72 2/2, S73 2/2, S74 5/5, S78 22/22). Ismételt futás
       `UPDATE 0 / INSERT 0 0`. `db-check.sh` OK.
-- [x] Script: `scripts/corrections-2026-12-10-audit-backfill.sql`.
+- [x] Script: `scripts/archive/2026-12/corrections-2026-12-10-audit-backfill.sql`.
 
 ### 2026-12-10: A/B relink dry-run (S304, csak olvasás)
 
@@ -1812,7 +1812,7 @@ Döntés és végrehajtás (egy tranzakció, 11 audit-esemény):
       (más korszak, az alias összemosná).
 - [x] **Rotor Volgograd (1929-2005)**: nincs alias, `pending` marad (ua.).
 - [x] Ismételt futás: `INSERT 0 0` — idempotens. `db-check.sh` OK.
-- [x] Script: `scripts/corrections-2026-12-10-alias-three-pairs.sql`.
+- [x] Script: `scripts/archive/2026-12/corrections-2026-12-10-alias-three-pairs.sql`.
 
 ### 2026-12-10: női jelölő szóhatárra szűkítése (S306, kód)
 

@@ -6,7 +6,7 @@ hibaosztály szerinti csoportosítása és annak megmutatása, melyik csoportot 
 oldja fel.
 
 Mérő script (read-only, `ROLLBACK`):
-`scripts/check-2026-12-15-foreign-withheld-plan.sql`.
+`scripts/archive/2026-12/check-2026-12-15-foreign-withheld-plan.sql`.
 
 ## 1. Kiinduló állapot és eltérés a 84-től
 
@@ -140,7 +140,7 @@ set -a && . ./.env && set +a
 
 # Hibaosztályozás + feloldás-szimuláció (read-only, ROLLBACK)
 psql "$DATABASE_URL" -X -v ON_ERROR_STOP=1 -P pager=off \
-  -f scripts/check-2026-12-15-foreign-withheld-plan.sql
+  -f scripts/archive/2026-12/check-2026-12-15-foreign-withheld-plan.sql
 ```
 
 A script minden szakasza csak SELECT + temp táblák; a végén `ROLLBACK`.

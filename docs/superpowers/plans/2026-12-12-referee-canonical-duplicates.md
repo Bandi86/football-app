@@ -110,7 +110,7 @@ A szabály a triázs alak-leírására épül, nem találgat:
 | G47 | Vojtěch Opočenský | Vojtech Opocensky |
 
 Gépileg olvasható lista (review-id-vel): 
-`scripts/corrections-2026-12-12-referee-canonical-groups.tsv` — 96 sor, oszlopok
+`scripts/archive/2026-12/corrections-2026-12-12-referee-canonical-groups.tsv` — 96 sor, oszlopok
 `group_id, canonical_name, variant_name, role, rule, review_queue_id`.
 Szerepek: **47 canonical, 49 variant, 0 hold** (96 sor).
 
@@ -202,8 +202,8 @@ csoport SKIP, és a csoportonkénti egy entitást csak az `identity merge-refere
 ## 6. Futtatás
 
 ```bash
-./scripts/run-2026-12-12-referee-canonical.sh            # dry-run (alap)
-./scripts/run-2026-12-12-referee-canonical.sh --apply     # írás
+./scripts/archive/2026-12/run-2026-12-12-referee-canonical.sh            # dry-run (alap)
+./scripts/archive/2026-12/run-2026-12-12-referee-canonical.sh --apply     # írás
 ```
 
 A dry-run megmutatja: hány csoport/variáns érintett, van-e már entitás vagy
@@ -212,7 +212,7 @@ pending. Írást nem végez.
 
 ## 7. Ellenőrzés (mért állapot, 2026-12-15)
 
-`scripts/check-2026-12-12-referee-canonical.sql` (read-only, a TSV-t olvassa).
+`scripts/archive/2026-12/check-2026-12-12-referee-canonical.sql` (read-only, a TSV-t olvassa).
 **2026-12-15-i apply: a 45 nem-HOLD csoport entitás-merge (`identity
 merge-referee --apply`) megtörtént; a G05 és a G44 nincs merge-elve.**
 A script a mért állapotot várja:
@@ -232,7 +232,7 @@ A script a mért állapotot várja:
 `run-2026-12-12-referee-canonical.sh` a mért állapotban minden csoportra
 „SKIP: review már approved” eredményt ad; az entitás-merge az
 `identity merge-referee` paranccsal (alapból dry-run, archívum + audit,
-visszaállítás a `scripts/rollback-2026-12-15-referee-entity-merge.sql`
+visszaállítás a `scripts/archive/2026-12/rollback-2026-12-15-referee-entity-merge.sql`
 scripttel) megy. A G05 és a G44 merge-e nyitott
 (`docs/superpowers/plans/2026-12-15-referee-entity-merge.md`).
 
@@ -243,7 +243,7 @@ Történelmi elvárás (a tiszta, 96 pending-es kiindulásra; a bootstrap óta n
 
 ## 8. Visszaállítás
 
-`scripts/corrections-2026-12-12-referee-canonical-rollback.sql` (csak
+`scripts/archive/2026-12/corrections-2026-12-12-referee-canonical-rollback.sql` (csak
 jóváhagyással, mert törléssel jár):
 
 1. ellenőrzi, hogy a létrehozott entitásokra nincs-e meccs-hivatkozás
@@ -254,7 +254,7 @@ jóváhagyással, mert törléssel jár):
 4. törli a batch alias sorait;
 5. törli az új `core.entity` sorokat (a mért állapotban 96 entitás; a
    csoport-merge-elt entitások visszaállítása külön út: a
-   `scripts/rollback-2026-12-15-referee-entity-merge.sql` az archívumból).
+   `scripts/archive/2026-12/rollback-2026-12-15-referee-entity-merge.sql` az archívumból).
 6. `ops.audit_event` (`referee_canonical_rollback`) sorral zárja a láncot.
 
 A `core.match.referee_entity_id` és a `fact.match_official` érintetlen: ezekre

@@ -37,19 +37,19 @@ blokkolják a `FOREIGN_TEAMS_DOMESTIC_COMPETITION` gate-et **39 meccsen /
 ## 3. Script
 
 A C-lista **egyetlen futtatható apply scriptje**:
-`scripts/corrections-2026-12-13-c-list-relink.sql` (a 2026-12-13-i döntés
+`scripts/archive/2026-12/corrections-2026-12-13-c-list-relink.sql` (a 2026-12-13-i döntés
 szerint, lásd 8. pont). Alapból **dry-run** (csak SELECT, a végén `ROLLBACK`).
 Íráshoz: `-v apply=true`. Egyetlen tranzakció: 1 új entitás
 (`Al-Shorta Al-Qadarif`) és 83 meccs-átírás 5 csoportban. Országot nem ír.
-Visszaállítás: `scripts/corrections-2026-12-13-c-list-relink-rollback.sql`.
+Visszaállítás: `scripts/archive/2026-12/corrections-2026-12-13-c-list-relink-rollback.sql`.
 
 A 2026-12-12-i változat (3 új entitás, 77 meccs-átírás, 4 ország-javítás)
 **elavult és nem futtatható**. A scriptje és a rollbackje át van nevezve:
 
 | Régi fájl | Új fájl |
 |---|---|
-| `scripts/corrections-2026-12-12-c-list-team-fix.sql` | `scripts/corrections-2026-12-12-c-list-team-fix.sql.obsolete` |
-| `scripts/corrections-2026-12-12-c-list-team-fix-rollback.sql` | `scripts/corrections-2026-12-12-c-list-team-fix-rollback.sql.obsolete` |
+| `scripts/corrections-2026-12-12-c-list-team-fix.sql` | `scripts/archive/2026-12/corrections-2026-12-12-c-list-team-fix.sql.obsolete` |
+| `scripts/corrections-2026-12-12-c-list-team-fix-rollback.sql` | `scripts/archive/2026-12/corrections-2026-12-12-c-list-team-fix-rollback.sql.obsolete` |
 
 Miért elavult: a régi script ország-cseréje (Al Najma SA↔BH) a 22 BH meccs
 átírása után már hibás lenne (az Al Najma [SA] csak SA meccseket tart).
@@ -94,14 +94,14 @@ számolt blokkolót őrizte: 6 relinkelt meccsen `FOREIGN_TEAMS_DOMESTIC_COMPETI
 blokkoló maradt `withheld` állapotban, amit csak kézi reverify tisztított.
 Ezért a relink része egy kötelező utólépés (2026-12-13 óta):
 
-- A `scripts/corrections-2026-12-13-c-list-relink.sql` a 4. pontban
+- A `scripts/archive/2026-12/corrections-2026-12-13-c-list-relink.sql` a 4. pontban
   listázza az érintett napokat és a `footballctl reverify --from <nap> --to <nap>`
   parancsokat. A nap a relinkelt meccs UTC kickoff-napja
   (`(kickoff_at AT TIME ZONE 'UTC')::date`), mert a `reverify` is UTC-dátum
   szerint válogat; 83 relinkelt meccs → 78 nap.
-- A wrapper `scripts/run-2026-12-13-c-list-relink.sh --apply` a SQL apply után
+- A wrapper `scripts/archive/2026-12/run-2026-12-13-c-list-relink.sh --apply` a SQL apply után
   **automatikusan** lefuttatja a `reverify`-t minden érintett napra, majd a
-  `scripts/check-2026-12-13-c-list-relink-reverify.sql`-t (FAIL = exit 1).
+  `scripts/archive/2026-12/check-2026-12-13-c-list-relink-reverify.sql`-t (FAIL = exit 1).
   Külön: `--reverify` csak az újramérést és az ellenőrzést futtatja; alapból
   dry-run (nem ír, csak kiírja a napokat és a parancsokat).
 - Az utóellenőrzés elvárja: 0 relinkelt meccs gate sor nélkül, 0 elavult
@@ -110,7 +110,7 @@ Ezért a relink része egy kötelező utólépés (2026-12-13 óta):
   meccsek gate-állapotát és a naponkénti withheld/provisional/verified számokat.
 
 A 2026-12-13-i relink visszaállítója:
-`scripts/corrections-2026-12-13-c-list-relink-rollback.sql` (egy tranzakció):
+`scripts/archive/2026-12/corrections-2026-12-13-c-list-relink-rollback.sql` (egy tranzakció):
 
 1. a 83 meccs vissza az `old_row`-ból (`match_team_relink`);
 2. az `Al-Shorta Al-Qadarif` entitás törlése — **csak** ha nincs rá meccs
@@ -150,9 +150,9 @@ hanem a már létező `Police` [MR] és `Police` [UG] entitásra. Új entitás c
 `Police` [UG] `01a1f823-921d` (130 meccs, 2015–2026, soccerway `O6V1NhPB`).
 Új entitás létrehozása kettévágta volna a két klubot.
 
-Script: `scripts/corrections-2026-12-13-c-list-relink.sql`
+Script: `scripts/archive/2026-12/corrections-2026-12-13-c-list-relink.sql`
 (dry-run alapból, `-v apply=true` ír), rollback:
-`scripts/corrections-2026-12-13-c-list-relink-rollback.sql`.
+`scripts/archive/2026-12/corrections-2026-12-13-c-list-relink-rollback.sql`.
 
 Futtatott eredmény (2026-12-13):
 
@@ -168,7 +168,7 @@ Futtatott eredmény (2026-12-13):
 
 **Kötelező utólépés:** alkalmazás után a relinkelt meccsek napjaira
 `footballctl reverify` kell (lásd 5a. pont); a wrapper
-`scripts/run-2026-12-13-c-list-relink.sh --apply` ezt automatikusan elvégzi.
+`scripts/archive/2026-12/run-2026-12-13-c-list-relink.sh --apply` ezt automatikusan elvégzi.
 
 Végállapot entitásonként: Al Najma [SA] 14 SA; Al-Najma [BH] 171 SA + 25 BH;
 Al Shorta [IQ] 17 IQ + 20 AFC; Al-Shorta Al-Qadarif [SD] 34 SD;
@@ -179,6 +179,6 @@ SC Villa [UG] 195 UG; Villa Dalmine [AR] 330 AR.
 Az országa BH, de a meccseinek nagy része SA-versenyben van. Ez külön döntés
 (ország-csere vagy a 171 SA meccs átírása az Al Najma [SA] entitásra), és
 a régi `corrections-2026-12-12-c-list-team-fix.sql` ezért **elavult**:
-átnevezve `scripts/corrections-2026-12-12-c-list-team-fix.sql.obsolete`,
+átnevezve `scripts/archive/2026-12/corrections-2026-12-12-c-list-team-fix.sql.obsolete`,
 és a C-lista egyetlen futtatható apply scriptje a
-`scripts/corrections-2026-12-13-c-list-relink.sql`.
+`scripts/archive/2026-12/corrections-2026-12-13-c-list-relink.sql`.

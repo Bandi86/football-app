@@ -29,11 +29,11 @@
   előtt egyesíti a forrás-kontextust a csapatnév markereivel (`merge_name_markers`).
   Új teszt: `team_name_markers_override_the_source_context`;
   `cargo test -p football-ingest --lib canonicalize::` **11/11**, fmt 0, clippy 0.
-- [x] Backfill: `scripts/corrections-2026-12-07-women-team-context.sql` (tranzakciós,
+- [x] Backfill: `scripts/archive/2026-12/corrections-2026-12-07-women-team-context.sql` (tranzakciós,
   idempotens, auditált). Dry-run (`BEGIN…ROLLBACK`): maradék ellentmondás 0.
   Apply: **128 sor**, **128** `team_context_correction` audit-sor; maradék 0.
   Eloszlás: `female/women` 1252 → **1380**, `male/senior` 10372 → **10244**.
-- [x] Ország-korrekció: `scripts/corrections-2026-12-07-women-national-xx-country.sql`
+- [x] Ország-korrekció: `scripts/archive/2026-12/corrections-2026-12-07-women-national-xx-country.sql`
   (**2 sor**: `Australia (W)` XX→AU, `Colombia (W)` XX→CO; 2 audit). Dry-run egyezik.
 - [x] Merge (`identity merge-team --apply`): 5 pár, meccsek 1+0+1+1+1.
   2 szigorú név-egyezés (Australia, Colombia), 3 alias-variáns
@@ -76,7 +76,7 @@
   (`canonicalize_fixture` **10/10**, `--test-threads=1`; enélkül a test_pool advisory
   lockja miatt a bináris tesztek holtpontra futnak).
 
-- [x] Adat-helyreállítás: `scripts/corrections-2026-12-07-stale-terminal-results.sql`
+- [x] Adat-helyreállítás: `scripts/archive/2026-12/corrections-2026-12-07-stale-terminal-results.sql`
   (tranzakciós, idempotens, auditált; a tárolt terminus megfigyelésből állítja vissza a
   státuszt/eredményt és a status/result provenance-kijelölést). Dry-run: **21** cél,
   0 maradék; apply: **21** sor + **21** `match_result_from_observation` audit, a
@@ -102,7 +102,7 @@
   leállított placeholder volt: átveszi az áldozat státuszát, törli a jelölőt.
   Teszt: `merge_restores_a_canceled_placeholder_survivor`; `dedupe_merge` **7/7**,
   fmt 0, clippy 0.
-- [x] Adat: `scripts/corrections-2026-12-07-withheld-canceled-rows.sql`:
+- [x] Adat: `scripts/archive/2026-12/corrections-2026-12-07-withheld-canceled-rows.sql`:
   Singapore W sor → `finished`, placeholder false (a két forrás 1-5-e marad);
   Čelik hub → a rajta maradt 1-0 eredmény törlése (a 11-28-i testvérsor hordozza).
 - [!] A script audit-ága `FOR UPDATE` CTE + literál WHERE mellett 0 sort adott,

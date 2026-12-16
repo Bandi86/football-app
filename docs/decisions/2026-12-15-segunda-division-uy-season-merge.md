@@ -79,7 +79,7 @@ megvan (2026: 89 meccs, 2026/27: 104).
 
 ## 4. Végrehajtási terv (auditált, idempotens)
 
-Script: `scripts/corrections-2026-12-15-segunda-division-uy-season-merge.sql`
+Script: `scripts/archive/2026-12/corrections-2026-12-15-segunda-division-uy-season-merge.sql`
 (a következő szelet, külön jóváhagyásra; itt még nincs meg).
 
 ### 4.1 Előfeltételek (a script megáll, ha nem teljesülnek)
@@ -151,7 +151,7 @@ a dedupe utáni állapotra külön számot kap.
 
 ## 6/a. Script és dry-run (2026-12-15)
 
-Script: `scripts/corrections-2026-12-15-segunda-division-uy-season-merge.sql`
+Script: `scripts/archive/2026-12/corrections-2026-12-15-segunda-division-uy-season-merge.sql`
 (letrejött, **alkalmazva nincs**). Dry-run eredménye:
 
 - javítandó sor: **30** (27 `finished`, 3 `canceled`, mind forduló nélküli; 2026-05-22 … 2026-10-12);

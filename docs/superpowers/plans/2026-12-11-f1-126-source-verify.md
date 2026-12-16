@@ -43,8 +43,8 @@ A kézi eset: forrás = South Korea (slug `south-korea`), jelenlegi cél South K
 
 ## Végrehajtás
 
-- Script: `scripts/corrections-2026-12-11-f1-126-source-relink.sql` (dry-run alapértelmezett, `-v apply=true` íráshoz).
-- Rollback lista (írás előtt mentve): `scripts/corrections-2026-12-11-f1-126-rollback.sql` + `/tmp/f1-126-rollback.json` (126 ref eredeti cél-entitása).
+- Script: `scripts/archive/2026-12/corrections-2026-12-11-f1-126-source-relink.sql` (dry-run alapértelmezett, `-v apply=true` íráshoz).
+- Rollback lista (írás előtt mentve): `scripts/archive/2026-12/corrections-2026-12-11-f1-126-rollback.sql` + `/tmp/f1-126-rollback.json` (126 ref eredeti cél-entitása).
 - Apply eredmény: 1 relink (`identity_ref_relink`), 126 verify audit (`identity_ref_verify`), batch `f1-126-source-verified-2026-12-11`.
 - Idempotens: ismételt apply 0 új sor.
 
@@ -58,7 +58,7 @@ A kézi eset: forrás = South Korea (slug `south-korea`), jelenlegi cél South K
 
 ## Fájlok
 
-- `scripts/corrections-2026-12-11-f1-126-source-relink.sql`
-- `scripts/corrections-2026-12-11-f1-126-rollback.sql`
-- `scripts/audit-2026-12-11-f1-126-source-check.py`
+- `scripts/archive/2026-12/corrections-2026-12-11-f1-126-source-relink.sql`
+- `scripts/archive/2026-12/corrections-2026-12-11-f1-126-rollback.sql`
+- `scripts/archive/2026-12/audit-2026-12-11-f1-126-source-check.py`
 - `/tmp/f1-126-audit-backup.json`, `/tmp/f1-126-rollback.json` (lokális mentés)

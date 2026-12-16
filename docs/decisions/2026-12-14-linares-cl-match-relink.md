@@ -9,7 +9,7 @@ versenye chilei `Primera B` [CL]. Ezek a chilei `Linares` (CL) klubhoz tartoznak
 
 ## 2. Mért állapot (dry-run)
 
-Script: `scripts/check-2026-12-14-linares-cl-relink.sql` (csak olvasás, a végén `ROLLBACK`).
+Script: `scripts/archive/2026-12/check-2026-12-14-linares-cl-relink.sql` (csak olvasás, a végén `ROLLBACK`).
 
 | Mutató | Érték |
 |---|---|

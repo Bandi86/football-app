@@ -39,8 +39,8 @@ nem kell.
 
 ### 1.3. Scriptek
 
-- `scripts/corrections-2026-12-15-primera-nacional-2016-season.sql`
-- `scripts/corrections-2026-12-15-primera-nacional-2016-season-rollback.sql`
+- `scripts/archive/2026-12/corrections-2026-12-15-primera-nacional-2016-season.sql`
+- `scripts/archive/2026-12/corrections-2026-12-15-primera-nacional-2016-season-rollback.sql`
   (vissza a 2015 szezonba, majd az új üres szezon törlése)
 
 Dry-run eredménye: a 2015 szezonban 11 meccs → a tranzakcióban 1 új szezon,
@@ -82,11 +82,11 @@ SA-oldali (research) sorok a valódiak**, a BH-oldali sorok duplikátumok.
 
 ### 2.3. Scriptek
 
-- `scripts/corrections-2026-12-15-al-najma-duplicate-archive.sql`
-- `scripts/corrections-2026-12-15-al-najma-duplicate-archive-rollback.sql`
+- `scripts/archive/2026-12/corrections-2026-12-15-al-najma-duplicate-archive.sql`
+- `scripts/archive/2026-12/corrections-2026-12-15-al-najma-duplicate-archive-rollback.sql`
   (az archive payloadból visszaemeli a 2 sort, a túlélőről törli az átvitt
   provenance-t; utána reverify a 2 napra)
-- `scripts/run-2026-12-15-al-najma-hold.sh` — dry-run / `--apply`
+- `scripts/archive/2026-12/run-2026-12-15-al-najma-hold.sh` — dry-run / `--apply`
   (merge-team + archiválás + auto reverify) / `--reverify`
 
 Dry-run eredménye: 2 pár, 0 maradt duplikátum, 2 archív sor, 2 túlélő
@@ -116,8 +116,8 @@ Dry-run eredménye: 2 pár, 0 maradt duplikátum, 2 archív sor, 2 túlélő
 
 ### 3.3. Scriptek
 
-- `scripts/corrections-2026-12-15-al-shorta-sy-entity-country.sql`
-- `scripts/corrections-2026-12-15-al-shorta-sy-entity-country-rollback.sql`
+- `scripts/archive/2026-12/corrections-2026-12-15-al-shorta-sy-entity-country.sql`
+- `scripts/archive/2026-12/corrections-2026-12-15-al-shorta-sy-entity-country-rollback.sql`
 
 Dry-run eredménye: entitás ország NULL → SY, csapat SY, audit
 `entity_country_correction` 1; ROLLBACK.
@@ -151,9 +151,9 @@ Dry-run eredménye: entitás ország NULL → SY, csapat SY, audit
 
 ### 4.3. Scriptek
 
-- `scripts/corrections-2026-12-15-kenya-police-caf-relink.sql`
-- `scripts/corrections-2026-12-15-kenya-police-caf-relink-rollback.sql`
-- `scripts/run-2026-12-15-kenya-police-caf.sh` — dry-run / `--apply` /
+- `scripts/archive/2026-12/corrections-2026-12-15-kenya-police-caf-relink.sql`
+- `scripts/archive/2026-12/corrections-2026-12-15-kenya-police-caf-relink-rollback.sql`
+- `scripts/archive/2026-12/run-2026-12-15-kenya-police-caf.sh` — dry-run / `--apply` /
   `--reverify`
 
 Dry-run eredménye: a 2 meccs oldala Kenya Police, audit `match_team_relink`
