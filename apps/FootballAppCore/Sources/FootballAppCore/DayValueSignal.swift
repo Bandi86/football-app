@@ -91,3 +91,39 @@ public enum DayValueSignalBuilder {
         return best
     }
 }
+
+/// Egy meccs értékjele a napi dashboardhoz (meccsnévvel és azonosítóval).
+public struct DayValueMatchSignal: Equatable, Sendable, Identifiable {
+    public let matchId: UUID
+    public let homeName: String
+    public let awayName: String
+    public let signal: DayValueSignal
+    public var id: UUID { matchId }
+}
+
+extension DayValueSignalBuilder {
+    /// A nap legerősebb értékjelölt meccsei (edge szerint csökkenő sorrendben).
+    public static func topSignals(
+        matches: [DayMatch],
+        summaries: [UUID: DayMatchPredictionSummaryDTO],
+        minEdge: Double = 0.03,
+        limit: Int = 3
+    ) -> [DayValueMatchSignal] {
+        let all: [DayValueMatchSignal] = matches.compactMap { match in
+            guard let summary = summaries[match.id] else { return nil }
+            let odds = match.odds
+            let quotes = DayQuoteSet(
+                home: odds?.home, draw: odds?.draw, away: odds?.away,
+                bttsYes: odds?.bttsYes, bttsNo: odds?.bttsNo,
+                over25: odds?.over25, under25: odds?.under25
+            )
+            guard let signal = bestSignal(model: summary, quotes: quotes, minEdge: minEdge) else {
+                return nil
+            }
+            return DayValueMatchSignal(
+                matchId: match.id, homeName: match.home, awayName: match.away, signal: signal
+            )
+        }
+        return Array(all.sorted { $0.signal.edge > $1.signal.edge }.prefix(max(0, limit)))
+    }
+}

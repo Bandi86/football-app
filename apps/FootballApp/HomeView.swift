@@ -32,6 +32,29 @@ enum AppTab: Equatable {
     case model
 }
 
+/// Teljes ablakos útvonal a főoldalról (meccs → csapat/verseny → ...).
+enum HomeRoute: Equatable {
+    case match(UUID)
+    case team(UUID, String)
+    case competition(UUID, String)
+
+    var title: String {
+        switch self {
+        case .match: return "Meccs"
+        case .team(_, let name): return name
+        case .competition(_, let name): return name
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .match: return "sportscourt"
+        case .team: return "shield"
+        case .competition: return "trophy"
+        }
+    }
+}
+
 struct HomeView: View {
     @State private var model = DayModel()
     @State private var filter: MatchFilter = .all
@@ -51,13 +74,14 @@ struct HomeView: View {
     @State private var valueOnly = false
     /// Kártyás / kompakt lista sűrűség (megőrződik a következő indításig).
     @AppStorage("home.compactMode") private var compactList = false
-    @State private var selected: SelectedMatch? = {
+    /// Teljes ablakos navigációs verem a főoldalon (meccs/csapat/verseny).
+    @State private var routeStack: [HomeRoute] = {
         // Valódi adatos ellenőrzési belépési pont: a futó API-ból olvas,
         // nem fixture-szerverről. Az UI-teszt a saját fixture-ét használja.
         guard let value = ProcessInfo.processInfo.environment["FOOTBALL_UI_MATCH_ID"],
               let id = UUID(uuidString: value)
-        else { return nil }
-        return SelectedMatch(id: id)
+        else { return [] }
+        return [.match(id)]
     }()
     @State private var autoPlayer: SelectedPlayer? = {
         guard let value = ProcessInfo.processInfo.environment["FOOTBALL_UI_PLAYER_ID"],
@@ -88,10 +112,6 @@ struct HomeView: View {
     var body: some View {
         @Bindable var model = model
         GeometryReader { geometry in
-            // S220: széles ablaknál a részlet a jobb panelben nyílik meg,
-            // ezért ilyenkor a régi modalis sheetet nem mutatjuk. Keskeny
-            // ablaknál (nincs jobb panel) a sheet marad a tartalék út.
-            let useSidePanel = geometry.size.width >= MatchListView.twoColumnThreshold
             VStack(spacing: 0) {
                 TopNavigationBar(selected: tab, focused: focus,
                                  compact: geometry.size.width < 760,
@@ -100,24 +120,24 @@ struct HomeView: View {
 
                 Rectangle().fill(AppTheme.hairline).frame(height: 1)
 
-                switch tab {
-                case .ops:
-                    OperationsView()
-                case .competitions:
-                    CompetitionsView()
-                case .teams:
-                    TeamsView()
-                case .day:
-                    dayContent(model: model, width: geometry.size.width,
-                               useSidePanel: useSidePanel)
-                case .kittiBot:
-                    KittiBotView()
-                case .model:
-                    ModelView()
+                if let route = routeStack.last {
+                    routeContent(route)
+                } else {
+                    switch tab {
+                    case .ops:
+                        OperationsView()
+                    case .competitions:
+                        CompetitionsView()
+                    case .teams:
+                        TeamsView()
+                    case .day:
+                        dayContent(model: model, width: geometry.size.width)
+                    case .kittiBot:
+                        KittiBotView()
+                    case .model:
+                        ModelView()
+                    }
                 }
-            }
-            .sheet(item: useSidePanel ? .constant(nil) : $selected) { item in
-                MatchDetailSheet(matchId: item.id)
             }
         }
         .background(AppTheme.background)
@@ -135,7 +155,7 @@ struct HomeView: View {
                 switch result.kind {
                 case "match":
                     tab = .day
-                    selected = SelectedMatch(id: result.id)
+                    routeStack = [.match(result.id)]
                 default:
                     // A csapat/verseny/játékos adatlapját a SearchView saját,
                     // nested sheetje nyitja — l. ott a megjegyzést.
@@ -185,6 +205,7 @@ struct HomeView: View {
         .onChange(of: tab) { _, newTab in
             // Fülváltásnál a lista-állomás eltűnik, a navigációs fókusz marad.
             if case .match = focus { focus = .tab(newTab) }
+            if !routeStack.isEmpty { routeStack.removeAll() }
         }
         .onChange(of: matchIDs) { _, ids in
             if case .match(let id) = focus, !ids.contains(id) { focus = nil }
@@ -264,8 +285,8 @@ struct HomeView: View {
         case KeyCode.escape:
             // Előbb a megnyitott részletezőt zárjuk (a jobb oldali panelre
             // nem hat a sheet .onExitCommand), csak utána töröljük a fókuszt.
-            if selected != nil {
-                selected = nil
+            if !routeStack.isEmpty {
+                routeStack.removeLast()
                 return true
             }
             guard focus != nil else { return false }
@@ -307,14 +328,13 @@ struct HomeView: View {
             featuredOnly.toggle()
         case .match(let id):
             if let uuid = UUID(uuidString: id) {
-                selected = SelectedMatch(id: uuid)
+                routeStack = [.match(uuid)]
             }
         }
     }
 
     @ViewBuilder
-    private func dayContent(model: DayModel, width: CGFloat,
-                            useSidePanel: Bool) -> some View {
+    private func dayContent(model: DayModel, width: CGFloat) -> some View {
         @Bindable var model = model
         VStack(spacing: 0) {
             HomeHeader(
@@ -337,14 +357,15 @@ struct HomeView: View {
             )
 
             if let overview = loadedOverview {
-                ReformDayOverviewStrip(overview: overview, onSelectMatch: { id in
-                    selected = SelectedMatch(id: id)
-                }, valueOnly: $valueOnly, compactMode: $compactList)
-            }
-            if !model.onThisDay.isEmpty {
-                ReformOnThisDayStrip(matches: model.onThisDay) { id in
-                    selected = SelectedMatch(id: id)
-                }
+                ReformHomeDashboard(
+                    overview: overview,
+                    matches: loadedMatches,
+                    summaries: loadedMatchSummaries,
+                    onThisDay: model.onThisDay,
+                    onSelectMatch: { id in routeStack = [.match(id)] },
+                    valueOnly: $valueOnly,
+                    compactMode: $compactList
+                )
             }
 
             FilterBar(filter: $filter, country: $country, division: $division,
@@ -354,12 +375,12 @@ struct HomeView: View {
                       counts: filterCounts, countries: allCountries,
                       compact: width < 1_000)
 
-            content(useSidePanel: useSidePanel)
+            content
         }
     }
 
     @ViewBuilder
-    private func content(useSidePanel: Bool) -> some View {
+    private var content: some View {
         switch model.state {
         case .idle, .loading:
             ProgressView()
@@ -376,11 +397,9 @@ struct HomeView: View {
                     matchSummaries: loadedMatchSummaries,
                     isCompact: compactList,
                     focusedMatch: focusedMatchID,
-                    selectedMatchID: selected?.id,
-                    onClearSelection: { selected = nil },
                     onSelect: { id in
                         if let uuid = UUID(uuidString: id) {
-                            selected = SelectedMatch(id: uuid)
+                            routeStack = [.match(uuid)]
                         }
                     },
                     favorites: favorites,
@@ -399,6 +418,81 @@ struct HomeView: View {
         }
     }
 
+    // MARK: - Teljes ablakos útvonal (meccs / csapat / verseny)
+
+    @ViewBuilder
+    private func routeContent(_ route: HomeRoute) -> some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Button {
+                    if !routeStack.isEmpty { routeStack.removeLast() }
+                } label: {
+                    Label("Vissza", systemImage: "chevron.left")
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AppTheme.accent)
+                }
+                .buttonStyle(.plain)
+                .keyboardShortcut("[", modifiers: .command)
+                .help("Vissza (⌘[)")
+                .accessibilityIdentifier("home.route.back")
+                HStack(spacing: 6) {
+                    Image(systemName: route.symbol)
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(AppTheme.accent)
+                    Text(route.title)
+                        .font(.appLabel(10))
+                        .tracking(1.2)
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(1)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel("Útvonal: \(routeStack.map(\.title).joined(separator: " / "))")
+                .accessibilityIdentifier("home.route.title")
+                Spacer()
+            }
+            .padding(.horizontal, 24)
+            .padding(.vertical, 10)
+            .background(AppTheme.surface.opacity(0.55))
+
+            Rectangle().fill(AppTheme.hairline).frame(height: 1)
+
+            switch route {
+            case .match(let id):
+                MatchDetailPane(
+                    matchId: id,
+                    onClose: nil,
+                    headerTitle: "Meccs részletei",
+                    contentMaxWidth: nil,
+                    onOpenTeam: { id, name in routeStack.append(.team(id, name)) },
+                    onOpenCompetition: { id, name in routeStack.append(.competition(id, name)) },
+                    onOpenMatch: { id in routeStack.append(.match(id)) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+            case .team(let id, let name):
+                TeamSheet(
+                    teamId: id,
+                    name: name,
+                    embedded: true,
+                    onOpenMatch: { id in routeStack.append(.match(id)) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("home.route.team")
+            case .competition(let id, let name):
+                CompetitionSheet(
+                    competitionId: id,
+                    name: name,
+                    date: Date(),
+                    embedded: true,
+                    onOpenMatch: { id in routeStack.append(.match(id)) },
+                    onOpenTeam: { id, name in routeStack.append(.team(id, name)) }
+                )
+                .frame(maxWidth: .infinity, maxHeight: .infinity)
+                .accessibilityIdentifier("home.route.competition")
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+    }
+
     private var loadedRefreshedAt: Date? {
         if case .loaded(let feed) = model.state { return feed.refreshedAt }
         return nil
@@ -408,6 +502,11 @@ struct HomeView: View {
     private var loadedNextRefreshAt: Date? {
         if case .loaded(let feed) = model.state { return feed.nextRefreshAt }
         return nil
+    }
+
+    private var loadedMatches: [DayMatch] {
+        if case .loaded(let feed) = model.state { return feed.matches }
+        return []
     }
 
     private var loadedMatchSummaries: [UUID: DayMatchPredictionSummaryDTO] {

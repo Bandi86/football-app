@@ -51,3 +51,21 @@ A Football Manager 27 / modern sportadat-appok (FotMob, Sofascore) közös tanul
 - `TeamSheet.swift`, `CompetitionSheet.swift` — `embedded` mód és navigációs
   callbackek (`onOpenMatch`, `onOpenTeam`, `onOpenPlayer`).
 - `ReformComponents.swift`, `ReformMatchVisuals.swift` — korábbi reform-widgetek.
+
+## Frissítés — teljes ablakos főoldal és dashboard (2026-12-16)
+
+A felhasználói visszajelzés alapján a kétoszlopos felosztás megszűnt a
+főoldalon:
+
+- a főoldal **100% széles**; a napi lista a teljes szélességet használja;
+- a meccsre kattintva **teljes ablakos részletező** nyílik meg, bal felül
+  „Vissza” gombbal (⌘[);
+- a részletezőből csapatra/versenyre/meccsre kattintva ugyanez a teljes
+  ablakos útvonal-stack navigál (meccs → csapat → verseny → meccs), felül
+  útvonal-felirattal és vissza gombbal;
+- a főoldal tetején **FM27-inspirált dashboard** van:
+  - KPI-k (meccs, élő, következő, lezárt, oddsos, modell, érték),
+  - értékjelölt szűrő és kártyás/kompakt nézetváltó,
+  - widgetek: Nap fókusza, Értékjelöltek (top 3 edge), Adatlefedettség
+    (odds/modell/érték arányok), Ezen a napon régen (top 3 történelmi meccs),
+  - minden widget kattintható, a megfelelő meccs részletezőjét nyitja.

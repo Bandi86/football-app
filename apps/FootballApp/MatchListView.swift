@@ -278,55 +278,34 @@ struct MatchListView: View {
         } else {
             GeometryReader { geometry in
                 let padding = Self.listPadding(totalWidth: geometry.size.width)
-                let columns = Self.columnWidths(totalWidth: geometry.size.width, padding: padding)
-                // Két oszlopnál a kártya csak a saját, pointosan mért oszlopában
-                // dönt a széles/stacked elrendezésről; egy oszlopnál marad a régi küszöb.
-                let isWide = columns.twoColumns
-                    ? columns.list >= MatchItemRow.minimumContentWidth
-                    : geometry.size.width >= Self.wideLayoutThreshold
-                let twoColumns = columns.twoColumns
+                let available = geometry.size.width - 2 * padding
+                let isWide = available >= Self.wideLayoutThreshold
                 ScrollViewReader { proxy in
                     ScrollView {
-                        // S230: determinisztikus anchor a lista tetejére.
                         Color.clear.frame(height: 1).id(Self.topAnchorID)
-                        HStack(alignment: .top, spacing: twoColumns ? Self.columnSpacing : 0) {
-                            LazyVStack(spacing: 10) {
-                                ForEach(leagues) { league in
-                                    LeagueSectionView(
-                                        league: league,
-                                        logos: logos,
-                                        now: now,
-                                        summaries: matchSummaries,
-                                        isCompact: isCompact,
-                                        isWide: isWide,
-                                        focusedMatch: focusedMatch,
-                                        onSelect: onSelect,
-                                        isFavorite: favorites.contains(league.id),
-                                        onToggleFavorite: onToggleFavorite.map { toggle in
-                                            { toggle(league.id) }
-                                        },
-                                        isCollapsed: collapsed.contains(league.id),
-                                        onToggleCollapse: onToggleCollapse.map { toggle in
-                                            { toggle(league.id) }
-                                        }
-                                    )
-                                }
-                            }
-                            .frame(width: twoColumns ? columns.list : nil,
-                                   alignment: .leading)
-                            if twoColumns {
-                                // S220: a jobb panel a kijelölt meccs teljes
-                                // részletezését mutatja — ugyanaz a tartalom,
-                                // mint a sheetben, csak beágyazva.
-                                MatchDetailPanel(
-                                    matchID: selectedMatchID,
-                                    onClose: onClearSelection
+                        LazyVStack(spacing: 10) {
+                            ForEach(leagues) { league in
+                                LeagueSectionView(
+                                    league: league,
+                                    logos: logos,
+                                    now: now,
+                                    summaries: matchSummaries,
+                                    isCompact: isCompact,
+                                    isWide: isWide,
+                                    focusedMatch: focusedMatch,
+                                    onSelect: onSelect,
+                                    isFavorite: favorites.contains(league.id),
+                                    onToggleFavorite: onToggleFavorite.map { toggle in
+                                        { toggle(league.id) }
+                                    },
+                                    isCollapsed: collapsed.contains(league.id),
+                                    onToggleCollapse: onToggleCollapse.map { toggle in
+                                        { toggle(league.id) }
+                                    }
                                 )
-                                .frame(width: columns.side,
-                                       height: geometry.size.height - 32)
-                                .accessibilityIdentifier("home.sidepanel")
                             }
                         }
+                        .frame(maxWidth: .infinity, alignment: .leading)
                         .padding(.horizontal, padding)
                         .padding(.vertical, 10)
                     }
@@ -337,8 +316,6 @@ struct MatchListView: View {
                             proxy.scrollTo(newValue, anchor: .center)
                         }
                     }
-                    // S230: a Home billentyű a gazdától érkező token
-                    // ugyanerre az anchorra ugrik.
                     .onChange(of: scrollTopToken) {
                         withAnimation(.easeOut(duration: 0.18)) {
                             proxy.scrollTo(Self.topAnchorID, anchor: .top)
