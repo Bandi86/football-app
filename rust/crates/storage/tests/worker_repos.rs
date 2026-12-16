@@ -1388,3 +1388,56 @@ async fn count_duplicate_matches_uses_natural_key() {
         0
     );
 }
+
+#[tokio::test]
+async fn source_statuses_combine_policy_attempts_and_breaker() {
+    let pool = test_pool().await;
+    let _worker_cleanup = worker_rows_cleanup();
+    seed_policy(&pool, "demo-status-a").await;
+    let mut b = policy("demo-status-b");
+    b.enabled = false;
+    repo::upsert_policy(&pool, &b).await.unwrap();
+
+    let now = Utc::now().trunc_subsecs(6);
+    for outcome in [
+        FetchOutcome::Success,
+        FetchOutcome::Timeout,
+        FetchOutcome::QuotaBlocked,
+    ] {
+        repo::insert_ledger(&pool, &ledger("demo-status-a", now, outcome))
+            .await
+            .unwrap();
+    }
+    let mut robots = ledger("demo-status-a", now, FetchOutcome::Success);
+    robots.request_key = "demo:robots:1".into();
+    repo::insert_ledger(&pool, &robots).await.unwrap();
+    sqlx::query(
+        "INSERT INTO ops.breaker_state (source_slug, state, failure_count)
+         VALUES ('demo-status-b', 'open', 3)",
+    )
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let rows = repo::list_source_statuses(&pool, now.date_naive())
+        .await
+        .unwrap();
+    let a = rows
+        .iter()
+        .find(|r| r.source_slug == "demo-status-a")
+        .expect("demo-status-a");
+    assert_eq!(a.mode, "shadow");
+    assert!(a.enabled);
+    assert_eq!(a.daily_budget, 2);
+    // quota_blocked és robots-sor nem fetch-kísérlet
+    assert_eq!(a.attempts_today, 2);
+    assert_eq!(a.breaker_state, "closed");
+
+    let b = rows
+        .iter()
+        .find(|r| r.source_slug == "demo-status-b")
+        .expect("demo-status-b");
+    assert!(!b.enabled);
+    assert_eq!(b.attempts_today, 0);
+    assert_eq!(b.breaker_state, "open");
+}

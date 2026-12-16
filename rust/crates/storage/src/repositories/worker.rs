@@ -280,6 +280,46 @@ pub async fn has_enabled_transport(pool: &PgPool, transport: &str) -> Result<boo
     Ok(exists)
 }
 
+/// Üzemeltetési nézet egy forrása: policy + mai fetch-kísérletek + breaker
+/// állapot egyetlen JOIN-os lekérdezésből (a korábbi forrásonkénti 2 query
+/// helyett), így az `/v1/ops/status` nem N+1 lekérdezést futtat.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SourceRuntimeRow {
+    pub source_slug: String,
+    pub mode: String,
+    pub enabled: bool,
+    pub daily_budget: i32,
+    pub attempts_today: i64,
+    pub breaker_state: String,
+}
+
+pub async fn list_source_statuses(pool: &PgPool, day: NaiveDate) -> Result<Vec<SourceRuntimeRow>> {
+    sqlx::query_as::<_, SourceRuntimeRow>(
+        "SELECT
+             p.source_slug,
+             p.mode,
+             p.enabled,
+             p.daily_budget,
+             COALESCE(fl.attempts, 0)::bigint AS attempts_today,
+             COALESCE(b.state, 'closed') AS breaker_state
+         FROM ops.source_policy p
+         LEFT JOIN (
+             SELECT source_slug, count(*)::bigint AS attempts
+             FROM ops.fetch_ledger
+             WHERE (attempted_at AT TIME ZONE 'UTC')::date = $1
+               AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error','reserved')
+               AND request_key NOT LIKE '%:robots:%'
+             GROUP BY source_slug
+         ) fl ON fl.source_slug = p.source_slug
+         LEFT JOIN ops.breaker_state b ON b.source_slug = p.source_slug
+         ORDER BY p.source_slug",
+    )
+    .bind(day)
+    .fetch_all(pool)
+    .await
+    .context("forrás-státuszok listája")
+}
+
 /// Minden policy (engedélyezett és tiltott) — az üzemeltetési nézethez.
 pub async fn list_policies(pool: &PgPool) -> Result<Vec<SourcePolicy>> {
     let sql = format!("SELECT {POLICY_COLUMNS} FROM ops.source_policy ORDER BY source_slug");

@@ -71,44 +71,25 @@ pub async fn status(
             tracing::error!(error=%e, "ops status számlálók");
             AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
         })?;
-    let policies = football_storage::repositories::worker::list_policies(&state.pool)
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, "ops status policy-k");
-            AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
-        })?;
-
     let today = Utc::now().date_naive();
-    let mut sources = Vec::with_capacity(policies.len());
-    for policy in policies {
-        let attempts = football_storage::repositories::worker::count_fetch_attempts_today(
-            &state.pool,
-            &policy.source_slug,
-            today,
-        )
-        .await
-        .map_err(|e| {
-            tracing::error!(error=%e, source=%policy.source_slug, "ops status kísérlet-számláló");
-            AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
-        })?;
-        let breaker =
-            football_storage::repositories::worker::get_breaker(&state.pool, &policy.source_slug)
-                .await
-                .map_err(|e| {
-                    tracing::error!(error=%e, source=%policy.source_slug, "ops status breaker");
-                    AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
-                })?
-                .map(|row| row.state.as_db_str().to_string())
-                .unwrap_or_else(|| "closed".to_string());
-        sources.push(OpsSource {
-            source_slug: policy.source_slug,
-            mode: policy.mode.as_db_str().to_string(),
-            enabled: policy.enabled,
-            attempts_today: attempts,
-            daily_budget: policy.daily_budget,
-            breaker_state: breaker,
-        });
-    }
+    let source_rows =
+        football_storage::repositories::worker::list_source_statuses(&state.pool, today)
+            .await
+            .map_err(|e| {
+                tracing::error!(error=%e, "ops status forrás-státuszok");
+                AppError::internal("Az üzemeltetési állapot lekérdezése sikertelen.")
+            })?;
+    let sources = source_rows
+        .into_iter()
+        .map(|row| OpsSource {
+            source_slug: row.source_slug,
+            mode: row.mode,
+            enabled: row.enabled,
+            attempts_today: row.attempts_today,
+            daily_budget: row.daily_budget,
+            breaker_state: row.breaker_state,
+        })
+        .collect();
 
     let integrity = football_storage::repositories::integrity::report_fast(&state.pool, None, None)
         .await
