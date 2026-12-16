@@ -53,8 +53,9 @@ struct TeamSheet: View {
             }
         }
         .task(id: teamId) {
-            await model.load(id: teamId)
-            await metricsModel.load(teamId: teamId)
+            async let detailLoad: Void = model.load(id: teamId)
+            async let metricsLoad: Void = metricsModel.load(teamId: teamId)
+            _ = await (detailLoad, metricsLoad)
         }
         .sheet(item: $selectedMatch) { item in
             MatchDetailSheet(matchId: item.id)

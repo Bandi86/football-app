@@ -11,6 +11,7 @@ obscura = ["football-ingest/obscura"]
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 clap.workspace = true
 football-ai = { path = "../../crates/ai" }
 football-domain = { path = "../../crates/domain" }

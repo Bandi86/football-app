@@ -200,3 +200,88 @@ A teljes ablakos részletező a nagyobb felületet kihasználva widget-rácsot k
   összeg (Σ) megjelenítés, magas/alacsony címkék, W/D/L összefüggés-sávok, erősségek/gyengeségek.
 - Minden animáció tiszteletben tartja az accessibilityReduceMotion beállítást; a meglévő
   accessibility azonosítók (match.detail.stats, block.stats, team.metrics.*) megmaradtak.
+
+
+## Frissítés — 3 következő lépés és teljesítmény-kör (2026-12-16 este)
+
+### 1) 2026-01..07 research doksik determinisztikus kötése + backfill
+
+- Új CLI: footballctl research-match-link --from --to [--apply], alapból dry-run,
+  auditált (identity.source_entity_ref + ops.audit_event action=research_match_link).
+  Két szigorú szabály, fuzzy nélkül:
+  - exact_kickoff_team_names: research kickoff UTC-időpont másodpercig + hazi/vendég
+    csapatnév foldolva pontosan egyezik egy kanonikus meccsel;
+  - same_local_date_date_only_team_names: ugyanaz a két csapat ugyanazon a helyi
+    (Europe/Budapest) napon, és a kanonikus meccs kickoff_precision='date_only'.
+  Több jelölt vagy már meglévő research ref esetén nincs link (conflict).
+- Futtatás 2026-01-01..2026-07-31: 13 092 ESPN fájl / 10 280 alkalmas doksi /
+  2 199 exact kickoff / 1 290 azonos napú date_only / 0 ütközés / 6 791 nincs pár /
+  3 489 írt link.
+- Utána team-stats-import 2026-01-01..2026-07-31 --apply: 3 489 meccs /
+  195 360 stat sor visszatöltve. A fact.match_team_stats tábla így 215 058 sor /
+  3 881 meccs (2026-01..07 + 2026-12).
+- Integrációs tesztek: research_match_link 2/2 (exact + date_only, dry-run/apply/
+  idempotencia, audit, majd team-stats-import a friss refen), team_stats_import 1/1.
+
+### 2) 2026-12-16-i research frissítés és hiányos team_statistics pótlása
+
+- Lecsatoltam a football-research collect-only pipeline-t 2026-12-16-ra
+  (fetch --force + enrich --refresh + export): az új exportban 50 ESPN doksi van,
+  ebből 10 meccs tartalmaz teljes team_statistics blokkot (23 kulcs/oldal,
+  possessionPct, passzok, védések, lapok, tizenegyesek stb.). Előtte 6 meccsnél
+  csak 4 kulcs volt (8 sor/meccs).
+- team-stats-import 2026-12-16 --apply: 460 stat sor / 10 meccs frissítve.
+  2026-12-16-ra így 10 meccs × 46 sor (teljes készlet) szerepel.
+
+### 3) Kapus-metrikák a játékos-statisztikából + xG fallback
+
+- A team-metrics most a FotMob játékos-statisztikából összesíti a kapus Saves és
+  Goals prevented értékeket (Aug-Nov), ha a team_statistics nem adja; a Dec ESPN
+  player stat sorai minden játékosra ismétlik a csapatértéket, ezért azokat nem
+  összegezzük (a Dec kapusérték a team_statistics saves mezőjéből jön).
+- Új metrika: goals_prevented (Megelőzött gól / meccs), a save_pct a valós
+  védésekből és kaput talált ellenfelekből számol. Éles minta: Arsenal metrics
+  37 metrika, Kapus: saves 2.0 (13 meccs), save_pct 81%, goals_prevented 0.17 (9).
+- xG fallback: ha a fact.match_stats xG hiányzik, a team-metrics, a meccs-részletező
+  és a pre-match statisztika a fact.match_shots xG-jét, majd a játékos Expected
+  goals (xG) / xG Non-penalty összegét használja. A 2026-12-i ESPN xG továbbra sem
+  elérhető (a forrás nem adja, FotMob 403); ezt a UI/API hiányként kezeli.
+
+### Teljesítmény-kör (mi okozta a hosszú töltéseket és mi változott)
+
+- Gyökér okok: (a) a napi/csapat/verseny lekérdezések (m.kickoff_at AT TIME ZONE)::date
+  BETWEEN alakja nem volt indexelhető -> teljes 1,2 M soros tábla beolvasása hideg
+  cache-nél; (b) 14 párhuzamos integritás-lekérdezés (16 M provenance sor) indult
+  a daemon indulásakor és telítette a lemezt/CPU-t; (c) a lemez 98%-ig megtelt
+  (rust/target/debug/incremental 8,7 GB + Homebrew cache), emiatt a Postgres
+  temp file írások és a lekérdezések 10-30 s-ra lassultak / 500-at adtak.
+- DB migrációk:
+  - 0047_perf_match_indexes: core.match (home_team_id, kickoff_at),
+    (away_team_id, kickoff_at), (competition_id, kickoff_at);
+  - 0048_keeper_xg_indexes: részleges indexek a match_player_stats Saves/Goals
+    prevented és Expected goals (xG)/xG Non-penalty soraira;
+  - 0049_source_ref_entity_index: részleges index az aktív source_entity_ref
+    (entity_kind, entity_id) lekérésekre;
+  - 0050_integrity_cache: ops.integrity_cache tábla a tartós integritás-pillanatképhez.
+- Lekérdezés-javítások: sargable UTC-határ minden érintett napi/csapat/verseny
+  szűrőnél; fetch_competition_players átírva (stat_key szűrés + csapat-meccsszám
+  aggregáció, Serie C 2,07 s -> ~0,2 s); fetch_teams a publish_gate dátumindexére
+  támaszkodva (0,7 s -> 0,02-0,06 s); játékos-adatlap a source_entity_ref
+  source_player_id indexein keres (2,0 s -> 0,02-0,15 s); integritás-riport
+  szekvenciális (nincs 14 párhuzamos teljes-tábla szkennelés).
+- Daemon pool: SET jit=off, SET plan_cache_mode=force_custom_plan,
+  SET work_mem='32MB' (a dev/test DB-n ALTER DATABASE ... SET jit=off is beállítva).
+- Integritás cache: ops.integrity_cache JSON sor (1 óra TTL), a report_fast_cached
+  memória + DB cache-ből azonnal válaszol; lejárat után stale-while-revalidate
+  (a régi értéket adja, háttérben frissít). A startup prewarm kikerült, hogy a
+  daemon indulása ne indítson teljes-tábla szkennelést az app első oldalai alatt.
+- Kliens: DayModel (napi feed + summary párhuzamos), MatchDetailModel (micro,
+  markets, prediction, analysis, team metrics, collaboration párhuzamos),
+  TeamSheet (detail + metrics párhuzamos), CompetitionDetailModel (detail +
+  seasons párhuzamos).
+- Mért eredmények (meleg API, daemon restarted): /v1/day 0,05-0,20 s;
+  /v1/teams 0,04-0,15 s; /v1/team 0,05-0,33 s; /v1/team/{id}/metrics 0,055-0,22 s;
+  /v1/competition/{id} 0,19-0,22 s; /v1/player 0,02-0,15 s; /v1/search 0,13 s;
+  /v1/ops/status cache-ból 0,013-0,036 s; /v1/issues ~0,43 s.
+- Megjegyzés: az ops integritás első kiszámítása üres cache-nél egyszeri, lassú
+  lehet (hideg lemez, 16 M provenance sor); utána a DB-cache miatt azonnali.

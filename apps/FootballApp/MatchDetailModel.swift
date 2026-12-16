@@ -88,12 +88,16 @@ final class MatchDetailModel {
             state = .loaded(detail)
             // A mikro-adatok külön végpontokról jönnek; itt töltjük be, hogy
             // a fő részletező már megjelenjen, de a szekciók is frissüljenek.
-            await loadMicro(matchId: matchId)
-            await loadMarkets(matchId: matchId)
-            await loadPrediction(matchId: matchId)
-            await loadAnalysis(matchId: matchId)
-            await loadTeamMetrics(detail: detail)
-            await loadCollaboration(matchId: matchId)
+            async let microLoad: Void = loadMicro(matchId: matchId)
+            async let marketsLoad: Void = loadMarkets(matchId: matchId)
+            async let predictionLoad: Void = loadPrediction(matchId: matchId)
+            async let analysisLoad: Void = loadAnalysis(matchId: matchId)
+            async let metricsLoad: Void = loadTeamMetrics(detail: detail)
+            async let collaborationLoad: Void = loadCollaboration(matchId: matchId)
+            _ = await (
+                microLoad, marketsLoad, predictionLoad, analysisLoad, metricsLoad,
+                collaborationLoad
+            )
         } catch is CancellationError {
             return
         } catch let error as APIError {

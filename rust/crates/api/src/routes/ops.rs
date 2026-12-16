@@ -70,7 +70,7 @@ pub async fn status(
     let (counts, source_rows, integrity) = tokio::join!(
         football_storage::repositories::worker::worker_status_counts(&state.pool),
         football_storage::repositories::worker::list_source_statuses(&state.pool, today),
-        football_storage::repositories::integrity::report_fast(&state.pool, None, None),
+        football_storage::repositories::integrity::report_fast_cached(&state.pool),
     );
     let counts = counts.map_err(|e| {
         tracing::error!(error=%e, "ops status számlálók");

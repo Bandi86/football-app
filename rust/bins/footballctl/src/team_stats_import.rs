@@ -76,6 +76,11 @@ pub async fn run(
             })
             .collect();
         files.sort();
+        let mut tx = if apply {
+            Some(pool.begin().await.context("napi tranzakció indítása")?)
+        } else {
+            None
+        };
         for path in files {
             let bytes = std::fs::read(&path)
                 .with_context(|| format!("detail olvasasa: {}", path.display()))?;
@@ -108,31 +113,40 @@ pub async fn run(
             let captured_at = captured_at(&doc, &path);
             report.matches += 1;
             report.rows += rows.len();
-            if apply {
-                let mut tx = pool.begin().await?;
+            if let Some(tx) = tx.as_mut() {
                 sqlx::query("DELETE FROM fact.match_team_stats WHERE match_id=$1 AND source_id=$2")
                     .bind(match_id)
                     .bind(source_id)
-                    .execute(&mut *tx)
+                    .execute(&mut **tx)
                     .await?;
+                let mut sides: Vec<&str> = Vec::with_capacity(rows.len());
+                let mut stat_keys: Vec<&str> = Vec::with_capacity(rows.len());
+                let mut values: Vec<f64> = Vec::with_capacity(rows.len());
                 for (side, stat_key, value) in &rows {
                     if !value.is_finite() {
                         continue;
                     }
+                    sides.push(side);
+                    stat_keys.push(stat_key);
+                    values.push(*value);
+                }
+                if !values.is_empty() {
                     sqlx::query(
                         "INSERT INTO fact.match_team_stats
                          (match_id, source_id, captured_at, side, period, stat_key, value)
-                         VALUES ($1,$2,$3,$4,'all',$5,$6)
+                         SELECT $1, $2, $3, r.side, 'all', r.stat_key, r.value
+                           FROM UNNEST($4::text[], $5::text[], $6::float8[])
+                                AS r(side, stat_key, value)
                          ON CONFLICT (match_id, source_id, side, period, stat_key)
                          DO UPDATE SET captured_at = EXCLUDED.captured_at, value = EXCLUDED.value",
                     )
                     .bind(match_id)
                     .bind(source_id)
                     .bind(captured_at)
-                    .bind(side)
-                    .bind(stat_key)
-                    .bind(value)
-                    .execute(&mut *tx)
+                    .bind(&sides)
+                    .bind(&stat_keys)
+                    .bind(&values)
+                    .execute(&mut **tx)
                     .await?;
                 }
                 sqlx::query(
@@ -148,11 +162,13 @@ pub async fn run(
                     "rows": rows.len(),
                     "captured_at": captured_at.to_rfc3339(),
                 }))
-                .execute(&mut *tx)
+                .execute(&mut **tx)
                 .await?;
-                tx.commit().await?;
                 report.written += 1;
             }
+        }
+        if let Some(tx) = tx {
+            tx.commit().await.context("napi tranzakció commit")?;
         }
         if date == to {
             break;

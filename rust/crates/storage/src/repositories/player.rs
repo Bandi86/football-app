@@ -72,6 +72,21 @@ pub async fn fetch_player(pool: &PgPool, id: Uuid) -> Result<Option<PlayerDetail
     .map_err(Into::into)
 }
 
+/// A jatekos aktiv forras-azonositoi (pl. fm:123, espn:456). A
+/// match_lineups / match_player_stats a source_player_id indexen kereshető
+/// ezekkel; a player_entity_id oszlopon nincs index (10,5 M sor).
+async fn player_source_ids(pool: &PgPool, id: Uuid) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT source_entity_id
+           FROM identity.source_entity_ref
+          WHERE entity_kind = 'player' AND entity_id = $1 AND status = 'active'",
+    )
+    .bind(id)
+    .fetch_all(pool)
+    .await
+    .map_err(Into::into)
+}
+
 pub async fn fetch_spells(pool: &PgPool, id: Uuid, limit: i64) -> Result<Vec<PlayerSpellRow>> {
     sqlx::query_as::<_, PlayerSpellRow>(
         "SELECT t.canonical_name AS team_name, s.valid_from, s.valid_to, s.loan
@@ -93,6 +108,26 @@ pub async fn fetch_appearances(
     id: Uuid,
     limit: i64,
 ) -> Result<Vec<PlayerAppearanceRow>> {
+    let source_ids = player_source_ids(pool, id).await?;
+    if source_ids.is_empty() {
+        return sqlx::query_as::<_, PlayerAppearanceRow>(
+            "SELECT l.match_id, m.kickoff_at, m.status, comp.name AS competition_name,
+                    l.side, l.role, l.rating::double precision AS rating,
+                    l.captured_at, src.code AS source_code
+               FROM fact.match_lineups l
+               JOIN core.match m ON m.id = l.match_id
+               JOIN ops.source src ON src.id = l.source_id
+               LEFT JOIN core.competition comp ON comp.id = m.competition_id
+              WHERE l.player_entity_id = $1
+              ORDER BY m.kickoff_at DESC
+              LIMIT $2",
+        )
+        .bind(id)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(Into::into);
+    }
     sqlx::query_as::<_, PlayerAppearanceRow>(
         "SELECT l.match_id, m.kickoff_at, m.status, comp.name AS competition_name,
                 l.side, l.role, l.rating::double precision AS rating,
@@ -101,11 +136,11 @@ pub async fn fetch_appearances(
            JOIN core.match m ON m.id = l.match_id
            JOIN ops.source src ON src.id = l.source_id
            LEFT JOIN core.competition comp ON comp.id = m.competition_id
-          WHERE l.player_entity_id = $1
+          WHERE l.source_player_id = ANY($1)
           ORDER BY m.kickoff_at DESC
           LIMIT $2",
     )
-    .bind(id)
+    .bind(&source_ids)
     .bind(limit)
     .fetch_all(pool)
     .await
@@ -113,16 +148,33 @@ pub async fn fetch_appearances(
 }
 
 pub async fn fetch_stats(pool: &PgPool, id: Uuid, limit: i64) -> Result<Vec<PlayerStatRow>> {
+    let source_ids = player_source_ids(pool, id).await?;
+    if source_ids.is_empty() {
+        return sqlx::query_as::<_, PlayerStatRow>(
+            "SELECT s.match_id, s.stat_key, s.value::double precision AS value,
+                    s.captured_at, src.code AS source_code
+               FROM fact.match_player_stats s
+               JOIN ops.source src ON src.id = s.source_id
+              WHERE s.player_entity_id = $1
+              ORDER BY s.captured_at DESC, s.match_id, s.stat_key
+              LIMIT $2",
+        )
+        .bind(id)
+        .bind(limit)
+        .fetch_all(pool)
+        .await
+        .map_err(Into::into);
+    }
     sqlx::query_as::<_, PlayerStatRow>(
         "SELECT s.match_id, s.stat_key, s.value::double precision AS value,
                 s.captured_at, src.code AS source_code
            FROM fact.match_player_stats s
            JOIN ops.source src ON src.id = s.source_id
-          WHERE s.player_entity_id = $1
+          WHERE s.source_player_id = ANY($1)
           ORDER BY s.captured_at DESC, s.match_id, s.stat_key
           LIMIT $2",
     )
-    .bind(id)
+    .bind(&source_ids)
     .bind(limit)
     .fetch_all(pool)
     .await

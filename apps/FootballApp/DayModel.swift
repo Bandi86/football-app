@@ -74,18 +74,18 @@ final class DayModel {
                 logos.configure(baseURL: baseURL, token: info.readToken)
             }
             let service = try serviceFactory(info)
-            let feed = try await service.day(for: requestedDate)
+            let summaryService = try? summaryServiceFactory(info)
+            // A napi feed és a modell-összegzés egyszerre indul: a fő lista
+            // megjelenítése nem vár a summary válaszára.
+            async let feedTask = service.day(for: requestedDate)
+            async let summaryTask = Self.loadSummary(summaryService, date: requestedDate)
+            let feed = try await feedTask
             guard currentGeneration == generation else { return }
             lastRefreshFailed = false
             state = feed.matches.isEmpty ? .empty : .loaded(feed)
-            if let summaryService = try? summaryServiceFactory(info) {
-                let loadedSummary = try? await summaryService.load(for: requestedDate)
-                guard currentGeneration == generation else { return }
-                summary = loadedSummary
-            } else {
-                guard currentGeneration == generation else { return }
-                summary = nil
-            }
+            let loadedSummary = await summaryTask
+            guard currentGeneration == generation else { return }
+            summary = loadedSummary
         } catch is CancellationError {
             // Megszakított betöltés: nem hiba, a frissebb betöltés veszi át.
             return
@@ -133,6 +133,14 @@ final class DayModel {
             selectedDate = now()
         }
         knownToday = now()
+    }
+
+    private nonisolated static func loadSummary(
+        _ service: (any DaySummaryService)?,
+        date: Date
+    ) async -> DaySummaryResponseDTO? {
+        guard let service else { return nil }
+        return try? await service.load(for: date)
     }
 
     private static func makeSummaryService(_ info: RuntimeInfo) throws -> DaySummaryService {

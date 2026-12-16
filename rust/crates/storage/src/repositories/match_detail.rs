@@ -335,13 +335,31 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
                         ms.home_xg,
                         (SELECT x.home_xg FROM fact.match_stats x
                           WHERE x.match_id = m.id AND x.home_xg IS NOT NULL
-                          ORDER BY x.captured_at DESC LIMIT 1)
+                          ORDER BY x.captured_at DESC LIMIT 1),
+                        (SELECT sum(sh.xg) FROM fact.match_shots sh
+                          WHERE sh.match_id = m.id AND sh.side = 'home' AND sh.xg IS NOT NULL),
+                        (SELECT COALESCE(
+                                    sum(p.value) FILTER (WHERE p.stat_key = 'Expected goals (xG)'),
+                                    sum(p.value) FILTER (WHERE p.stat_key = 'xG Non-penalty'))
+                           FROM fact.match_player_stats p
+                          WHERE p.match_id = m.id AND p.side = 'home'
+                            AND p.stat_key IN ('Expected goals (xG)', 'xG Non-penalty')
+                            AND p.value IS NOT NULL)
                     )::double precision AS home_xg,
                     COALESCE(
                         ms.away_xg,
                         (SELECT x.away_xg FROM fact.match_stats x
                           WHERE x.match_id = m.id AND x.away_xg IS NOT NULL
-                          ORDER BY x.captured_at DESC LIMIT 1)
+                          ORDER BY x.captured_at DESC LIMIT 1),
+                        (SELECT sum(sh.xg) FROM fact.match_shots sh
+                          WHERE sh.match_id = m.id AND sh.side = 'away' AND sh.xg IS NOT NULL),
+                        (SELECT COALESCE(
+                                    sum(p.value) FILTER (WHERE p.stat_key = 'Expected goals (xG)'),
+                                    sum(p.value) FILTER (WHERE p.stat_key = 'xG Non-penalty'))
+                           FROM fact.match_player_stats p
+                          WHERE p.match_id = m.id AND p.side = 'away'
+                            AND p.stat_key IN ('Expected goals (xG)', 'xG Non-penalty')
+                            AND p.value IS NOT NULL)
                     )::double precision AS away_xg
              FROM fact.match_stats ms
              JOIN ops.source src ON src.id = ms.source_id
@@ -802,8 +820,58 @@ pub async fn fetch_prematch_stats(pool: &PgPool, form: &[FormEntry]) -> Result<P
     .bind(&ids)
     .fetch_all(pool)
     .await?;
-    let by_id: std::collections::HashMap<Uuid, StatsDbRow> =
+    let missing: Vec<Uuid> = rows
+        .iter()
+        .filter(|r| r.home_xg.is_none() || r.away_xg.is_none())
+        .map(|r| r.match_id)
+        .collect();
+    let mut by_id: std::collections::HashMap<Uuid, StatsDbRow> =
         rows.into_iter().map(|r| (r.match_id, r)).collect();
+    if !missing.is_empty() {
+        #[derive(sqlx::FromRow)]
+        struct XgDbRow {
+            match_id: Uuid,
+            side: String,
+            xg: Option<f64>,
+        }
+        let shot_rows = sqlx::query_as::<_, XgDbRow>(
+            "SELECT match_id, side, sum(xg)::float8 AS xg
+               FROM fact.match_shots
+              WHERE match_id = ANY($1) AND xg IS NOT NULL
+              GROUP BY match_id, side",
+        )
+        .bind(&missing)
+        .fetch_all(pool)
+        .await?;
+        let player_rows = sqlx::query_as::<_, XgDbRow>(
+            "SELECT match_id, side,
+                    COALESCE(
+                        sum(value) FILTER (WHERE stat_key = 'Expected goals (xG)'),
+                        sum(value) FILTER (WHERE stat_key = 'xG Non-penalty')
+                    )::float8 AS xg
+               FROM fact.match_player_stats
+              WHERE match_id = ANY($1)
+                AND stat_key IN ('Expected goals (xG)', 'xG Non-penalty')
+                AND value IS NOT NULL
+              GROUP BY match_id, side",
+        )
+        .bind(&missing)
+        .fetch_all(pool)
+        .await?;
+        for row in shot_rows.into_iter().chain(player_rows) {
+            let Some(xg) = row.xg.filter(|v| v.is_finite()) else {
+                continue;
+            };
+            let Some(stats) = by_id.get_mut(&row.match_id) else {
+                continue;
+            };
+            match row.side.as_str() {
+                "home" if stats.home_xg.is_none() => stats.home_xg = Some(xg),
+                "away" if stats.away_xg.is_none() => stats.away_xg = Some(xg),
+                _ => {}
+            }
+        }
+    }
     let mapped: Vec<football_domain::prematch::FormMatch> = form
         .iter()
         .map(|f| football_domain::prematch::FormMatch {

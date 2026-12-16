@@ -48,6 +48,7 @@ mod player_import;
 mod prediction_fit;
 mod prediction_measure;
 mod referee_alias_seed;
+mod research_match_link;
 mod result_fill;
 mod round_label;
 mod rounds;
@@ -481,6 +482,17 @@ enum Command {
         #[arg(long)]
         to: NaiveDate,
         #[arg(long)]
+        apply: bool,
+    },
+    /// Research ESPN meccs-dokumentumok determinisztikus kotese a kanonikus
+    /// meccsekhez (exact kickoff + csapatnevek, vagy azonos helyi nap +
+    /// date_only kanonikus placeholder). Alapbol dry-run.
+    ResearchMatchLink {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        #[arg(long, default_value_t = false)]
         apply: bool,
     },
     /// Research team_statistics teljes numerikus blokkja a fact.match_team_stats
@@ -1296,6 +1308,32 @@ async fn main() -> Result<()> {
             );
             for skip in report.skipped.iter().take(10) {
                 println!("  kihagyva: {skip}");
+            }
+        }
+        Command::ResearchMatchLink { from, to, apply } => {
+            let api_dir = PathBuf::from(std::env::var("FOOTBALL_RESEARCH_API_DIR").unwrap_or_else(
+                |_| {
+                    format!(
+                        "{}/Library/Application Support/FootballResearch/api/v1",
+                        std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
+                    )
+                },
+            ));
+            let report = research_match_link::run(&pool, &api_dir, from, to, apply).await?;
+            println!(
+                "research-match-link {from}..{to}: {} fájl / {} alkalmas doksi / {} exact kickoff / {} azonos napú date_only / {} már linkelt / {} ütközés / {} nincs pár / {} írt{}",
+                report.files,
+                report.eligible,
+                report.exact_kickoff,
+                report.same_date_date_only,
+                report.already_linked,
+                report.conflicts,
+                report.unmatched,
+                report.written,
+                if report.applied { "" } else { " (dry-run)" }
+            );
+            for sample in report.samples.iter().take(10) {
+                println!("  minta: {sample}");
             }
         }
         Command::TeamStatsImport { from, to, apply } => {

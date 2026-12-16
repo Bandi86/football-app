@@ -30,18 +30,19 @@ pub async fn fetch_teams(
     // a forrás-számlálást egyetlen jsonb aggregátumba tesszük (egysoros
     // CTE -> O(N) lookup), a logót pedig csak a top 400 sorhoz kérdezzük.
     let rows = sqlx::query_as::<_, TeamListRow>(
-        "WITH match_pairs AS (
-             SELECT s.team_id
-             FROM core.match m
-             CROSS JOIN LATERAL (VALUES (m.home_team_id), (m.away_team_id)) AS s(team_id)
-             WHERE m.kickoff_at >= (($2::date - 30)::timestamp AT TIME ZONE $3)
+        "WITH gated AS (
+             SELECT m.id, m.home_team_id, m.away_team_id
+             FROM ops.publish_gate g
+             JOIN core.match m ON m.id = g.match_id
+             WHERE g.publish_date BETWEEN $2::date - 30 AND $2::date + 30
+               AND g.state = 'verified_publish'
+               AND m.kickoff_at >= (($2::date - 30)::timestamp AT TIME ZONE $3)
                AND m.kickoff_at < (($2::date + 31)::timestamp AT TIME ZONE $3)
-               AND EXISTS (
-                   SELECT 1 FROM ops.publish_gate g
-                   WHERE g.match_id = m.id
-                     AND g.publish_date = (m.kickoff_at AT TIME ZONE $3)::date
-                     AND g.state = 'verified_publish'
-               )
+         ),
+         match_pairs AS (
+             SELECT s.team_id
+             FROM gated m
+             CROSS JOIN LATERAL (VALUES (m.home_team_id), (m.away_team_id)) AS s(team_id)
          ),
          recent AS (
              SELECT COALESCE(jsonb_object_agg(team_id::text, cnt), '{}'::jsonb) AS counts
@@ -117,11 +118,18 @@ pub async fn fetch_team_players(pool: &PgPool, team_id: Uuid) -> Result<Vec<Team
                 l.source_player_id, l.player_entity_id,
                 e.canonical_name AS player_name, l.position, l.shirt_number,
                 l.captured_at
-           FROM fact.match_lineups l
-           JOIN core.match m ON m.id = l.match_id
+           FROM (
+                SELECT lu.*
+                  FROM core.match m
+                  JOIN fact.match_lineups lu ON lu.match_id = m.id AND lu.side = 'home'
+                 WHERE m.home_team_id = $1
+                UNION ALL
+                SELECT lu.*
+                  FROM core.match m
+                  JOIN fact.match_lineups lu ON lu.match_id = m.id AND lu.side = 'away'
+                 WHERE m.away_team_id = $1
+           ) l
            LEFT JOIN core.entity e ON e.id = l.player_entity_id
-          WHERE (m.home_team_id = $1 AND l.side = 'home')
-             OR (m.away_team_id = $1 AND l.side = 'away')
           ORDER BY l.source_player_id, l.captured_at DESC
           LIMIT 30",
     )
@@ -166,8 +174,8 @@ pub async fn fetch_team_detail(
                AND g.publish_date = (m.kickoff_at AT TIME ZONE $3)::date
              LEFT JOIN core.match_result r ON r.match_id = m.id
              WHERE (m.home_team_id = $1 OR m.away_team_id = $1)
-               AND (m.kickoff_at AT TIME ZONE $3)::date
-                     BETWEEN $2 - ($4::int) AND $2 + ($4::int)
+               AND m.kickoff_at >= ((($2::date - ($4::int))::timestamp) AT TIME ZONE $3)
+               AND m.kickoff_at < (((($2::date + ($4::int)) + 1)::timestamp) AT TIME ZONE $3)
                AND g.state = 'verified_publish'
                AND COALESCE(r.home_et, r.home_ft) IS NOT NULL
                AND COALESCE(r.away_et, r.away_ft) IS NOT NULL

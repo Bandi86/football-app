@@ -109,8 +109,9 @@ final class CompetitionDetailModel {
                 logos.configure(baseURL: baseURL, token: info.readToken)
             }
             let service = try serviceFactory(info)
+            async let seasonsTask = service.seasons(id: id)
             let detail = try await service.detail(id: id, date: date, window: window)
-            let seasonRows = (try? await service.seasons(id: id)) ?? []
+            let seasonRows = (try? await seasonsTask) ?? []
             guard currentGeneration == generation else { return }
             seasons = seasonRows
             state = .loaded(detail)

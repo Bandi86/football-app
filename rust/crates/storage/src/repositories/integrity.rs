@@ -4,10 +4,10 @@
 
 use anyhow::{Context, Result};
 use chrono::NaiveDate;
-use serde::Serialize;
+use serde::{Deserialize, Serialize};
 use sqlx::PgPool;
 
-#[derive(Debug, Clone, PartialEq, Eq, Serialize)]
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct IntegrityReport {
     /// Ugyanaz a verseny+szezon+csapat-pár+pontos kickoff több sorban.
     pub duplicate_kickoff_groups: i64,
@@ -114,6 +114,98 @@ pub async fn report_fast(
     to: Option<NaiveDate>,
 ) -> Result<IntegrityReport> {
     report_with_same_day(pool, from, to, false).await
+}
+
+/// Az /v1/ops/status integritas-blokkjahoz: rovid TTL-u memoria-cache.
+/// A teljes integritas-riport draga (16 M provenance sor, duplikatum-csoportok),
+/// ezert a statusz-lekerdezes a friss gyorsitotarat adja vissza; lejarat utan
+/// a hatterben frissul, a hivo azonnal a regi erteket kapja.
+static FAST_CACHE: std::sync::OnceLock<
+    std::sync::Mutex<Option<(std::time::Instant, IntegrityReport)>>,
+> = std::sync::OnceLock::new();
+
+fn fast_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, IntegrityReport)>> {
+    FAST_CACHE.get_or_init(|| std::sync::Mutex::new(None))
+}
+
+/// Az /v1/ops/status integritas-blokkjahoz: memoria + tartos DB cache.
+/// A teljes riport draga (16 M provenance sor, teljes tablas duplikatum
+/// ellenorzes), ezert a hivas a cache-bol azonnal valaszol; ha a cache
+/// lejart, a regi erteket adja vissza es a hatterben frissit.
+pub async fn report_fast_cached(pool: &PgPool) -> Result<IntegrityReport> {
+    use std::time::{Duration, Instant};
+    const TTL: Duration = Duration::from_secs(3600);
+    {
+        let guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
+        if let Some((at, report)) = guard.as_ref() {
+            if at.elapsed() < TTL {
+                return Ok(report.clone());
+            }
+            let stale = report.clone();
+            drop(guard);
+            spawn_refresh(pool.clone());
+            return Ok(stale);
+        }
+    }
+    if let Ok(Some((computed_at, report))) = load_persistent_cache(pool).await {
+        let age = (chrono::Utc::now() - computed_at)
+            .to_std()
+            .unwrap_or(Duration::ZERO);
+        {
+            let mut guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
+            *guard = Some((Instant::now(), report.clone()));
+        }
+        if age >= TTL {
+            spawn_refresh(pool.clone());
+        }
+        return Ok(report);
+    }
+    let report = report_fast(pool, None, None).await?;
+    let _ = store_persistent_cache(pool, &report).await;
+    let mut guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
+    *guard = Some((Instant::now(), report.clone()));
+    Ok(report)
+}
+
+fn spawn_refresh(pool: PgPool) {
+    tokio::spawn(async move {
+        let Ok(report) = report_fast(&pool, None, None).await else {
+            return;
+        };
+        let _ = store_persistent_cache(&pool, &report).await;
+        let mut guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
+        *guard = Some((std::time::Instant::now(), report));
+    });
+}
+
+async fn load_persistent_cache(
+    pool: &PgPool,
+) -> Result<Option<(chrono::DateTime<chrono::Utc>, IntegrityReport)>> {
+    let row: Option<(serde_json::Value, chrono::DateTime<chrono::Utc>)> =
+        sqlx::query_as("SELECT report, computed_at FROM ops.integrity_cache WHERE id = 1")
+            .fetch_optional(pool)
+            .await
+            .context("integritas cache olvasasa")?;
+    let Some((json, computed_at)) = row else {
+        return Ok(None);
+    };
+    let report: IntegrityReport =
+        serde_json::from_value(json).context("integritas cache dekodolasa")?;
+    Ok(Some((computed_at, report)))
+}
+
+async fn store_persistent_cache(pool: &PgPool, report: &IntegrityReport) -> Result<()> {
+    let json = serde_json::to_value(report).context("integritas cache szerializalasa")?;
+    sqlx::query(
+        "INSERT INTO ops.integrity_cache (id, report, computed_at)
+         VALUES (1, $1, now())
+         ON CONFLICT (id) DO UPDATE SET report = EXCLUDED.report, computed_at = now()",
+    )
+    .bind(json)
+    .execute(pool)
+    .await
+    .context("integritas cache mentese")?;
+    Ok(())
 }
 
 async fn report_with_same_day(
@@ -310,37 +402,23 @@ async fn report_with_same_day(
         .context("azonos csapatpár azonos napon jelzések számlálása")
     };
 
-    let (
-        dup_kickoff,
-        dup_fixture,
-        unresolved_duplicates,
-        stale_scheduled,
-        missing_finished,
-        orphan_prov,
-        merged_refs,
-        orphan_match_refs,
-        pending,
-        withheld,
-        failed,
-        open_breakers,
-        same_pair_same_instant,
-        same_pair_same_day,
-    ) = tokio::try_join!(
-        dup_kickoff_f,
-        dup_fixture_f,
-        unresolved_f,
-        stale_f,
-        missing_finished_f,
-        orphan_provenance_f,
-        merged_refs_f,
-        orphan_match_refs_f,
-        pending_f,
-        withheld_f,
-        failed_f,
-        open_breakers_f,
-        same_instant_f,
-        same_day_f,
-    )?;
+    // Szandekosan sorban: a 14 parhuzamos, teljes tablat olvaso lekerdezes
+    // egyszerre CPU-t es I/O-t telitett (16 s-ra lassitva a tobbi API-hivast).
+    // Sorban ~4-6 s, de kozben a tobbi endpoint nem akad meg.
+    let dup_kickoff = dup_kickoff_f.await?;
+    let dup_fixture = dup_fixture_f.await?;
+    let unresolved_duplicates = unresolved_f.await?;
+    let stale_scheduled = stale_f.await?;
+    let missing_finished = missing_finished_f.await?;
+    let orphan_prov = orphan_provenance_f.await?;
+    let merged_refs = merged_refs_f.await?;
+    let orphan_match_refs = orphan_match_refs_f.await?;
+    let pending = pending_f.await?;
+    let withheld = withheld_f.await?;
+    let failed = failed_f.await?;
+    let open_breakers = open_breakers_f.await?;
+    let same_pair_same_instant = same_instant_f.await?;
+    let same_pair_same_day = same_day_f.await?;
 
     Ok(IntegrityReport {
         duplicate_kickoff_groups: dup_kickoff,

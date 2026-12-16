@@ -30,6 +30,21 @@ async fn main() -> Result<()> {
     let database_url = std::env::var("DATABASE_URL")?;
     let pool = PgPoolOptions::new()
         .max_connections(16)
+        .after_connect(|conn, _meta| {
+            Box::pin(async move {
+                // Lokalis OLAP-szeru lekerdezesek: a JIT forditas percek alatt
+                // 5-19 s elsodleges varakozast okozott az elso hivasoknal, a
+                // generikus prepared plan pedig lassabb indexvalaszt adhat.
+                sqlx::query("SET jit = off").execute(&mut *conn).await?;
+                sqlx::query("SET plan_cache_mode = force_custom_plan")
+                    .execute(&mut *conn)
+                    .await?;
+                sqlx::query("SET work_mem = '32MB'")
+                    .execute(&mut *conn)
+                    .await?;
+                Ok(())
+            })
+        })
         .connect(&database_url)
         .await?;
 
@@ -109,6 +124,11 @@ async fn main() -> Result<()> {
             ops_token: runtime.ops_token,
             data_dir: data_dir.clone().into(),
         });
+        // Az integritas-riport draga (16 M provenance sor), ezert nem
+        // inditunk hatterben teljes-tabla szkennelest a daemon indulásakor:
+        // az app elso oldalai nem versenyeznek erte. A report_fast_cached
+        // a tartos ops.integrity_cache tablabol azonnal valaszol; ha nincs
+        // meg sor, egyszer kiszamolja (majd lejarat utan hatterben frissit).
 
         tracing::info!(port, "footballd elindult");
         axum::serve(listener, app)

@@ -242,8 +242,8 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
            AND (m.kickoff_precision = 'exact'
                 OR r.home_ft IS NOT NULL OR r.away_ft IS NOT NULL)
            AND {PLAYED_DATE_ONLY_GUARD}
-           AND (m.kickoff_at AT TIME ZONE $2)::date
-                 BETWEEN $1 - ($5::int) AND $1 + ($5::int)
+           AND m.kickoff_at >= ((($1::date - ($5::int))::timestamp) AT TIME ZONE $2)
+           AND m.kickoff_at < (((($1::date + ($5::int)) + 1)::timestamp) AT TIME ZONE $2)
            AND ($4::uuid IS NULL OR m.competition_id = $4)
            AND ($6::uuid IS NULL OR m.home_team_id = $6 OR m.away_team_id = $6)
            AND ($3::boolean

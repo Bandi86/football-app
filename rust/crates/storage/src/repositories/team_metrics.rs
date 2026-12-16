@@ -74,6 +74,21 @@ pub struct TeamMetricsResponse {
 }
 
 #[derive(Debug, Clone, FromRow)]
+struct KeeperAggRow {
+    match_id: Uuid,
+    side: String,
+    saves: Option<f64>,
+    goals_prevented: Option<f64>,
+}
+
+#[derive(Debug, Clone, FromRow)]
+struct XgAggRow {
+    match_id: Uuid,
+    side: String,
+    xg: Option<f64>,
+}
+
+#[derive(Debug, Clone, FromRow)]
 struct StatsMatchRow {
     match_id: Uuid,
     home_team_id: Uuid,
@@ -246,6 +261,13 @@ const DEFS: &[MetricDef] = &[
         higher_is_better: true,
     },
     MetricDef {
+        key: "goals_prevented",
+        label: "Megelőzött gól (Goals prevented) / meccs",
+        category: "Kapus",
+        unit: "number",
+        higher_is_better: true,
+    },
+    MetricDef {
         key: "possession",
         label: "Birtoklás",
         category: "Birtoklás / középpálya",
@@ -415,6 +437,15 @@ fn canonical_stat(raw: &str) -> Option<(&'static str, f64)> {
 /// Mérkőzés-oldal értékei: kanonikus kulcs -> érték.
 type SideMap = HashMap<&'static str, f64>;
 
+/// Játékos-statisztikából és shotmapből származó kiegészítések egy meccs-oldalhoz.
+#[derive(Debug, Clone, Copy, Default)]
+struct MatchSideExtras {
+    saves: Option<f64>,
+    goals_prevented: Option<f64>,
+    shot_xg: Option<f64>,
+    player_xg: Option<f64>,
+}
+
 fn put_opt(map: &mut SideMap, key: &'static str, value: Option<f64>) {
     if let Some(v) = value
         && v.is_finite()
@@ -433,20 +464,123 @@ enum Side {
     Away,
 }
 
+impl Side {
+    fn key(self) -> &'static str {
+        match self {
+            Side::Home => "home",
+            Side::Away => "away",
+        }
+    }
+
+    fn opposite(self) -> Self {
+        match self {
+            Side::Home => Side::Away,
+            Side::Away => Side::Home,
+        }
+    }
+}
+
+fn apply_extras(map: &mut SideMap, extras: Option<&MatchSideExtras>) {
+    let Some(extras) = extras else { return };
+    if !map.contains_key("saves")
+        && let Some(v) = extras.saves
+        && v.is_finite()
+    {
+        map.insert("saves", v);
+    }
+    if let Some(v) = extras.goals_prevented
+        && v.is_finite()
+    {
+        map.insert("goals_prevented", v);
+    }
+    if !map.contains_key("xg_for") {
+        let xg = extras
+            .shot_xg
+            .filter(|v| v.is_finite())
+            .or_else(|| extras.player_xg.filter(|v| v.is_finite()));
+        if let Some(v) = xg {
+            map.insert("xg_for", v);
+        }
+    }
+}
+
 fn build_side_map(
     row: &StatsMatchRow,
     side: Side,
     team_stats: &HashMap<(Uuid, String, String), f64>,
+    side_extras: &HashMap<(Uuid, String), MatchSideExtras>,
+) -> SideMap {
+    let mut map = build_raw_side(row, side, team_stats, side_extras);
+    let (goals_for, goals_against) = match side {
+        Side::Home => (row.home_goals, row.away_goals),
+        Side::Away => (row.away_goals, row.home_goals),
+    };
+    let opp = build_raw_side(row, side.opposite(), team_stats, side_extras);
+    let opp_get = |key: &'static str| opp.get(key).copied();
+    put_opt(&mut map, "shots_against", opp_get("shots_for"));
+    put_opt(
+        &mut map,
+        "shots_on_target_against",
+        opp_get("shots_on_target_for"),
+    );
+    put_opt(&mut map, "corners_against", opp_get("corners_for"));
+    put_opt(&mut map, "fouls_against", opp_get("fouls_for"));
+    put_opt(&mut map, "yellow_against", opp_get("yellow_for"));
+    put_opt(&mut map, "red_against", opp_get("red_for"));
+    put_opt(&mut map, "xg_against", opp_get("xg_for"));
+    put_opt(&mut map, "possession_against", opp_get("possession"));
+    put_opt(&mut map, "pass_pct_against", opp_get("pass_pct"));
+    put_opt(&mut map, "passes_against", opp_get("passes"));
+
+    if let (Some(gf), Some(ga)) = (goals_for, goals_against) {
+        map.insert("goals_for", gf as f64);
+        map.insert("goals_against", ga as f64);
+        let points = if gf > ga {
+            3.0
+        } else if gf == ga {
+            1.0
+        } else {
+            0.0
+        };
+        map.insert("points", points);
+        map.insert("win_pct", if gf > ga { 1.0 } else { 0.0 });
+        map.insert("btts_pct", if gf > 0 && ga > 0 { 1.0 } else { 0.0 });
+        map.insert("over25_pct", if gf + ga >= 3 { 1.0 } else { 0.0 });
+        map.insert("clean_sheet_pct", if ga == 0 { 1.0 } else { 0.0 });
+    }
+    if let (Some(shots), Some(gf)) = (map.get("shots_for").copied(), goals_for)
+        && shots > 0.0
+    {
+        map.insert("conversion", gf as f64 / shots);
+    }
+    if let (Some(shots), Some(sot)) = (
+        map.get("shots_for").copied(),
+        map.get("shots_on_target_for").copied(),
+    ) && shots > 0.0
+    {
+        map.insert("shot_accuracy", (sot / shots).clamp(0.0, 1.0));
+    }
+    if let (Some(saves), Some(sot_ag)) = (
+        map.get("saves").copied(),
+        map.get("shots_on_target_against").copied(),
+    ) && sot_ag > 0.0
+    {
+        map.insert("save_pct", (saves / sot_ag).clamp(0.0, 1.0));
+    }
+    map
+}
+
+/// Egy meccs-oldal nyers mutatói (ellenfél-értékek nélkül), a research
+/// team_statistics, a kanonikus match_stats és a játékos/shotmap xG fallbackök
+/// összefésülésével.
+fn build_raw_side(
+    row: &StatsMatchRow,
+    side: Side,
+    team_stats: &HashMap<(Uuid, String, String), f64>,
+    side_extras: &HashMap<(Uuid, String), MatchSideExtras>,
 ) -> SideMap {
     let mut map: SideMap = HashMap::new();
-    let (team_id, goals_for, goals_against) = match side {
-        Side::Home => (row.home_team_id, row.home_goals, row.away_goals),
-        Side::Away => (row.away_team_id, row.away_goals, row.home_goals),
-    };
-    let prefix = match side {
-        Side::Home => "home",
-        Side::Away => "away",
-    };
+    let prefix = side.key();
     for ((match_id, stat_side, stat_key), value) in team_stats {
         if *match_id != row.match_id || stat_side != prefix {
             continue;
@@ -488,126 +622,11 @@ fn build_side_map(
     for (key, value) in fallback {
         map.entry(key).or_insert(value);
     }
-    map.retain(|_, v| v.is_finite());
-
-    // Ellenfél-értékek: a kapott mutatók a másik oldal támadó mutatóiból.
-    let opp = |key: &'static str| map_opp(row, side, team_stats, key);
-    put_opt(&mut map, "shots_against", opp("shots_for"));
-    put_opt(
+    apply_extras(
         &mut map,
-        "shots_on_target_against",
-        opp("shots_on_target_for"),
+        side_extras.get(&(row.match_id, prefix.to_string())),
     );
-    put_opt(&mut map, "corners_against", opp("corners_for"));
-    put_opt(&mut map, "fouls_against", opp("fouls_for"));
-    put_opt(&mut map, "yellow_against", opp("yellow_for"));
-    put_opt(&mut map, "red_against", opp("red_for"));
-    put_opt(&mut map, "xg_against", opp("xg_for"));
-    put_opt(&mut map, "possession_against", opp("possession"));
-    put_opt(&mut map, "pass_pct_against", opp("pass_pct"));
-    put_opt(&mut map, "passes_against", opp("passes"));
-
-    if let (Some(gf), Some(ga)) = (goals_for, goals_against) {
-        map.insert("goals_for", gf as f64);
-        map.insert("goals_against", ga as f64);
-        let points = if gf > ga {
-            3.0
-        } else if gf == ga {
-            1.0
-        } else {
-            0.0
-        };
-        map.insert("points", points);
-        map.insert("win_pct", if gf > ga { 1.0 } else { 0.0 });
-        map.insert("btts_pct", if gf > 0 && ga > 0 { 1.0 } else { 0.0 });
-        map.insert("over25_pct", if gf + ga >= 3 { 1.0 } else { 0.0 });
-        map.insert("clean_sheet_pct", if ga == 0 { 1.0 } else { 0.0 });
-    }
-    if let (Some(shots), Some(gf)) = (map.get("shots_for").copied(), goals_for)
-        && shots > 0.0
-    {
-        map.insert("conversion", gf as f64 / shots);
-    }
-    if let (Some(shots), Some(sot)) = (
-        map.get("shots_for").copied(),
-        map.get("shots_on_target_for").copied(),
-    ) && shots > 0.0
-    {
-        map.insert("shot_accuracy", (sot / shots).clamp(0.0, 1.0));
-    }
-    if let (Some(saves), Some(sot_ag)) = (
-        map.get("saves").copied(),
-        map.get("shots_on_target_against").copied(),
-    ) && sot_ag > 0.0
-    {
-        map.insert("save_pct", (saves / sot_ag).clamp(0.0, 1.0));
-    }
-    let _ = team_id;
-    map
-}
-
-/// A másik oldal támadó értéke ugyanabból a mérkőzésből (kanonikus map).
-fn map_opp(
-    row: &StatsMatchRow,
-    side: Side,
-    team_stats: &HashMap<(Uuid, String, String), f64>,
-    key: &'static str,
-) -> Option<f64> {
-    let opp_side = match side {
-        Side::Home => Side::Away,
-        Side::Away => Side::Home,
-    };
-    let map = build_raw_side(row, opp_side, team_stats);
-    map.get(key).copied()
-}
-
-/// A másik oldal nyers (ellentét nélküli) mutatói; a rekurzió elkerülésére
-/// külön épül a build_side_map ellenfél-kitöltése nélkül.
-fn build_raw_side(
-    row: &StatsMatchRow,
-    side: Side,
-    team_stats: &HashMap<(Uuid, String, String), f64>,
-) -> SideMap {
-    let mut map: SideMap = HashMap::new();
-    let prefix = match side {
-        Side::Home => "home",
-        Side::Away => "away",
-    };
-    for ((match_id, stat_side, stat_key), value) in team_stats {
-        if *match_id != row.match_id || stat_side != prefix {
-            continue;
-        }
-        if let Some((key, scale)) = canonical_stat(stat_key) {
-            map.entry(key).or_insert_with(|| value * scale);
-        }
-    }
-    let (shots, sot, corners, yellow, red, fouls, xg) = match side {
-        Side::Home => (
-            row.home_shots,
-            row.home_shots_on_target,
-            row.home_corners,
-            row.home_yellow,
-            row.home_red,
-            row.home_fouls,
-            row.home_xg,
-        ),
-        Side::Away => (
-            row.away_shots,
-            row.away_shots_on_target,
-            row.away_corners,
-            row.away_yellow,
-            row.away_red,
-            row.away_fouls,
-            row.away_xg,
-        ),
-    };
-    put_int(&mut map, "shots_for", shots);
-    put_int(&mut map, "shots_on_target_for", sot);
-    put_int(&mut map, "corners_for", corners);
-    put_int(&mut map, "yellow_for", yellow);
-    put_int(&mut map, "red_for", red);
-    put_int(&mut map, "fouls_for", fouls);
-    put_opt(&mut map, "xg_for", xg);
+    map.retain(|_, v| v.is_finite());
     map
 }
 
@@ -700,6 +719,84 @@ pub async fn fetch_team_metrics(
         team_stats.insert((match_id, side, stat_key), value);
     }
 
+    // Kapus-metrikák a játékos-statisztikából (FotMob aug-nov: Saves,
+    // Goals prevented). A Dec ESPN player stat sorai minden játékosra
+    // ismétlik a csapat-értéket, ezért azokat nem összegezzük.
+    let keeper_rows = sqlx::query_as::<_, KeeperAggRow>(
+        "SELECT p.match_id, p.side,
+                sum(p.value) FILTER (WHERE p.stat_key = 'Saves')::float8 AS saves,
+                sum(p.value) FILTER (WHERE p.stat_key = 'Goals prevented')::float8 AS goals_prevented
+           FROM fact.match_player_stats p
+           JOIN core.match m ON m.id = p.match_id
+          WHERE m.competition_id = $1 AND m.season_id = $2
+            AND m.status IN ('finished', 'awarded')
+            AND p.stat_key IN ('Saves', 'Goals prevented')
+          GROUP BY p.match_id, p.side",
+    )
+    .bind(competition_id)
+    .bind(season_id)
+    .fetch_all(pool)
+    .await
+    .context("kapus player-statisztika lekérése")?;
+
+    let shot_xg_rows = sqlx::query_as::<_, XgAggRow>(
+        "SELECT s.match_id, s.side, sum(s.xg)::float8 AS xg
+           FROM fact.match_shots s
+           JOIN core.match m ON m.id = s.match_id
+          WHERE m.competition_id = $1 AND m.season_id = $2
+            AND m.status IN ('finished', 'awarded')
+            AND s.xg IS NOT NULL
+          GROUP BY s.match_id, s.side",
+    )
+    .bind(competition_id)
+    .bind(season_id)
+    .fetch_all(pool)
+    .await
+    .context("shotmap xG lekérése")?;
+
+    let player_xg_rows = sqlx::query_as::<_, XgAggRow>(
+        "SELECT p.match_id, p.side,
+                COALESCE(
+                    sum(p.value) FILTER (WHERE p.stat_key = 'Expected goals (xG)'),
+                    sum(p.value) FILTER (WHERE p.stat_key = 'xG Non-penalty')
+                )::float8 AS xg
+           FROM fact.match_player_stats p
+           JOIN core.match m ON m.id = p.match_id
+          WHERE m.competition_id = $1 AND m.season_id = $2
+            AND m.status IN ('finished', 'awarded')
+            AND p.stat_key IN ('Expected goals (xG)', 'xG Non-penalty')
+            AND p.value IS NOT NULL
+          GROUP BY p.match_id, p.side",
+    )
+    .bind(competition_id)
+    .bind(season_id)
+    .fetch_all(pool)
+    .await
+    .context("játékos xG lekérése")?;
+
+    let mut side_extras: HashMap<(Uuid, String), MatchSideExtras> = HashMap::new();
+    for row in keeper_rows {
+        let entry = side_extras.entry((row.match_id, row.side)).or_default();
+        entry.saves = row.saves;
+        entry.goals_prevented = row.goals_prevented;
+    }
+    for row in shot_xg_rows {
+        if let Some(xg) = row.xg {
+            side_extras
+                .entry((row.match_id, row.side))
+                .or_default()
+                .shot_xg = Some(xg);
+        }
+    }
+    for row in player_xg_rows {
+        if let Some(xg) = row.xg {
+            side_extras
+                .entry((row.match_id, row.side))
+                .or_default()
+                .player_xg = Some(xg);
+        }
+    }
+
     let mut team_acc: HashMap<&'static str, (f64, i64)> = HashMap::new();
     let mut league_acc: HashMap<&'static str, (f64, i64)> = HashMap::new();
     let mut matches_played = 0i64;
@@ -709,8 +806,8 @@ pub async fn fetch_team_metrics(
 
     let mut appearances: Vec<(SideMap, Option<(i16, i16)>)> = Vec::new();
     for row in &rows {
-        let home = build_side_map(row, Side::Home, &team_stats);
-        let away = build_side_map(row, Side::Away, &team_stats);
+        let home = build_side_map(row, Side::Home, &team_stats, &side_extras);
+        let away = build_side_map(row, Side::Away, &team_stats, &side_extras);
         let is_team = row.home_team_id == team_id || row.away_team_id == team_id;
         if is_team {
             matches_played += 1;
@@ -993,7 +1090,7 @@ pub async fn fetch_team_metrics(
         team_id, team_name, competition_id, competition_name, season_id, season_label,
         matches_played, stats_matches, xg_matches, team_stats_matches,
         metrics, strengths, weaknesses, correlations,
-        note: "A statisztikák a research team_statistics (birtoklás, passzok, védelem, kapus) és a kanonikus match_stats adataiból számoltak; ahol a forrás nem adott adatot, ott a metrika kimarad.".into(),
+        note: "A statisztikák a research team_statistics (birtoklás, passzok, védelem, kapus), a kanonikus match_stats, valamint hiány esetén a shotmap/játékos-statisztika xG és kapus (Saves, Goals prevented) adataiból számoltak; ahol a forrás nem adott adatot, ott a metrika kimarad.".into(),
     }))
 }
 

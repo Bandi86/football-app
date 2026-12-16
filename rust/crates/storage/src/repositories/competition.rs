@@ -104,8 +104,8 @@ pub async fn fetch_competition_detail(
              JOIN core.season s ON s.id = m.season_id
              LEFT JOIN core.match_result r ON r.match_id = m.id
              WHERE m.competition_id = $1
-               AND (m.kickoff_at AT TIME ZONE $3)::date
-                     BETWEEN $2 - ($4::int) AND $2 + ($4::int)
+               AND m.kickoff_at >= ((($2::date - ($4::int))::timestamp) AT TIME ZONE $3)
+               AND m.kickoff_at < (((($2::date + ($4::int)) + 1)::timestamp) AT TIME ZONE $3)
                AND g.state = 'verified_publish'
          )
          SELECT
@@ -181,8 +181,8 @@ pub async fn fetch_competition_teams(
                AND g.publish_date = (m.kickoff_at AT TIME ZONE $3)::date
              LEFT JOIN core.match_result r ON r.match_id = m.id
              WHERE m.competition_id = $1
-               AND (m.kickoff_at AT TIME ZONE $3)::date
-                     BETWEEN $2 - ($4::int) AND $2 + ($4::int)
+               AND m.kickoff_at >= ((($2::date - ($4::int))::timestamp) AT TIME ZONE $3)
+               AND m.kickoff_at < (((($2::date + ($4::int)) + 1)::timestamp) AT TIME ZONE $3)
                AND g.state = 'verified_publish'
                AND COALESCE(r.home_et, r.home_ft) IS NOT NULL
                AND COALESCE(r.away_et, r.away_ft) IS NOT NULL
@@ -395,32 +395,43 @@ pub async fn fetch_competition_players(
              ORDER BY max(m.kickoff_at) DESC
              LIMIT 1
          ), season_matches AS (
-             SELECT m.id FROM core.match m
+             SELECT m.id, m.home_team_id, m.away_team_id
+             FROM core.match m
              JOIN current_season s ON s.season_id = m.season_id
              WHERE m.competition_id = $1 AND m.status IN ('finished', 'awarded')
-         ), per_player AS (
+         ), player_stats AS (
              SELECT mps.player_entity_id,
-                    COALESCE(sum(mps.value) FILTER (WHERE mps.stat_key = 'Goals'), 0)::bigint AS goals,
-                    COALESCE(sum(mps.value) FILTER (WHERE mps.stat_key = 'Assists'), 0)::bigint AS assists,
-                    COALESCE(sum(mps.value) FILTER (WHERE mps.stat_key = 'Minutes played'), 0)::bigint AS minutes,
-                    round(avg(mps.value) FILTER (WHERE mps.stat_key = 'FotMob rating')::numeric, 2)::float8 AS rating
+                    CASE WHEN mps.side = 'home' THEN sm.home_team_id
+                         ELSE sm.away_team_id END AS team_id,
+                    mps.match_id, mps.stat_key, mps.value
              FROM fact.match_player_stats mps
              JOIN season_matches sm ON sm.id = mps.match_id
              WHERE mps.player_entity_id IS NOT NULL
-             GROUP BY mps.player_entity_id
+               AND mps.stat_key IN ('Goals', 'Assists', 'Minutes played', 'FotMob rating')
+         ), per_player AS (
+             SELECT player_entity_id,
+                    COALESCE(sum(value) FILTER (WHERE stat_key = 'Goals'), 0)::bigint AS goals,
+                    COALESCE(sum(value) FILTER (WHERE stat_key = 'Assists'), 0)::bigint AS assists,
+                    COALESCE(sum(value) FILTER (WHERE stat_key = 'Minutes played'), 0)::bigint AS minutes,
+                    round(avg(value) FILTER (WHERE stat_key = 'FotMob rating')::numeric, 2)::float8 AS rating
+             FROM player_stats
+             GROUP BY player_entity_id
+         ), player_team AS (
+             SELECT DISTINCT ON (c.player_entity_id) c.player_entity_id, c.team_id
+             FROM (
+                 SELECT player_entity_id, team_id, count(DISTINCT match_id) AS matches
+                 FROM player_stats
+                 GROUP BY player_entity_id, team_id
+             ) c
+             ORDER BY c.player_entity_id, c.matches DESC, c.team_id
          ), with_team AS (
-             SELECT p.*, (
-                 SELECT tm.name FROM core.match m
-                 JOIN core.team tm ON tm.id IN (m.home_team_id, m.away_team_id)
-                 JOIN fact.match_player_stats mps ON mps.match_id = m.id
-                 JOIN season_matches sm ON sm.id = m.id
-                 WHERE mps.player_entity_id = p.player_entity_id
-                 GROUP BY tm.name ORDER BY count(*) DESC LIMIT 1
-             ) AS team_name
+             SELECT p.*, tm.name AS team_name
              FROM per_player p
+             LEFT JOIN player_team pt ON pt.player_entity_id = p.player_entity_id
+             LEFT JOIN core.team tm ON tm.id = pt.team_id
              WHERE p.goals > 0 OR p.assists > 0 OR p.minutes > 0
          )
-         SELECT row_number() OVER (ORDER BY goals DESC, assists DESC, rating DESC NULLS LAST, e.canonical_name)::bigint AS rank,
+         SELECT row_number() OVER (ORDER BY w.goals DESC, w.assists DESC, w.rating DESC NULLS LAST, e.canonical_name)::bigint AS rank,
                 w.player_entity_id AS player_id, e.canonical_name AS name, w.team_name,
                 w.goals, w.assists, w.minutes, w.rating
          FROM with_team w

@@ -492,3 +492,47 @@ közben 18 duplikátum archiválva) (a C7 duplikátum-köteg 554 sorral csökken
 - Következő döntési pont: 2026-01..07 research doksik identity-kötése (külön döntés),
   2026-12-16-i hiányos team_statistics pótlása és a player stats Goals prevented/saves
   aggregálása a kapus metrikákba.
+
+
+## 15. Research adatpótlás, advanced metrikák és teljesítmény-kör (2026-12-16 este)
+
+- [x] 2026-01..07 research doksik kötése: új footballctl research-match-link
+      (exact kickoff+csapatnév, vagy azonos helyi nap + date_only placeholder);
+      fuzzy nélkül, dry-run + auditált apply. Eredmény: 3 489 link (2 199 exact +
+      1 290 date_only), 0 ütközés, 6 791 nincs pár. Integrációs teszt 2/2 zöld.
+- [x] team-stats-import backfill 2026-01..07: 3 489 meccs / 195 360 sor.
+      A fact.match_team_stats összesen 215 058 sor / 3 881 meccs.
+- [x] 2026-12-16 research collect-only frissítés: 10 meccs teljes 23 kulcs/oldal
+      team_statistics (előtte 6 meccs csak 4 kulcs); team-stats-import: 460 sor /
+      10 meccs. 2026-12-16: 10 meccs × 46 sor.
+- [x] Kapus metrikák: játékos Saves + Goals prevented aggregálás (Aug-Nov),
+      új goals_prevented metrika, valós save_pct; Arsenal élő teszt: 37 metrika,
+      saves 2.0 (13), save_pct 81%, goals_prevented 0.17 (9).
+- [x] xG fallback: match_shots xG, majd játékos Expected goals (xG) / xG
+      Non-penalty összeg a team-metrics, meccs-részletező és pre-match xG-hez;
+      a 2026-12-i ESPN xG hiány továbbra is őszintén hiány.
+- [x] Teljesítmény: 0047-0050 migrációk (match csapat/verseny+kickoff indexek,
+      match_player_stats keeper/xG partial indexek, source_entity_ref entity
+      index, ops.integrity_cache tábla); sargable UTC-határok; verseny-játékos,
+      csapatlista és játékos-adatlap lekérdezés átírva; integritás riport
+      szekvenciális + tartós cache (1h TTL, stale-while-revalidate); daemon pool
+      jit=off, force_custom_plan, work_mem=32MB; startup prewarm eltávolítva.
+      Dev/test DB: ALTER DATABASE ... SET jit=off; lemezfelszabadítás
+      (rust/target/debug/incremental + Homebrew cache, ~10 GB szabad hely).
+- [x] Kliens párhuzamos betöltés: DayModel, MatchDetailModel, TeamSheet,
+      CompetitionDetailModel. Mért meleg API-idők: day 0,05-0,20 s, teams
+      0,04-0,15 s, team 0,05-0,33 s, metrics 0,055-0,22 s, competition 0,19-0,22 s,
+      player 0,02-0,15 s, search 0,13 s, ops/status cache-ból 0,013-0,036 s.
+- [x] Teljes Rust kapu: cargo fmt --all --check EXIT 0; cargo clippy --workspace
+      --all-targets -- -D warnings EXIT 0; cargo test --workspace --
+      --test-threads=1 EXIT 0 (143 eredménysor, 948 sikeres teszt, 0 bukás).
+- [x] Swift Core 209 teszt / 35 suite zöld; FootballAppTests 136/136 zöld
+      (a párhuzamos betöltés után újrafuttatva).
+- [x] Daemon és app újraépítve/telepítve/újraindítva; élő ellenőrzés:
+      /v1/health OK, team-stats 200, metrics 200 (37 metrika, kapus mezők),
+      ops/status a cache-ból azonnali.
+- [ ] Manuális UI vizuális ellenőrzés a futó appban (UI-tesztek a TCC/automation
+      hiba miatt külön scripttel futtathatók).
+- Következő döntési pont: a maradék 6 791 2026-01..07 research doksi párosítása
+  (névváltozatok/eltérő időpontok) külön identity döntéssel; a 2026-12-i xG
+  külső forrásának kérdése (FotMob 403 mellett) külön adatforrás döntés.
