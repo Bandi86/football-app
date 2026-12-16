@@ -295,3 +295,52 @@ A (1) önmagában még nem javítja a modellt, de a mérést hitelesíti.
 - Ezután a `generate` notes-ában a `market_brier` továbbra is 1X2 (az a
   biztonsági kapu bemenete), de az `analytics.measurement` mindhárom
   piacra valódi piaci Brier-t tartalmaz.
+
+## 10. 2026-12-16 — MODELLJAVÍTÁS: ellenfél-korrigált (IPF) erőbecslés
+
+A betting-challenge elemzése (DOCS §4y/§4z) megmutatta: a jelenlegi
+`fit_lambdas` erőbecslés minden csapatot a ligaátlagba zsugorít. A mérés:
+a modell 1X2 valószínűségeinek szórása (SD 0.0935) kevesebb mint fele a
+piacénak (0.2276); a logit-meredekség 0.10-0.30 (a kellő 1.0 helyett).
+
+### Gyökér-ok
+A `RateBucket::shrunk` K=4 priorja csak a csapat SAJÁT góljait számolja;
+egy jó csapat erős ellenfelek ellen szerzett góljai ugyanannyit érnek,
+mint gyengék ellen. A védelem a kapott gólokból jön, de az erősség-kapcsolat
+(ellenfél erőssége) hiányzik.
+
+### Megoldás
+`OpponentAdjustedModel` (fit.rs): iteratív arányos illesztés (IPF).
+  várható_home = base_home * atk_home[h] * def_away[a]
+  várható_away = base_away * atk_away[a] * def_home[h]
+A felváltva javított erősségek a megfigyelt gólokhoz illeszkednek (8 kör,
+k=8 prior). A drága rész cutoffonként EGYSZER (a meccsenkénti újraszámolás
+10+ perc volt 579 meccsnél, most 5 s/nap).
+
+### Mérés (naponkénti as-of fit, ugyanaz a minta)
+15 nap (2026-12-01..15), 3474 meccs, 3 kimenet:
+  EB (K=4)        1X2 Brier 0.2139
+  IPF (k=8)       1X2 Brier 0.2080   (-0.0059)
+  IPF + temp      1X2 Brier 0.2076
+  piac fair       1X2 Brier 0.1927
+
+November (2026-11-22..30, n=563, hivatalos mérés):
+  IPF+temp 0.2079  vs  piac 0.1993  (különbség -0.0144, CI [-0.0199, -0.0089])
+
+Kísérletek amik NEM segítettek:
+- xG a gólok helyett: 0.2044 -> 0.2041 (0.0003); a dec 0 xG miatt elvetve.
+- half-life 90/180/270 és k=4/8/16: 0.2044-0.2057 (érzéketlen, marad a 180/8).
+- a régi EB + temp: 0.2139 (az IPF nélkül a kalibráció sem segít).
+
+### Beépítés
+- `prediction-fit --opp` (új) — most `--no-opp` a kikapcsoló, az IPF az
+  ALAPÉRTELMEZETT (a napi 08:45-ös cron `--fit-rho --calibrate` hívása így
+  automatikusan az új modellverziót írja: `...-temp-opp-rho`).
+- Kapuk: football-prediction 32/32, clippy -D warnings, fmt OK.
+- deploy: footballctl -> agent/bin (backup footballctl.kitti-pre-opp-20261216).
+
+### Hátra
+A modell még mindig a piac ALATT van (0.2080 vs 0.1927). A következő
+lépés: a gólmodell valószínűségi felülvizsgálata (a Brier-gap nagy része
+a kalibrációé), vagy olyan bemenet, ami a piacon kivulrol jon (sérülés,
+forma) — az xG-ből mérhetően nem jon many extra.
