@@ -1,6 +1,6 @@
 //! Offline csapat-statisztika visszatoltes: a research `team_statistics`
 //! teljes numerikus blokkja a `fact.match_team_stats` key/value taraba
-//! (birtoklas, passzok, vedesek, kapus mutatok, lapok, tizlik). Alapbol
+//! (birtoklas, passzok, vedesek, kapus mutatok, lapok, tizlik) ESPN és FotMob formátumból. Alapbol
 //! dry-run; apply-val auditált, forrasonkenti teljes csere. A meccs
 //! kizarolag a stabil research source-ref uton kotodik, nincs nev-talalgatas.
 
@@ -72,7 +72,7 @@ pub async fn run(
                 p.extension().and_then(|e| e.to_str()) == Some("json")
                     && p.file_name()
                         .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.contains("_espn"))
+                        .is_some_and(|n| n.contains("_espn") || n.contains("_fm"))
             })
             .collect();
         files.sort();

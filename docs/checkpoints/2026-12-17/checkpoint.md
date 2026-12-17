@@ -36,8 +36,15 @@
   javítható.
 - [ ] P1-7 hiányzó fixture-ök (LaLiga 2 25, Primera Fed 53, League One 1):
   forrásadat-hiány.
-- [ ] P2-10 Aug–Nov20 team statistics és P2-11 logóhiány: helyi forrásból nem
-  pótolható.
+- [x] P2-10 kiegészítés: a teljes 2026-08..12 raw detail készletből 14 319
+  meccs / 753 883 team_statistics sor backfilltelve; a team_stats_import most
+  a FotMob `_fm` fájlokat is olvassa (integrációs teszt zöld).
+- [x] P2-11 kiegészítés: 4 286 csapat- és 9 versenylogó importálva a v1
+  assets-manifestekből; 2026/27 logó nélküli csapatok 4 641 → 3 919.
+- [x] P1-6 backfill próba: 2026-12-13 hálózati backfill lefutott, a 82 stale
+  meccs változatlan; a források ezekre nem szolgáltatnak eredményt.
+- [ ] P1-6 211 stale scheduled, P1-7 hiányzó fixture-ök és a Primera
+  Federación team_statistics továbbra is forrásadat-hiány.
 
 ## 3. Ellenőrzés
 
@@ -46,7 +53,9 @@
 - `/v1/health`, `/v1/day/2026-12-17`, `/v1/ops/status`: 200; ops verdict OK.
 - `cargo fmt --all --check`: OK.
 - `cargo test -p football-ingest --lib`: 91 passed / 0 failed.
+- `cargo test -p footballctl --test team_stats_import`: 1 passed / 0 failed.
 - `cargo clippy -p football-ingest --all-targets -- -D warnings`: OK.
+- `cargo clippy -p footballctl --all-targets -- -D warnings`: OK.
 - Teljes workspace kapu: külső, párhuzamosan módosított
   `crates/api/tests/issues_contract.rs` miatt piros; nem a mi szeletünk.
 

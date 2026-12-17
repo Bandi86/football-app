@@ -167,3 +167,44 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
 - Primera B [CL] hold: meglévő `rollback-2026-12-16-primera-b-cl-third-division-hold.sql`
 - CLI merge/dedupe műveletek: `ops.entity_merge_archive`, `ops.dedupe_archive`
   payload + audit események.
+
+
+## 13. Kiegészítés — teljes team_statistics backfill a nyers objektumtárból (2026-12-17)
+
+- Kiderült, hogy a `raw.capture` + agent objektumtár a 2026-08-01..12-17
+  időszak research detail fájljait is tartalmazza (nem csak 2026-11-21-től):
+  9 074 `_espn` és 28 992 `_fm` egyedi detail JSON.
+- **Kódjavítás:** a `team_stats_import` eddig csak `_espn` fájlokat olvasott;
+  mostantól a `_fm` (FotMob team_statistics) fájlokat is feldolgozza. Az
+  integrációs teszt (`team_stats_import_dry_run_apply_and_idempotent`) FotMob
+  formátumra frissítve, 8 stat sort vár.
+- Backfill: 2026-08-01..2026-12-17, **38 066 fájl / 14 319 meccs / 753 883
+  stat sor** írva. A `fact.match_team_stats` összesen **17 520 meccs /
+  933 719 sor**.
+- 2026/27 top ligák team_statistics lefedettsége: Premier League 100%,
+  Bundesliga 100%, Primeira Liga 100%, Championship 100%, LaLiga 2 99,5%,
+  La Liga 99,4%, Serie A 99,3%, League One 99,1%, Eredivisie 97,2%,
+  Ligue 1 96,8%. A Primera Federación továbbra is 0% (a forrásban nincs
+  team_statistics ehhez a ligához).
+
+## 14. Kiegészítés — logóimport a v1 assets-manifestekből (2026-12-17)
+
+- Új script: `scripts/import-v1-manifest-logos.py`: a v1
+  `assets-manifest/manifest.json`, `megapack-tcm26.json` és
+  `league-logos.json` alapján, ékezet/zajszó-foldolt **pontos** névvel és
+  korosztály-egyezéssel importál; ország nélkül csak akkor, ha a név a v2-ben
+  egyetlen aktív csapathoz tartozik.
+- Eredmény: **4 286 csapatlogó + 9 versenylogó**; team-logo assetek 8 000 →
+  **12 286**, versenylogó 163 → **172**. A 2026/27-es meccses, logó nélküli
+  csapatok száma 4 641 → **3 919**.
+- A fájlok tartalom-címzett útvonalra kerültek; egy minta asset
+  `/v1/asset/...` HTTP 200-at adott és érvényes WebP volt.
+- Visszaállás: `scripts/archive/2026-12/rollback-2026-12-17-logo-import.sql`.
+
+## 15. Kiegészítés — hálózati backfill próba (2026-12-13)
+
+- `scripts/backfill-day.sh --fetch 2026-12-13` lefutott (129 meccs,
+  0 hiba, 106/129 odds), aznap a lejárt scheduled eredmény nélküli meccsek
+  száma változatlan maradt (82). Megerősítette, hogy a 211 stale scheduled
+  alsóbb ligás/v1-import meccs eredménye nincs a research forrásokban sem;
+  további hálózati backfill nem hozott javulást.

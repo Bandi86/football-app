@@ -41,7 +41,7 @@ async fn team_stats_import_dry_run_apply_and_idempotent() {
     sqlx::query(
         "INSERT INTO identity.source_entity_ref
          (id, source_id, entity_kind, source_entity_id, entity_id, method)
-         VALUES ($1,$2,'match','espn:999',$3,'fixture_seed')",
+         VALUES ($1,$2,'match','fm:999',$3,'fixture_seed')",
     )
     .bind(Uuid::now_v7())
     .bind(research_id)
@@ -54,23 +54,18 @@ async fn team_stats_import_dry_run_apply_and_idempotent() {
     let day_dir = api_dir.join("matches/2026/12/10");
     std::fs::create_dir_all(&day_dir).expect("day dir");
     let doc = serde_json::json!({
-        "id": "espn:999",
+        "id": "fm:999",
         "meta": {"generated_at": "2026-12-11T06:37:52Z"},
-        "team_statistics": {
-            "home": [
-                {"name": "possessionPct", "label": "Possession", "value": "67.8"},
-                {"name": "totalPasses", "label": "Passes", "value": "458"},
-                {"name": "passPct", "label": "Pass Completion %", "value": "0.9"},
-                {"name": "weird", "label": "Weird", "value": "11/20"}
-            ],
-            "away": [
-                {"name": "possessionPct", "label": "Possession", "value": "32.2"},
-                {"name": "saves", "label": "Saves", "value": "4"}
-            ]
-        }
+        "team_statistics": {"groups": [{"title": "Stats", "items": [
+            {"key": "ball_possession", "title": "Ball possession", "home": "67.8%", "away": "32.2%"},
+            {"key": "total_passes", "title": "Passes", "home": 458, "away": 281},
+            {"key": "pass_pct", "title": "Pass accuracy", "home": "0.9", "away": "0.8"},
+            {"key": "saves", "title": "Saves", "home": 4, "away": 2},
+            {"key": "weird", "title": "Weird", "home": "11/20", "away": "4/9"}
+        ]}]}
     });
     std::fs::write(
-        day_dir.join("2026-12-10_test-vs-test_espn999.json"),
+        day_dir.join("2026-12-10_test-vs-test_fm999.json"),
         serde_json::to_vec(&doc).unwrap(),
     )
     .expect("doc write");
@@ -87,7 +82,7 @@ async fn team_stats_import_dry_run_apply_and_idempotent() {
     );
     assert!(dry_ok, "{dry_out}");
     assert!(dry_out.contains("dry-run"), "{dry_out}");
-    assert!(dry_out.contains("5 stat sor"), "{dry_out}");
+    assert!(dry_out.contains("8 stat sor"), "{dry_out}");
     let count_dry: i64 = sqlx::query_scalar("SELECT count(*) FROM fact.match_team_stats")
         .fetch_one(&pool)
         .await
@@ -107,7 +102,7 @@ async fn team_stats_import_dry_run_apply_and_idempotent() {
     );
     assert!(apply_ok, "{apply_out}");
     assert!(
-        apply_out.contains("5 stat sor / 1 írt meccs"),
+        apply_out.contains("8 stat sor / 1 írt meccs"),
         "{apply_out}"
     );
 
@@ -120,9 +115,11 @@ async fn team_stats_import_dry_run_apply_and_idempotent() {
     .fetch_all(&pool)
     .await
     .unwrap();
-    assert_eq!(rows.len(), 5);
-    assert!(rows.contains(&("home".into(), "possessionPct".into(), "67.8".into())));
-    assert!(rows.contains(&("away".into(), "saves".into(), "4".into())));
+    assert_eq!(rows.len(), 8);
+    assert!(rows.contains(&("home".into(), "ball_possession".into(), "67.8".into())));
+    assert!(rows.contains(&("away".into(), "saves".into(), "2".into())));
+    assert!(rows.contains(&("home".into(), "total_passes".into(), "458".into())));
+    assert!(rows.contains(&("away".into(), "total_passes".into(), "281".into())));
     assert!(
         !rows.iter().any(|r| r.1 == "weird"),
         "nem numerikus kimarad"
@@ -157,7 +154,7 @@ async fn team_stats_import_dry_run_apply_and_idempotent() {
     .fetch_one(&pool)
     .await
     .unwrap();
-    assert_eq!(count_again, 5, "idempotens: nincs duplikált sor");
+    assert_eq!(count_again, 8, "idempotens: nincs duplikált sor");
 
     let _ = std::fs::remove_dir_all(&api_dir);
 }
