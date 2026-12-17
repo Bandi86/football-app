@@ -474,12 +474,11 @@ impl ResearchAdapter {
             // és a név-alapú ref az elsőként látott ország versenyére ragadtatta
             // a többi ország azonos nevű versenyét (S89 adatkorrupció).
             let competition_ref = format!("{comp_name}|{country_code}");
-            let (gender, age_group, branch) = team_context(&comp_name);
-
             for (key, team) in [(&home_key, &m.teams.home), (&away_key, &m.teams.away)] {
                 if !seen_teams.insert(key.clone()) {
                     continue;
                 }
+                let (gender, age_group, branch) = team_context_with_name(&comp_name, &team.name);
                 observations.push(Observation {
                     entity_kind: "team".into(),
                     aspect: "team_identity".into(),
@@ -1079,6 +1078,54 @@ fn competition_alias(raw_country: &str, folded_name: &str) -> Option<(&'static s
         .map(|(_, _, canonical, canonical_country)| (*canonical, *canonical_country))
 }
 
+pub(crate) fn name_has_women_marker(name: &str) -> bool {
+    let lower = name.to_lowercase();
+    let marked = [
+        "(w)",
+        "(női)",
+        "női",
+        " women",
+        "women's",
+        "wfc",
+        "femin",
+        "femenil",
+        "femenina",
+        "femenino",
+        "femminile",
+        "frauen",
+        "vrouwen",
+        "damen",
+        "damer",
+        "kvinde",
+        "kvinne",
+        "ladies",
+        "girls",
+    ]
+    .iter()
+    .any(|marker| lower.contains(marker));
+    marked || lower.ends_with(" w")
+}
+
+fn team_context_with_name(
+    competition_name: &str,
+    team_name: &str,
+) -> (&'static str, &'static str, &'static str) {
+    let base = team_context(competition_name);
+    if base.0 == "female" || name_has_women_marker(team_name) {
+        return ("female", "senior", "women");
+    }
+    if base.1 == "youth" {
+        return base;
+    }
+    let lower = team_name.to_lowercase();
+    for group in ["u19", "u21", "u20", "u18", "u17", "u16", "u15"] {
+        if lower.contains(group) {
+            return ("male", "youth", "youth");
+        }
+    }
+    base
+}
+
 fn team_context(competition_name: &str) -> (&'static str, &'static str, &'static str) {
     let lower = competition_name.to_lowercase();
     let women = [
@@ -1092,6 +1139,8 @@ fn team_context(competition_name: &str) -> (&'static str, &'static str, &'static
         "femenine",
         "femenina",
         "femenino",
+        "femenil",
+        "feminin",
         "femminile",
         "dames",
         "kvinde",
@@ -1368,6 +1417,28 @@ mod tests {
         // A forrás U18 tokenje a kanonikus `youth` age_group-ra képeződik.
         assert_eq!(team_context("Premier League U18").1, "youth");
         assert_eq!(team_context("Premier League").2, "senior");
+    }
+
+    #[test]
+    fn team_name_markers_and_femenil_override_default_male_context() {
+        assert_eq!(team_context("Liga MX Femenil").0, "female");
+        assert_eq!(
+            team_context_with_name("Coupe de France", "Arsenal W").0,
+            "female"
+        );
+        assert_eq!(
+            team_context_with_name("Coupe de France", "Paris FC (W)").2,
+            "women"
+        );
+        assert_eq!(
+            team_context_with_name("Elitedivisionen", "Fortuna Hjørring (W)").0,
+            "female"
+        );
+        assert_eq!(team_context_with_name("Ligue 1", "Lens").0, "male");
+        assert_eq!(
+            team_context_with_name("Premier League U18", "Arsenal U18").1,
+            "youth"
+        );
     }
 
     /// R1.1: a stabil esemény-ID-k eljutnak a match_events payloadba is, hogy

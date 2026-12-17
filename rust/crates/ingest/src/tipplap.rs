@@ -1075,6 +1075,7 @@ fn team_identity_payload(
     country_code: &str,
     women: bool,
 ) -> serde_json::Value {
+    let women = women || crate::research::name_has_women_marker(name);
     let (gender, branch) = if women {
         ("female", "women")
     } else {
