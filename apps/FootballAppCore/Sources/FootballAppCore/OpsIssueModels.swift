@@ -126,6 +126,10 @@ public struct IssueRowDTO: Decodable, Equatable, Sendable, Identifiable {
     public let lastSeenAt: Date
     public let resolvedAt: Date?
     public let source: String
+    /// Emberi tárgy-név: meccsnél hazai–vendég · verseny · kezdés · státusz.
+    public let subjectLabel: String?
+    /// A jel nyers részlete (allowlistelt, emberi megjelenítéshez).
+    public let detail: JSONValue?
 
     enum CodingKeys: String, CodingKey {
         case id
@@ -136,6 +140,25 @@ public struct IssueRowDTO: Decodable, Equatable, Sendable, Identifiable {
         case lastSeenAt = "last_seen_at"
         case resolvedAt = "resolved_at"
         case source
+        case subjectLabel = "subject_label"
+        case detail
+    }
+}
+
+public struct FacetCountDTO: Decodable, Equatable, Sendable {
+    public let key: String
+    public let count: Int
+}
+
+public struct IssueFacetsDTO: Decodable, Equatable, Sendable {
+    public let byCode: [FacetCountDTO]
+    public let bySeverity: [FacetCountDTO]
+    public let bySource: [FacetCountDTO]
+
+    enum CodingKeys: String, CodingKey {
+        case byCode = "by_code"
+        case bySeverity = "by_severity"
+        case bySource = "by_source"
     }
 }
 
@@ -144,11 +167,35 @@ public struct IssuesResponseDTO: Decodable, Equatable, Sendable {
     public let count: Int
     /// A szűrésnek megfelelő összes találat a lapméret előtt (ha a backend küldi).
     public let total: Int?
+    public let nextCursor: String?
+    public let hasMore: Bool?
+    public let asOf: Date?
+    public let facets: IssueFacetsDTO?
 
-    public init(issues: [IssueRowDTO], count: Int, total: Int? = nil) {
+    public init(
+        issues: [IssueRowDTO],
+        count: Int,
+        total: Int? = nil,
+        nextCursor: String? = nil,
+        hasMore: Bool? = nil,
+        asOf: Date? = nil,
+        facets: IssueFacetsDTO? = nil
+    ) {
         self.issues = issues
         self.count = count
         self.total = total
+        self.nextCursor = nextCursor
+        self.hasMore = hasMore
+        self.asOf = asOf
+        self.facets = facets
+    }
+
+    enum CodingKeys: String, CodingKey {
+        case issues, count, total
+        case nextCursor = "next_cursor"
+        case hasMore = "has_more"
+        case asOf = "as_of"
+        case facets
     }
 }
 
@@ -162,6 +209,15 @@ public struct IssuesQueryDTO: Equatable, Sendable {
     /// Lapméret; az alapértelmezés 500, hogy a nagy ops-lista ne kérjen le mindent.
     public var limit: Int?
     public var offset: Int?
+    /// Szöveges keresés csapat/verseny/kód szerint.
+    public var q: String?
+    /// recent | oldest | severity (nil = a backend alapértelmezése: recent).
+    public var sort: String?
+    /// match | team | competition.
+    public var subjectKind: String?
+    public var competitionId: UUID?
+    /// Előző oldal next_cursor értéke (keyset lapozás).
+    public var cursor: String?
 
     public init(
         scope: String = "all",
@@ -170,7 +226,12 @@ public struct IssuesQueryDTO: Equatable, Sendable {
         severity: String? = nil,
         openOnly: Bool = false,
         limit: Int? = 500,
-        offset: Int? = nil
+        offset: Int? = nil,
+        q: String? = nil,
+        sort: String? = nil,
+        subjectKind: String? = nil,
+        competitionId: UUID? = nil,
+        cursor: String? = nil
     ) {
         self.scope = scope
         self.date = date
@@ -179,6 +240,11 @@ public struct IssuesQueryDTO: Equatable, Sendable {
         self.openOnly = openOnly
         self.limit = limit
         self.offset = offset
+        self.q = q
+        self.sort = sort
+        self.subjectKind = subjectKind
+        self.competitionId = competitionId
+        self.cursor = cursor
     }
 }
 

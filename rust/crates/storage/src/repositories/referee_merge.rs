@@ -450,6 +450,7 @@ pub async fn merge_referee(
     .await?;
 
     tx.commit().await.context("tranzakció commit")?;
+    let _ = crate::repositories::integrity::mark_integrity_cache_stale(pool).await;
 
     Ok(RefereeMergeOutcome::Merged(RefereeMergeReport {
         matches_moved,

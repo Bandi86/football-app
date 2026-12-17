@@ -498,6 +498,7 @@ pub async fn merge_competition(
     .await?;
 
     tx.commit().await.context("merge tranzakció commitja")?;
+    let _ = crate::repositories::integrity::mark_integrity_cache_stale(pool).await;
 
     Ok(CompetitionMergeOutcome::Merged(Box::new(
         CompetitionMergeReport {

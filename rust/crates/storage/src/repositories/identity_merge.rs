@@ -533,6 +533,7 @@ async fn merge_team_impl(
     .await?;
 
     tx.commit().await?;
+    let _ = crate::repositories::integrity::mark_integrity_cache_stale(pool).await;
 
     Ok(TeamMergeReport {
         matches_moved,

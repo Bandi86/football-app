@@ -128,3 +128,58 @@ async fn missing_finished_result_only_counts_statuses_that_require_a_result() {
         "a terminális státuszok nem lejárt scheduled meccsek"
     );
 }
+
+#[tokio::test]
+async fn integrity_cache_reports_stale_after_issue_write() {
+    use football_domain::ops::{IssueCode, IssueSeverity, IssueSource, IssueSubjectKind};
+    use football_storage::repositories::integrity::{
+        INTEGRITY_CACHE_TTL_SECS, cached_integrity, mark_integrity_cache_stale,
+    };
+    use football_storage::repositories::issue::{NewIssue, upsert_seen};
+
+    let pool = test_pool().await;
+    let fresh = cached_integrity(&pool).await.unwrap();
+    assert!(!fresh.stale, "első számítás után friss a cache");
+    assert!(fresh.computed_at.timestamp() > 0);
+
+    // Egy issue-írás érvényteleníti a tartós cache-t; a következő olvasás
+    // elavult jelzést ad, nem örökli a régi verdiktet.
+    upsert_seen(
+        &pool,
+        &NewIssue {
+            subject_kind: IssueSubjectKind::Match,
+            subject_id: Uuid::now_v7(),
+            code: IssueCode::MissingOdds,
+            severity: IssueSeverity::Warning,
+            source: IssueSource::DailyCheck,
+            detail: serde_json::json!({}),
+        },
+    )
+    .await
+    .unwrap();
+    let stale = cached_integrity(&pool).await.unwrap();
+    assert!(stale.stale, "issue-írás után a cache elavult");
+    assert_eq!(stale.computed_at.timestamp(), 0);
+
+    // Explicit invalidálás is epoch-ra állít.
+    sqlx::query("UPDATE ops.integrity_cache SET computed_at = now() WHERE id = 1")
+        .execute(&pool)
+        .await
+        .unwrap();
+    mark_integrity_cache_stale(&pool).await.unwrap();
+    let stored: chrono::DateTime<chrono::Utc> =
+        sqlx::query_scalar("SELECT computed_at FROM ops.integrity_cache WHERE id = 1")
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(stored.timestamp(), 0);
+
+    // A TTL-nél régebbi cache is elavultnak számít.
+    sqlx::query("UPDATE ops.integrity_cache SET computed_at = now() - make_interval(secs => $1) WHERE id = 1")
+        .bind(INTEGRITY_CACHE_TTL_SECS as f64 + 5.0)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let old = cached_integrity(&pool).await.unwrap();
+    assert!(old.stale, "TTL-nél régebbi cache elavult");
+}

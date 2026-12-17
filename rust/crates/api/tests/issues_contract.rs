@@ -3,7 +3,7 @@
 //! DTO-jait beköti (S2) — mezőátnevezés itt bukik először.
 
 use chrono::DateTime;
-use football_api::routes::issues::IssuesResponse;
+use football_api::routes::issues::{FacetCount, IssueFacets, IssuesResponse};
 use football_storage::repositories::issue::IssueRow;
 use serde_json::{Value, json};
 use uuid::Uuid;
@@ -42,11 +42,31 @@ fn issue_row_serialization_matches_the_contract_shape() {
             .with_timezone(&chrono::Utc),
         resolved_at: None,
         source: "daily-check".to_owned(),
+        subject_label: None,
     };
     let response = IssuesResponse {
         issues: vec![row],
         count: 1,
         total: 1,
+        next_cursor: None,
+        has_more: false,
+        as_of: DateTime::parse_from_rfc3339("2026-11-26T10:00:00Z")
+            .unwrap()
+            .with_timezone(&chrono::Utc),
+        facets: IssueFacets {
+            by_code: vec![FacetCount {
+                key: "missing_odds".to_owned(),
+                count: 1,
+            }],
+            by_severity: vec![FacetCount {
+                key: "warning".to_owned(),
+                count: 1,
+            }],
+            by_source: vec![FacetCount {
+                key: "daily-check".to_owned(),
+                count: 1,
+            }],
+        },
     };
     let fixture: Value = serde_json::from_str(include_str!(
         "../../../../tests/fixtures/contract/issues-response.json"

@@ -40,11 +40,19 @@ final class OpsModel {
         case error(APIError)
     }
 
+    enum SourcesState: Equatable {
+        case idle
+        case loading
+        case loaded(OpsSourcesResponseDTO)
+        case error(APIError)
+    }
+
     var state: State = .idle
     var issuesState: ListState = .idle
     var historyState: HistoryState = .idle
     var summaryState: SummaryState = .idle
     var auditState: AuditState = .idle
+    var sourcesState: SourcesState = .idle
 
     /// Az összefoglaló dátuma `yyyy-MM-dd` kulcsként; változása új lekérést indít.
     /// Az API `/v1/ops/summary?date=` paraméterével azonos formátum.
@@ -57,8 +65,12 @@ final class OpsModel {
         didSet { Task { await loadAudit() } }
     }
 
-    /// A hiánylista szűrője; a változtatás azonnal új lekérést indít.
-    var query = IssuesQueryDTO() {
+    /// Az oldal scope-ja: globális vagy mai nap. Váltáskor minden
+    /// alárendelt erőforrás újra kér (a globális és napi szám nem keveredik).
+    var scope: OpsScope = .global
+
+    /// A hiánylista szűrője; alapértelmezésben csak a nyitott jeleket kéri.
+    var query = IssuesQueryDTO(openOnly: true) {
         didSet { Task { await loadIssues() } }
     }
 
@@ -72,6 +84,7 @@ final class OpsModel {
     private var historyGeneration = 0
     private var summaryGeneration = 0
     private var auditGeneration = 0
+    private var sourcesGeneration = 0
 
     init(
         loader: any RuntimeInfoLoading = RuntimeInfoLoader(),
@@ -122,12 +135,18 @@ final class OpsModel {
     }
 
     /// A következő lap hozzáfűzése a már betöltött hiánylistához.
+    /// Cursor-alapú (keyset) lapozás; régi szerver cursor nélkül offsetre esik vissza.
     func loadMoreIssues() async {
         guard case .loaded(let current) = issuesState else { return }
-        let total = current.total ?? current.count
-        guard current.issues.count < total else { return }
+        let hasMore = current.hasMore ?? ((current.total ?? current.count) > current.issues.count)
+        guard hasMore else { return }
         var nextQuery = query
-        nextQuery.offset = current.issues.count
+        if let cursor = current.nextCursor, !cursor.isEmpty {
+            nextQuery.cursor = cursor
+            nextQuery.offset = nil
+        } else {
+            nextQuery.offset = current.issues.count
+        }
         nextQuery.limit = query.limit ?? 500
         let generationAtStart = issuesGeneration
         do {
@@ -138,7 +157,11 @@ final class OpsModel {
             let merged = IssuesResponseDTO(
                 issues: latest.issues + more.issues,
                 count: latest.issues.count + more.issues.count,
-                total: more.total ?? latest.total
+                total: more.total ?? latest.total,
+                nextCursor: more.nextCursor,
+                hasMore: more.hasMore,
+                asOf: more.asOf ?? latest.asOf,
+                facets: more.facets ?? latest.facets
             )
             issuesState = .loaded(merged)
         } catch is CancellationError {
@@ -233,6 +256,26 @@ final class OpsModel {
         }
     }
 
+    func loadSources() async {
+        sourcesGeneration &+= 1
+        let current = sourcesGeneration
+        if case .loaded = sourcesState {} else { sourcesState = .loading }
+        do {
+            let service = try makeServiceFromRuntime()
+            let response = try await service.sources()
+            guard current == sourcesGeneration else { return }
+            sourcesState = .loaded(response)
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            guard current == sourcesGeneration else { return }
+            sourcesState = .error(error)
+        } catch {
+            guard current == sourcesGeneration else { return }
+            sourcesState = .error(.network)
+        }
+    }
+
     /// Csak ops tokenes művelet; a lista a válasz után frissül.
     func resolveIssue(_ id: UUID) async {
         do {
@@ -241,6 +284,8 @@ final class OpsModel {
             await loadIssues()
             await loadSummary()
             await loadAudit()
+            await loadSources()
+            await load()
         } catch is CancellationError {
             return
         } catch let error as APIError {
@@ -256,15 +301,44 @@ final class OpsModel {
         return response.issues.first { $0.id == id }
     }
 
-    /// 30 mp-enkénti automatikus frissítés, amíg a nézet látható.
+    /// 60 mp-enkénti automatikus frissítés, amíg a nézet látható.
     func refreshLoop() async {
         while !Task.isCancelled {
             await load()
             await loadIssues()
+            await loadSources()
             await loadSummary()
             await loadAudit()
-            try? await Task.sleep(for: .seconds(30))
+            try? await Task.sleep(for: .seconds(60))
         }
+    }
+
+    /// Scope-váltás: a hiánylista és az összefoglaló a kiválasztott scope-ra áll.
+    func setScope(_ newScope: OpsScope) {
+        guard newScope != scope else { return }
+        scope = newScope
+        switch newScope {
+        case .global:
+            var next = query
+            next.scope = "all"
+            next.date = nil
+            query = next
+        case .day:
+            var next = query
+            next.scope = "day"
+            next.date = OpsFormatting.dateKey(Date())
+            query = next
+            summaryDate = OpsFormatting.dateKey(Date())
+        }
+    }
+
+    /// Kézi frissítés: minden erőforrást újratölt.
+    func refreshAll() async {
+        await load()
+        await loadIssues()
+        await loadSources()
+        await loadSummary()
+        await loadAudit()
     }
 
     private func makeServiceFromRuntime() throws -> OpsService {
@@ -279,5 +353,18 @@ final class OpsModel {
             throw APIError.unauthorized
         }
         return HTTPOpsService(baseURL: baseURL, opsToken: opsToken)
+    }
+}
+
+/// Az Üzemeltetés oldal scope-ja.
+enum OpsScope: String, CaseIterable, Equatable {
+    case global
+    case day
+
+    var label: String {
+        switch self {
+        case .global: return "Globális"
+        case .day: return "Mai nap"
+        }
     }
 }

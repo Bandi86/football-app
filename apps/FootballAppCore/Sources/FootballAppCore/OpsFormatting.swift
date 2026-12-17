@@ -70,6 +70,49 @@ public enum OpsFormatting {
         timestampFormatter.string(from: date)
     }
 
+    /// Forrás-egészség: emberi adatméret (KB/MB, magyar tizedesvesszővel).
+    public static func bytes(_ value: Int?) -> String {
+        guard let value else { return "—" }
+        if value < 1024 { return "\(value) B" }
+        if value < 1024 * 1024 {
+            let kb = String(format: "%.1f", Double(value) / 1024).replacingOccurrences(of: ".", with: ",")
+            return "\(kb) KB"
+        }
+        let mb = String(format: "%.1f", Double(value) / (1024 * 1024)).replacingOccurrences(of: ".", with: ",")
+        return "\(mb) MB"
+    }
+
+    /// Forrás-egészség: késleltetés milliszekundumban.
+    public static func latency(_ ms: Int?) -> String {
+        guard let ms else { return "—" }
+        return "\(ms) ms"
+    }
+
+    /// Breaker-állapot magyar címkéje (a nyers enum helyett).
+    public static func breakerLabel(_ state: String) -> String {
+        switch state {
+        case "closed": return "zárva (OK)"
+        case "open": return "nyitva"
+        case "half_open": return "félig nyitva"
+        default: return state.isEmpty ? "ismeretlen" : state
+        }
+    }
+
+    /// Forrás-lefedettség emberi összefoglalója; a nulla értékek nem kerülnek bele.
+    public static func coverageSummary(_ coverage: OpsCoverageCountsDTO) -> String {
+        guard coverage.total > 0 else { return "még nincs lefedettségi adat" }
+        var parts = ["kész \(coverage.done)"]
+        if coverage.noData > 0 { parts.append("nincs adat \(coverage.noData)") }
+        if coverage.failed > 0 { parts.append("hiba \(coverage.failed)") }
+        if coverage.blocked > 0 { parts.append("blokkolva \(coverage.blocked)") }
+        if coverage.quarantined > 0 { parts.append("karantén \(coverage.quarantined)") }
+        if coverage.stale > 0 { parts.append("elavult \(coverage.stale)") }
+        if coverage.pending > 0 { parts.append("függő \(coverage.pending)") }
+        if coverage.fetching > 0 { parts.append("lekérés alatt \(coverage.fetching)") }
+        if coverage.skipped > 0 { parts.append("kihagyva \(coverage.skipped)") }
+        return parts.joined(separator: " · ")
+    }
+
     /// A `/v1/ops/summary?date=` és a DTO `date` mezőjének közös kulcsa.
     /// Az API a napot Europe/Budapest szerint értelmezi, ezért itt sem a gép
     /// időzónája dönt.

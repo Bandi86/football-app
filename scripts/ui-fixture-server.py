@@ -11,6 +11,7 @@ import http.server
 import json
 import sys
 import threading
+import urllib.parse
 from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo
 
@@ -50,6 +51,8 @@ def main() -> int:
     parser.add_argument("--competition-fixture", help="opcionális versenyadatlap JSON")
     parser.add_argument("--ops-status-fixture", help="opcionális üzemeltetési állapot JSON")
     parser.add_argument("--issues-fixture", help="opcionális hiányjel-listája JSON")
+    parser.add_argument("--issues-next-fixture", help="opcionális következő lap JSON (cursor lapozáshoz)")
+    parser.add_argument("--ops-sources-fixture", help="opcionális gazdag forrás-egészség JSON")
     parser.add_argument("--history-fixture", help="opcionális meccs-idővonal JSON")
     parser.add_argument("--notes-fixture", help="opcionális meccsjegyzetek JSON")
     parser.add_argument("--ops-summary-fixture", help="opcionális napi összefoglaló JSON")
@@ -104,6 +107,8 @@ def main() -> int:
     micro_payload = read_fixture(args.match_micro_fixture)
     ops_status_payload = read_fixture(args.ops_status_fixture)
     issues_payload = read_fixture(args.issues_fixture)
+    issues_next_payload = read_fixture(args.issues_next_fixture)
+    ops_sources_payload = read_fixture(args.ops_sources_fixture)
     history_payload = read_fixture(args.history_fixture)
     notes_payload = read_fixture(args.notes_fixture)
     summary_payload = read_fixture(args.ops_summary_fixture)
@@ -127,8 +132,59 @@ def main() -> int:
                 status = 200
             elif path == "/v1/ops/status" and ops_status_payload is not None:
                 body, status = ops_status_payload, 200
+            elif path == "/v1/ops/sources" and ops_sources_payload is not None:
+                body, status = ops_sources_payload, 200
             elif path == "/v1/issues" and issues_payload is not None:
-                body, status = issues_payload, 200
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                if query.get("cursor") and issues_next_payload is not None:
+                    body, status = issues_next_payload, 200
+                elif any(key in query for key in ("q", "code", "severity", "subject_kind")) and issues_payload is not None:
+                    document = json.loads(issues_payload)
+                    items = document.get("issues", [])
+                    q = (query.get("q") or [""])[0].strip().lower()
+                    code = (query.get("code") or [""])[0]
+                    severity = (query.get("severity") or [""])[0]
+                    kind = (query.get("subject_kind") or [""])[0]
+
+                    def matches(item):
+                        if code and item.get("code") != code:
+                            return False
+                        if severity and item.get("severity") != severity:
+                            return False
+                        if kind and item.get("subject_kind") != kind:
+                            return False
+                        if q:
+                            haystack = " ".join([
+                                str(item.get("subject_label") or ""),
+                                str(item.get("code") or ""),
+                            ]).lower()
+                            if q not in haystack:
+                                return False
+                        return True
+
+                    filtered = [item for item in items if matches(item)]
+                    document["issues"] = filtered
+                    document["count"] = len(filtered)
+                    document["total"] = len(filtered)
+                    document["has_more"] = False
+                    document["next_cursor"] = None
+
+                    def facet(key):
+                        counts = {}
+                        for item in filtered:
+                            value = str(item.get(key) or "")
+                            counts[value] = counts.get(value, 0) + 1
+                        return [{"key": k, "count": v} for k, v in sorted(counts.items())]
+
+                    document["facets"] = {
+                        "by_code": facet("code"),
+                        "by_severity": facet("severity"),
+                        "by_source": facet("source"),
+                    }
+                    body = json.dumps(document, ensure_ascii=False).encode("utf-8")
+                    status = 200
+                else:
+                    body, status = issues_payload, 200
             elif path == "/v1/ops/summary" and summary_payload is not None:
                 body, status = summary_payload, 200
             elif path == "/v1/ops/audit" and audit_payload is not None:

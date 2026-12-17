@@ -23,6 +23,9 @@ pub struct IssueRow {
     pub last_seen_at: DateTime<Utc>,
     pub resolved_at: Option<DateTime<Utc>>,
     pub source: String,
+    /// Emberi tárgy-név: meccsnél hazai–vendég · verseny · kezdés · státusz,
+    /// csapatnál/versenynél a név. Orphan tárgy esetén null.
+    pub subject_label: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -32,6 +35,16 @@ pub enum IssueScope {
     All,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum IssueSort {
+    /// Legutóbb látott elöl (alap).
+    Recent,
+    /// Legrégebben látott elöl.
+    Oldest,
+    /// Súlyosság szerint (hard → warning → info), azon belül legutóbbi.
+    Severity,
+}
+
 #[derive(Debug, Clone)]
 pub struct IssueFilter {
     pub scope: IssueScope,
@@ -39,6 +52,11 @@ pub struct IssueFilter {
     pub code: Option<IssueCode>,
     pub severity: Option<IssueSeverity>,
     pub open_only: bool,
+    /// Szöveges keresés a tárgy nevében (csapat, verseny) és a kódban.
+    pub q: Option<String>,
+    pub subject_kind: Option<String>,
+    pub competition_id: Option<Uuid>,
+    pub sort: IssueSort,
 }
 
 impl Default for IssueFilter {
@@ -49,27 +67,52 @@ impl Default for IssueFilter {
             code: None,
             severity: None,
             open_only: false,
+            q: None,
+            subject_kind: None,
+            competition_id: None,
+            sort: IssueSort::Recent,
         }
     }
 }
 
+const SELECT_AND_JOINS: &str = "SELECT i.id, i.subject_kind, i.subject_id, i.code, i.severity, i.detail,
+        i.first_seen_at, i.last_seen_at, i.resolved_at, i.source,
+        CASE
+          WHEN i.subject_kind = 'match' AND m.id IS NOT NULL THEN
+            COALESCE(ht.name, hte.canonical_name, '?')
+              || ' – ' || COALESCE(at.name, ate.canonical_name, '?')
+              || COALESCE(' · ' || c.name, '')
+              || COALESCE(' · ' || to_char(m.kickoff_at AT TIME ZONE 'Europe/Budapest', 'YYYY-MM-DD HH24:MI'), '')
+              || COALESCE(' · ' || m.status, '')
+          WHEN i.subject_kind = 'team' THEN
+            (SELECT COALESCE(t.name, e.canonical_name)
+               FROM core.team t JOIN core.entity e ON e.id = t.entity_id
+              WHERE t.entity_id = i.subject_id LIMIT 1)
+          WHEN i.subject_kind = 'competition' THEN
+            COALESCE(
+              (SELECT c.name FROM core.competition c WHERE c.entity_id = i.subject_id LIMIT 1),
+              (SELECT e.canonical_name FROM core.entity e WHERE e.id = i.subject_id LIMIT 1)
+            )
+          ELSE NULL
+        END AS subject_label
+   FROM ops.issue i
+   LEFT JOIN core.match m ON i.subject_kind = 'match' AND m.id = i.subject_id
+   LEFT JOIN core.team ht ON ht.id = m.home_team_id
+   LEFT JOIN core.entity hte ON hte.id = ht.entity_id
+   LEFT JOIN core.team at ON at.id = m.away_team_id
+   LEFT JOIN core.entity ate ON ate.id = at.entity_id
+   LEFT JOIN core.competition c ON c.id = m.competition_id";
+
 pub async fn list(pool: &PgPool, filter: &IssueFilter) -> Result<Vec<IssueRow>> {
-    let mut query = QueryBuilder::<Postgres>::new(
-        "SELECT i.id, i.subject_kind, i.subject_id, i.code, i.severity, i.detail,
-                i.first_seen_at, i.last_seen_at, i.resolved_at, i.source
-           FROM ops.issue i",
-    );
+    let mut query = QueryBuilder::<Postgres>::new(SELECT_AND_JOINS);
+    query.push(" WHERE true");
     if let IssueScope::Day(date) = &filter.scope {
-        query.push(
-            " JOIN core.match m ON m.id = i.subject_id AND i.subject_kind = 'match'
-               WHERE (m.kickoff_at AT TIME ZONE ",
-        );
+        query.push(" AND i.subject_kind = 'match' AND (m.kickoff_at AT TIME ZONE ");
         query.push_bind(&filter.timezone);
         query.push(")::date = ");
         query.push_bind(date);
-    } else {
-        query.push(" WHERE true");
     }
+    push_common_filters(&mut query, filter);
     if let Some(code) = filter.code {
         query.push(" AND i.code = ").push_bind(code.as_db_str());
     }
@@ -78,17 +121,55 @@ pub async fn list(pool: &PgPool, filter: &IssueFilter) -> Result<Vec<IssueRow>> 
             .push(" AND i.severity = ")
             .push_bind(severity.as_db_str());
     }
+    push_order(&mut query, filter.sort);
+    Ok(query.build_query_as::<IssueRow>().fetch_all(pool).await?)
+}
+
+/// A közös (kód és súlyosság nélküli) szűrők: a facet-számok is ezekre épülnek.
+fn push_common_filters(query: &mut QueryBuilder<'_, Postgres>, filter: &IssueFilter) {
     if filter.open_only {
         query.push(" AND i.resolved_at IS NULL");
     }
-    query.push(" ORDER BY i.last_seen_at DESC, i.id");
-    Ok(query.build_query_as::<IssueRow>().fetch_all(pool).await?)
+    if let Some(kind) = &filter.subject_kind {
+        query.push(" AND i.subject_kind = ").push_bind(kind.clone());
+    }
+    if let Some(competition_id) = filter.competition_id {
+        query
+            .push(" AND i.subject_kind = 'match' AND m.competition_id = ")
+            .push_bind(competition_id);
+    }
+    if let Some(q) = filter.q.as_deref().map(str::trim).filter(|q| !q.is_empty()) {
+        let pattern = format!("%{}%", escape_like(q));
+        query.push(
+            " AND (COALESCE(ht.name,'') || ' ' || COALESCE(hte.canonical_name,'') || ' ' || COALESCE(at.name,'') || ' ' || COALESCE(ate.canonical_name,'') || ' ' || COALESCE(c.name,'') || ' ' || i.code || ' ' || i.severity) ILIKE ",
+        );
+        query.push_bind(pattern);
+        query.push(" ESCAPE '\\'");
+    }
+}
+
+fn escape_like(input: &str) -> String {
+    input
+        .replace('\\', "\\\\")
+        .replace('%', "\\%")
+        .replace('_', "\\_")
+}
+
+fn push_order(query: &mut QueryBuilder<'_, Postgres>, sort: IssueSort) {
+    match sort {
+        IssueSort::Recent => query.push(" ORDER BY i.last_seen_at DESC, i.id DESC"),
+        IssueSort::Oldest => query.push(" ORDER BY i.first_seen_at ASC, i.id ASC"),
+        IssueSort::Severity => query.push(
+            " ORDER BY CASE i.severity WHEN 'hard' THEN 0 WHEN 'warning' THEN 1 WHEN 'info' THEN 2 ELSE 3 END ASC, i.last_seen_at DESC, i.id DESC",
+        ),
+    };
 }
 
 pub async fn get(pool: &PgPool, id: Uuid) -> Result<Option<IssueRow>> {
     Ok(sqlx::query_as::<_, IssueRow>(
         "SELECT id, subject_kind, subject_id, code, severity, detail,
-                first_seen_at, last_seen_at, resolved_at, source
+                first_seen_at, last_seen_at, resolved_at, source,
+                NULL::text AS subject_label
            FROM ops.issue WHERE id = $1",
     )
     .bind(id)
@@ -130,6 +211,7 @@ pub async fn upsert_seen(pool: &PgPool, issue: &NewIssue) -> Result<Uuid> {
     .bind(issue.source.as_db_str())
     .fetch_one(pool)
     .await?;
+    crate::repositories::integrity::mark_integrity_cache_stale(pool).await?;
     Ok(row)
 }
 
@@ -143,6 +225,7 @@ pub async fn resolve(pool: &PgPool, id: Uuid) -> Result<bool> {
     .execute(pool)
     .await?
     .rows_affected();
+    crate::repositories::integrity::mark_integrity_cache_stale(pool).await?;
     Ok(affected > 0)
 }
 

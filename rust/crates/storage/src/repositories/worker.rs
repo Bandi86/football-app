@@ -1188,3 +1188,157 @@ pub async fn upsert_asset(pool: &PgPool, row: &AssetRowInput<'_>) -> Result<Uuid
     .await
     .context("asset upsert")
 }
+
+/// Forrás-egészség (/v1/ops/sources): policy + breaker + utolsó sikerek/hibák
+/// + kvóta + 24 órás blokkolt-kísérletek + coverage állapotok + következő job.
+#[derive(Debug, Clone, sqlx::FromRow)]
+pub struct SourceHealthRow {
+    pub source_slug: String,
+    pub transport: String,
+    pub mode: String,
+    pub enabled: bool,
+    pub daily_budget: i32,
+    pub min_delay_ms: i64,
+    pub jitter_ms: i64,
+    pub attempts_today: i64,
+    pub breaker_state: String,
+    pub breaker_failure_count: i32,
+    pub breaker_opened_at: Option<DateTime<Utc>>,
+    pub breaker_next_probe_at: Option<DateTime<Utc>>,
+    pub last_success_at: Option<DateTime<Utc>>,
+    pub last_success_latency_ms: Option<i64>,
+    pub last_success_byte_size: Option<i64>,
+    pub last_error_at: Option<DateTime<Utc>>,
+    pub last_error_outcome: Option<String>,
+    pub last_error_http_status: Option<i16>,
+    pub last_attempt_at: Option<DateTime<Utc>>,
+    pub last_latency_ms: Option<i64>,
+    pub last_byte_size: Option<i64>,
+    pub quota_blocked_24h: i64,
+    pub breaker_open_24h: i64,
+    pub coverage_total: i64,
+    pub coverage_done: i64,
+    pub coverage_no_data: i64,
+    pub coverage_failed: i64,
+    pub coverage_blocked: i64,
+    pub coverage_quarantined: i64,
+    pub coverage_stale: i64,
+    pub coverage_pending: i64,
+    pub coverage_fetching: i64,
+    pub coverage_skipped: i64,
+    pub latest_quarantined_at: Option<DateTime<Utc>>,
+    pub pending_jobs: i64,
+    pub next_job_at: Option<DateTime<Utc>>,
+}
+
+pub async fn list_source_health(pool: &PgPool, today: NaiveDate) -> Result<Vec<SourceHealthRow>> {
+    sqlx::query_as::<_, SourceHealthRow>(
+        "SELECT
+             p.source_slug,
+             p.transport,
+             p.mode,
+             p.enabled,
+             p.daily_budget,
+             p.min_delay_ms,
+             p.jitter_ms,
+             COALESCE(att.attempts, 0)::bigint AS attempts_today,
+             COALESCE(b.state, 'closed') AS breaker_state,
+             COALESCE(b.failure_count, 0) AS breaker_failure_count,
+             b.opened_at AS breaker_opened_at,
+             b.next_probe_at AS breaker_next_probe_at,
+             ls.attempted_at AS last_success_at,
+             ls.latency_ms AS last_success_latency_ms,
+             ls.byte_size AS last_success_byte_size,
+             le.attempted_at AS last_error_at,
+             le.outcome AS last_error_outcome,
+             le.http_status AS last_error_http_status,
+             la.attempted_at AS last_attempt_at,
+             la.latency_ms AS last_latency_ms,
+             la.byte_size AS last_byte_size,
+             COALESCE(qb.cnt, 0)::bigint AS quota_blocked_24h,
+             COALESCE(bo.cnt, 0)::bigint AS breaker_open_24h,
+             COALESCE(cov.total, 0)::bigint AS coverage_total,
+             COALESCE(cov.done, 0)::bigint AS coverage_done,
+             COALESCE(cov.no_data, 0)::bigint AS coverage_no_data,
+             COALESCE(cov.failed, 0)::bigint AS coverage_failed,
+             COALESCE(cov.blocked, 0)::bigint AS coverage_blocked,
+             COALESCE(cov.quarantined, 0)::bigint AS coverage_quarantined,
+             COALESCE(cov.stale, 0)::bigint AS coverage_stale,
+             COALESCE(cov.pending, 0)::bigint AS coverage_pending,
+             COALESCE(cov.fetching, 0)::bigint AS coverage_fetching,
+             COALESCE(cov.skipped, 0)::bigint AS coverage_skipped,
+             cov.latest_quarantined_at,
+             COALESCE(pj.cnt, 0)::bigint AS pending_jobs,
+             pj.next_job_at
+         FROM ops.source_policy p
+         LEFT JOIN ops.breaker_state b ON b.source_slug = p.source_slug
+         LEFT JOIN LATERAL (
+             SELECT count(*) AS attempts
+             FROM ops.fetch_ledger
+             WHERE source_slug = p.source_slug
+               AND (attempted_at AT TIME ZONE 'UTC')::date = $1
+               AND outcome IN ('success','http_error','timeout','oversize','transport_error','parse_error','reserved')
+               AND request_key NOT LIKE '%:robots:%'
+         ) att ON true
+         LEFT JOIN LATERAL (
+             SELECT attempted_at, latency_ms, byte_size
+             FROM ops.fetch_ledger
+             WHERE source_slug = p.source_slug AND outcome = 'success'
+             ORDER BY attempted_at DESC, id DESC
+             LIMIT 1
+         ) ls ON true
+         LEFT JOIN LATERAL (
+             SELECT attempted_at, outcome, http_status
+             FROM ops.fetch_ledger
+             WHERE source_slug = p.source_slug
+               AND outcome NOT IN ('success','quota_blocked','breaker_open','reserved')
+             ORDER BY attempted_at DESC, id DESC
+             LIMIT 1
+         ) le ON true
+         LEFT JOIN LATERAL (
+             SELECT attempted_at, latency_ms, byte_size
+             FROM ops.fetch_ledger
+             WHERE source_slug = p.source_slug
+             ORDER BY attempted_at DESC, id DESC
+             LIMIT 1
+         ) la ON true
+         LEFT JOIN LATERAL (
+             SELECT count(*)::bigint AS cnt
+             FROM ops.fetch_ledger
+             WHERE source_slug = p.source_slug AND outcome = 'quota_blocked'
+               AND attempted_at >= now() - interval '24 hours'
+         ) qb ON true
+         LEFT JOIN LATERAL (
+             SELECT count(*)::bigint AS cnt
+             FROM ops.fetch_ledger
+             WHERE source_slug = p.source_slug AND outcome = 'breaker_open'
+               AND attempted_at >= now() - interval '24 hours'
+         ) bo ON true
+         LEFT JOIN (
+             SELECT source_slug,
+                    count(*) AS total,
+                    count(*) FILTER (WHERE state = 'done') AS done,
+                    count(*) FILTER (WHERE state = 'no_data') AS no_data,
+                    count(*) FILTER (WHERE state = 'failed') AS failed,
+                    count(*) FILTER (WHERE state = 'blocked') AS blocked,
+                    count(*) FILTER (WHERE state = 'quarantined') AS quarantined,
+                    count(*) FILTER (WHERE state = 'stale') AS stale,
+                    count(*) FILTER (WHERE state = 'pending') AS pending,
+                    count(*) FILTER (WHERE state = 'fetching') AS fetching,
+                    count(*) FILTER (WHERE state = 'skipped') AS skipped,
+                    max(updated_at) FILTER (WHERE state = 'quarantined') AS latest_quarantined_at
+             FROM ops.coverage_slot
+             GROUP BY source_slug
+         ) cov ON cov.source_slug = p.source_slug
+         LEFT JOIN LATERAL (
+             SELECT count(*)::bigint AS cnt, min(due_at) AS next_job_at
+             FROM ops.job
+             WHERE source_slug = p.source_slug AND status = 'pending'
+         ) pj ON true
+         ORDER BY p.source_slug",
+    )
+    .bind(today)
+    .fetch_all(pool)
+    .await
+    .context("forrás-egészség lekérdezése")
+}

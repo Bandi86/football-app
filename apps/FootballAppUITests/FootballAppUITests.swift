@@ -995,6 +995,9 @@ final class FootballAppUITests: XCTestCase {
                       "az összefoglaló sáv hiányzik")
         XCTAssertTrue(textElement(valueContains: "2 nyitott hiányjel", in: app).exists,
                       "a magyar összefoglaló mondat hiányzik")
+        let auditTab = element("ops.tab.audit", in: app)
+        XCTAssertTrue(auditTab.waitForExistence(timeout: 10), "az Audit fül hiányzik")
+        auditTab.click()
         XCTAssertTrue(element("ops.audit", in: app).exists, "az audit szekció hiányzik")
         let row = element("ops.audit.BBBBBBBB-0000-0000-0000-000000000001", in: app)
         if !row.waitForExistence(timeout: 15) {
@@ -1034,6 +1037,71 @@ final class FootballAppUITests: XCTestCase {
         let resolve = element("ops.issue.resolve.AAAAAAAA-0000-0000-0000-000000000001", in: app)
         XCTAssertTrue(resolve.waitForExistence(timeout: 15), "a megoldás akció hiányzik")
         XCTAssertTrue(resolve.label.contains("Jel megoldottnak jelölése"), resolve.label)
+    }
+
+    func testOperationsSearchFiltersIssuesInline() throws {
+        let app = try openOperations(Self.loadedPort)
+        let first = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000001", in: app)
+        let second = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000002", in: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "az első hiányjel nem jelenik meg")
+        XCTAssertTrue(second.exists, "a második hiányjel nem jelenik meg")
+        XCTAssertTrue(first.label.contains("Újpest – Győr"), "az emberi tárgynév hiányzik: \(first.label)")
+
+        let search = element("ops.issues.search", in: app)
+        XCTAssertTrue(search.waitForExistence(timeout: 10), "a keresőmező hiányzik")
+        search.click()
+        search.typeText("odds")
+        search.typeKey(XCUIKeyboardKey.return.rawValue, modifierFlags: [])
+        XCTAssertTrue(waitForGone(second, timeout: 10), "a keresés nem szűrte ki a nem illeszkedő jelet")
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "az illeszkedő jel eltűnt")
+    }
+
+    func testOperationsCodeChipFiltersAndShowsFacetCounts() throws {
+        let app = try openOperations(Self.loadedPort)
+        let first = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000001", in: app)
+        let second = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000002", in: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "az első hiányjel nem jelenik meg")
+
+        let chip = element("ops.issues.chip.identity_review", in: app)
+        XCTAssertTrue(chip.waitForExistence(timeout: 10), "a kód-csoport chip hiányzik")
+        XCTAssertTrue(chip.label.contains("Identitás-review"), chip.label)
+        XCTAssertTrue(chip.label.contains("1"), "a facet-számláló hiányzik: \(chip.label)")
+        chip.click()
+        XCTAssertTrue(waitForGone(first, timeout: 10), "a chip nem szűrt kódra")
+        XCTAssertTrue(second.waitForExistence(timeout: 10), "a szűrt kód jele nem maradt meg")
+    }
+
+    func testOperationsLoadMoreIssuesUsesCursor() throws {
+        let app = try openOperations(Self.loadedPort)
+        let first = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000001", in: app)
+        let third = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000003", in: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "az első hiányjel nem jelenik meg")
+        XCTAssertFalse(third.exists, "a második lap jele nem jelenhet meg lapozás előtt")
+
+        let loadMore = element("ops.issues.loadMore", in: app)
+        XCTAssertTrue(loadMore.waitForExistence(timeout: 10), "a Továbbiak betöltése gomb hiányzik")
+        loadMore.click()
+        XCTAssertTrue(third.waitForExistence(timeout: 15), "a második lap jele nem töltődött be")
+        XCTAssertTrue(third.label.contains("Debrecen – Paks"), third.label)
+    }
+
+    func testOperationsShowsRichSourceHealth() throws {
+        let app = try openOperations(Self.loadedPort)
+        let sourcesTab = element("ops.tab.sources", in: app)
+        XCTAssertTrue(sourcesTab.waitForExistence(timeout: 10), "a Források fül hiányzik")
+        sourcesTab.click()
+        let research = element("ops.source.research", in: app)
+        XCTAssertTrue(research.waitForExistence(timeout: 15), "a forrás-egészség sora hiányzik")
+        XCTAssertTrue(research.label.contains("nincs napi keret"), research.label)
+        XCTAssertTrue(research.label.contains("utolsó siker"), research.label)
+        XCTAssertTrue(research.label.contains("karantén 1"), research.label)
+        XCTAssertTrue(research.label.contains("következő futás"), research.label)
+
+        let footballdata = element("ops.source.footballdata", in: app)
+        XCTAssertTrue(footballdata.exists, "a második forrás sora hiányzik")
+        XCTAssertTrue(footballdata.label.contains("10/25 ma · maradék 15"), footballdata.label)
+        XCTAssertTrue(footballdata.label.contains("breaker nyitva"), footballdata.label)
+        XCTAssertTrue(footballdata.label.contains("HTTP 503"), footballdata.label)
     }
 
     // MARK: - Segédek

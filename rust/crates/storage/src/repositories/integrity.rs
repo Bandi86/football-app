@@ -69,6 +69,30 @@ impl IntegrityReport {
             || self.active_match_refs_without_match > 0
     }
 
+    /// A bukott kemény ellenőrzések gépi kulcsai (a verdikt magyarázatához).
+    pub fn failed_hard_checks(&self) -> Vec<&'static str> {
+        let mut failed = Vec::new();
+        if self.duplicate_kickoff_groups > 0 {
+            failed.push("duplicate_kickoff_groups");
+        }
+        if self.duplicate_fixture_groups > 0 {
+            failed.push("duplicate_fixture_groups");
+        }
+        if self.unresolved_duplicate_fixture_groups > 0 {
+            failed.push("unresolved_duplicate_fixture_groups");
+        }
+        if self.orphan_provenance > 0 {
+            failed.push("orphan_provenance");
+        }
+        if self.active_refs_to_merged > 0 {
+            failed.push("active_refs_to_merged");
+        }
+        if self.active_match_refs_without_match > 0 {
+            failed.push("active_match_refs_without_match");
+        }
+        failed
+    }
+
     /// Adathiány: a forrás nem zárt le lejárt meccseket. Jelzés, nem kemény
     /// integritási hiba — eredményt nem találunk ki.
     pub fn has_data_gaps(&self) -> bool {
@@ -116,65 +140,82 @@ pub async fn report_fast(
     report_with_same_day(pool, from, to, false).await
 }
 
-/// Az /v1/ops/status integritas-blokkjahoz: rovid TTL-u memoria-cache.
-/// A teljes integritas-riport draga (16 M provenance sor, duplikatum-csoportok),
-/// ezert a statusz-lekerdezes a friss gyorsitotarat adja vissza; lejarat utan
-/// a hatterben frissul, a hivo azonnal a regi erteket kapja.
-static FAST_CACHE: std::sync::OnceLock<
-    std::sync::Mutex<Option<(std::time::Instant, IntegrityReport)>>,
-> = std::sync::OnceLock::new();
+/// Az /v1/ops/status integritás-blokkjához: rövid TTL + esemény-alapú
+/// invalidálás. A teljes riport drága (16 M provenance sor, teljes táblás
+/// duplikátum-ellenőrzés), ezért a hívás a tartós cache-ből válaszol; ha a
+/// cache elavult, a régi értéket `stale=true` jelzéssel adja vissza, és a
+/// háttérben frissít. A merge/dedupe/issue-írás a `mark_integrity_cache_stale`
+/// függvénnyel érvényteleníti a cache-t, így a verdikt nem ragad 1 órán át.
+pub const INTEGRITY_CACHE_TTL_SECS: i64 = 300;
 
-fn fast_cache() -> &'static std::sync::Mutex<Option<(std::time::Instant, IntegrityReport)>> {
-    FAST_CACHE.get_or_init(|| std::sync::Mutex::new(None))
+/// A cache-elt integritás-pillanatkép metaadatokkal.
+#[derive(Debug, Clone)]
+pub struct CachedIntegrity {
+    pub report: IntegrityReport,
+    pub computed_at: chrono::DateTime<chrono::Utc>,
+    pub stale: bool,
 }
 
-/// Az /v1/ops/status integritas-blokkjahoz: memoria + tartos DB cache.
-/// A teljes riport draga (16 M provenance sor, teljes tablas duplikatum
-/// ellenorzes), ezert a hivas a cache-bol azonnal valaszol; ha a cache
-/// lejart, a regi erteket adja vissza es a hatterben frissit.
-pub async fn report_fast_cached(pool: &PgPool) -> Result<IntegrityReport> {
-    use std::time::{Duration, Instant};
-    const TTL: Duration = Duration::from_secs(3600);
-    {
-        let guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
-        if let Some((at, report)) = guard.as_ref() {
-            if at.elapsed() < TTL {
-                return Ok(report.clone());
-            }
-            let stale = report.clone();
-            drop(guard);
-            spawn_refresh(pool.clone());
-            return Ok(stale);
-        }
-    }
+static REFRESH_IN_FLIGHT: std::sync::atomic::AtomicBool = std::sync::atomic::AtomicBool::new(false);
+
+/// A tartós cache érvénytelenítése: a `computed_at` a epoch-ra áll, így a
+/// következő olvasás elavultnak látja és háttérben újraszámolja. Adatbázis-
+/// írás után (merge, dedupe, issue-írás, resolve) hívandó; külön folyamatból
+/// is működik, mert nem memóriában tartja az állapotot.
+pub async fn mark_integrity_cache_stale(pool: &PgPool) -> Result<()> {
+    sqlx::query(
+        "UPDATE ops.integrity_cache
+            SET computed_at = to_timestamp(0)
+          WHERE id = 1 AND computed_at > to_timestamp(0)",
+    )
+    .execute(pool)
+    .await
+    .context("integritas cache érvénytelenítése")?;
+    Ok(())
+}
+
+/// Az /v1/ops/status integritás-blokkjához: cache-elt pillanatkép
+/// metaadatokkal (`computed_at`, `stale`). Ha nincs még cache, szinkronban
+/// számol és ment; ha elavult, a régit adja vissza és háttérben frissít.
+pub async fn cached_integrity(pool: &PgPool) -> Result<CachedIntegrity> {
     if let Ok(Some((computed_at, report))) = load_persistent_cache(pool).await {
-        let age = (chrono::Utc::now() - computed_at)
-            .to_std()
-            .unwrap_or(Duration::ZERO);
-        {
-            let mut guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
-            *guard = Some((Instant::now(), report.clone()));
-        }
-        if age >= TTL {
+        let age = chrono::Utc::now().signed_duration_since(computed_at);
+        let stale = age.num_seconds() >= INTEGRITY_CACHE_TTL_SECS;
+        if stale {
             spawn_refresh(pool.clone());
         }
-        return Ok(report);
+        return Ok(CachedIntegrity {
+            report,
+            computed_at,
+            stale,
+        });
     }
+    let started_at = chrono::Utc::now();
     let report = report_fast(pool, None, None).await?;
-    let _ = store_persistent_cache(pool, &report).await;
-    let mut guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
-    *guard = Some((Instant::now(), report.clone()));
-    Ok(report)
+    let _ = store_persistent_cache_at(pool, &report, started_at).await;
+    Ok(CachedIntegrity {
+        report,
+        computed_at: started_at,
+        stale: false,
+    })
+}
+
+/// Visszafelé kompatibilis wrapper: csak a riportot kéri.
+pub async fn report_fast_cached(pool: &PgPool) -> Result<IntegrityReport> {
+    Ok(cached_integrity(pool).await?.report)
 }
 
 fn spawn_refresh(pool: PgPool) {
+    use std::sync::atomic::Ordering;
+    if REFRESH_IN_FLIGHT.swap(true, Ordering::SeqCst) {
+        return;
+    }
     tokio::spawn(async move {
-        let Ok(report) = report_fast(&pool, None, None).await else {
-            return;
-        };
-        let _ = store_persistent_cache(&pool, &report).await;
-        let mut guard = fast_cache().lock().unwrap_or_else(|e| e.into_inner());
-        *guard = Some((std::time::Instant::now(), report));
+        let started_at = chrono::Utc::now();
+        if let Ok(report) = report_fast(&pool, None, None).await {
+            let _ = store_persistent_cache_at(&pool, &report, started_at).await;
+        }
+        REFRESH_IN_FLIGHT.store(false, Ordering::SeqCst);
     });
 }
 
@@ -194,14 +235,19 @@ async fn load_persistent_cache(
     Ok(Some((computed_at, report)))
 }
 
-async fn store_persistent_cache(pool: &PgPool, report: &IntegrityReport) -> Result<()> {
+async fn store_persistent_cache_at(
+    pool: &PgPool,
+    report: &IntegrityReport,
+    computed_at: chrono::DateTime<chrono::Utc>,
+) -> Result<()> {
     let json = serde_json::to_value(report).context("integritas cache szerializalasa")?;
     sqlx::query(
         "INSERT INTO ops.integrity_cache (id, report, computed_at)
-         VALUES (1, $1, now())
-         ON CONFLICT (id) DO UPDATE SET report = EXCLUDED.report, computed_at = now()",
+         VALUES (1, $1, $2)
+         ON CONFLICT (id) DO UPDATE SET report = EXCLUDED.report, computed_at = EXCLUDED.computed_at",
     )
     .bind(json)
+    .bind(computed_at)
     .execute(pool)
     .await
     .context("integritas cache mentese")?;

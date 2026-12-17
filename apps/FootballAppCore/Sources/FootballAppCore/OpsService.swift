@@ -2,6 +2,7 @@ import Foundation
 
 public protocol OpsService: Sendable {
     func status() async throws -> OpsStatus
+    func sources() async throws -> OpsSourcesResponseDTO
     func issues(query: IssuesQueryDTO) async throws -> IssuesResponseDTO
     func history(matchID: UUID, limit: Int) async throws -> HistoryResponseDTO
     func notes(matchID: UUID) async throws -> NotesResponseDTO
@@ -31,6 +32,10 @@ public struct HTTPOpsService: OpsService {
         try await send("GET", "v1/ops/status", query: [], body: nil, as: OpsStatus.self)
     }
 
+    public func sources() async throws -> OpsSourcesResponseDTO {
+        try await send("GET", "v1/ops/sources", query: [], body: nil, as: OpsSourcesResponseDTO.self)
+    }
+
     public func issues(query: IssuesQueryDTO) async throws -> IssuesResponseDTO {
         var items = [URLQueryItem(name: "scope", value: query.scope)]
         if let date = query.date, !date.isEmpty {
@@ -50,6 +55,21 @@ public struct HTTPOpsService: OpsService {
         }
         if let offset = query.offset {
             items.append(URLQueryItem(name: "offset", value: String(offset)))
+        }
+        if let q = query.q, !q.isEmpty {
+            items.append(URLQueryItem(name: "q", value: q))
+        }
+        if let sort = query.sort, !sort.isEmpty {
+            items.append(URLQueryItem(name: "sort", value: sort))
+        }
+        if let subjectKind = query.subjectKind, !subjectKind.isEmpty {
+            items.append(URLQueryItem(name: "subject_kind", value: subjectKind))
+        }
+        if let competitionId = query.competitionId {
+            items.append(URLQueryItem(name: "competition_id", value: competitionId.uuidString))
+        }
+        if let cursor = query.cursor, !cursor.isEmpty {
+            items.append(URLQueryItem(name: "cursor", value: cursor))
         }
         return try await send("GET", "v1/issues", query: items, body: nil, as: IssuesResponseDTO.self)
     }

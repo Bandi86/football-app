@@ -114,6 +114,7 @@ pub fn router(state: AppState) -> Router {
             get(routes::on_this_day::on_this_day),
         )
         .route("/v1/ops/status", get(routes::ops::status))
+        .route("/v1/ops/sources", get(routes::ops::sources))
         .route("/v1/ops/audit", get(routes::audit::audit))
         .route("/v1/ops/summary", get(routes::summary::summary))
         .route(

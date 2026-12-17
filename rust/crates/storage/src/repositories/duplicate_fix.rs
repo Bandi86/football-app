@@ -173,6 +173,7 @@ pub async fn apply(
         .context("duplikátum-rendezés audit eventje")?;
     }
     tx.commit().await?;
+    let _ = crate::repositories::integrity::mark_integrity_cache_stale(pool).await;
     let groups = candidates
         .iter()
         .map(|r| r.winner_id)

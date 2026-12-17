@@ -448,6 +448,20 @@ async fn ops_status_returns_counts_and_sources() {
     assert_eq!(value["integrity"]["unresolved_duplicate_fixture_groups"], 0);
     assert_eq!(value["integrity"]["active_match_refs_without_match"], 0);
     assert_eq!(value["integrity"]["withheld_gates"], 0);
+    assert!(
+        value["as_of"].is_string(),
+        "a válasz as_of időbélyeget tartalmaz"
+    );
+    assert!(
+        value["integrity"]["computed_at"].is_string(),
+        "az integritás computed_at időbélyeget tartalmaz"
+    );
+    assert_eq!(value["integrity"]["stale"], false);
+    assert_eq!(value["integrity"]["failed_checks"], serde_json::json!([]));
+    assert_eq!(value["integrity"]["stale_scheduled_without_result"], 0);
+    assert_eq!(value["integrity"]["missing_finished_result"], 0);
+    assert_eq!(value["integrity"]["same_pair_same_instant_groups"], 0);
+    assert_eq!(value["integrity"]["same_pair_same_day_groups"], 0);
 }
 
 #[tokio::test]

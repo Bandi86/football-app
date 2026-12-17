@@ -284,6 +284,41 @@ public enum AccessibilityLabels {
 
     public static let issuesFilterIdentifier = "ops.issues.filter"
     public static let issuesOpenOnlyIdentifier = "ops.issues.openOnly"
+    public static let issuesSearchIdentifier = "ops.issues.search"
+    public static let issuesSearchLabel = "Keresés csapat, verseny vagy kód szerint"
+    public static let issuesSortIdentifier = "ops.issues.sort"
+    public static let issuesSortLabel = "Rendezés"
+    public static let issuesLoadMoreLabel = "Továbbiak betöltése"
+    public static let issuesLoadMoreIdentifier = "ops.issues.loadMore"
+
+    public static func issuesChipIdentifier(_ key: String) -> String {
+        "ops.issues.chip.\(key)"
+    }
+
+    public static func issuesGroupHeaderIdentifier(_ code: String) -> String {
+        "ops.issues.group.\(code)"
+    }
+
+    public static func sourceHealthIdentifier(_ sourceSlug: String) -> String {
+        "ops.source.\(sourceSlug)"
+    }
+
+    public static let sourcesEmptyTitle = "Nincs beállított forrás."
+
+    /// Egy forrás-egészség sor felolvasható magyar összefoglalója.
+    public static func sourceHealthLabel(
+        slug: String,
+        mode: String,
+        breaker: String,
+        quota: String,
+        lastSuccess: String,
+        lastError: String,
+        coverage: String,
+        nextRun: String
+    ) -> String {
+        "\(slug), mód \(mode), breaker \(breaker), \(quota), utolsó siker: \(lastSuccess), "
+            + "utolsó hiba: \(lastError), lefedettség: \(coverage), következő futás: \(nextRun)"
+    }
 
     /// A jel teljes, felolvasható tartalma: mi a hiány, milyen súlyos,
     /// mióta látszik, mikor látták utoljára, és megoldva-e.

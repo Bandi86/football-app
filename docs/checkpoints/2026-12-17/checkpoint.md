@@ -65,3 +65,102 @@
   és a hiányzó fixture-ök pótlására; hálózat nélkül ezek nem javíthatók.
 - A külső, párhuzamos API/UI módosítások lezárása után a teljes workspace
   kapu újrafuttatása.
+
+
+## 5. Üzemeltetés oldal újratervezése — U1+U2 (önálló folytatás)
+
+### Induló állapot
+
+- Az audit (`docs/operations/2026-12-17-uzemeltetes-oldal-audit.md`) és a
+  terv (`docs/superpowers/plans/2026-12-17-uzemeltetes-oldal-ujratervezes.md`)
+  elkészült; a felhasználó az U1–U5 terv minden pontját jóváhagyta, saját
+  ütemezéssel ("Mindegy te döntőd el a sorrendet de a lényeg minden pont
+  legyen meg.").
+- Kiinduló élő állapot: `/v1/ops/status` elavult `ops.integrity_cache` miatt
+  hamis FAIL; `/v1/issues` cursor/facets/q/sort/subject_label nélkül; nem
+  volt `/v1/ops/sources`.
+- Külső, párhuzamos módosítások (`footballctl/team_stats_import.rs`,
+  `team_stats_import.rs` teszt, `scripts/import-v1-manifest-logos.py`) nem
+  részei ennek a szeletnek, nem lettek érintve/commitolva.
+
+### U1 — Gyors győzelmek és őszinte verdikt
+
+- [x] A1 backend: `ops.integrity_cache` esemény-alapú invalidálás
+  (`mark_integrity_cache_stale`, `computed_at = to_timestamp(0)`) minden
+  merge/dedupe/manual/kickoff/issue-írás után; 300 s TTL; a
+  `/v1/ops/status` válasz `as_of`, `integrity.computed_at`, `stale`,
+  `failed_checks` (gépi kulcs + magyar magyarázat) mezőkkel; a FAIL oka
+  listázva. Unit/integrációs tesztek: `storage/tests/integrity_status.rs`
+  (2 új teszt), `api/tests/routes.rs`, `api/tests/issues_contract.rs`.
+- [x] Kliens: verdikt-hero (OK/DEGRADED/FAIL/STALE) magyar magyarázattal,
+  `Frissítve` és `Integritás számolva` idővel, elavult cache esetén STALE;
+  a számláló-kártyák a helyes fülre/szűrőre visznek; alapértelmezett
+  `openOnly = true` külön kapcsolóval a megoldott sorokhoz; a felső sáv
+  (verdikt, kiemelt teendők, számlálók, fülek) fixen látható, a részletes
+  panelek fülön, saját görgetéssel; az összefoglaló kompakt egysoros sáv.
+- [x] `scripts/db-check.sh`: elvárt táblaszám 66 → 67 (a 0050 migráció
+  `ops.integrity_cache` táblája).
+
+### U2 — Emberi hiánylista és források
+
+- [x] A2 backend: `/v1/issues` `q`, `sort` (recent/oldest/severity),
+  `subject_kind`, `competition_id`, `cursor` (`v1:<sort>:…`), `as_of`,
+  `facets` (by_code/by_severity/by_source), `total` a cursor/offset előtti
+  teljes találatszám; 128 KB-os válaszplafon (16 KB metaadat-budget);
+  hibás cursor → 400. SQL join: hazai–vendég, verseny, kezdés, státusz →
+  `subject_label`. Tesztek: `api/tests/issues_notes.rs`
+  (cursor/facet/search/sort/size-cap), `issues_contract.rs`.
+- [x] A3 backend: `GET /v1/ops/sources` gazdag forrás-egészség (policy,
+  kvóta `daily_budget` null ha nincs keret, attempts_today, remaining_quota,
+  breaker részletek, last_success/last_error/last_attempt, 24h quota/breaker
+  blokkok, coverage bontás, latest_quarantined_at, pending_jobs, next_job_at);
+  router + OpenAPI; teszt: `api/tests/ops_sources.rs`.
+- [x] Kliens: Teendők panel keresőmező (350 ms debounce + submit), súlyosság
+  és rendezés választó, kódcsipek facet-számlálóval, kódonként csoportosított
+  lista emberi tárgynévvel, cursor-alapú „Továbbiak betöltése”; Források fül
+  a `/v1/ops/sources` alapján (utolsó siker/hiba, latency, méret, „nincs
+  napi keret”, breaker részletek, lefedettség, következő futás) hiba- és
+  üres állapottal.
+- [x] Fixture-ök: `ops-issues.json`, `ops-issues-next.json`,
+  `ops-issues-empty.json`, `ops-sources.json`; `ui-fixture-server.py`
+  (`--ops-sources-fixture`, `--issues-next-fixture`, query-szűrés szimuláció);
+  `run-ui-tests.sh` frissítve; új célzott UI tesztek (keresés, chip/facet,
+  lapozás, gazdag forrás-egészség); Core és app unit tesztek.
+
+### Ellenőrzés (futtatott parancsok és eredmények)
+
+- `cargo fmt --all --check` → EXIT=0.
+- `cargo clippy --workspace --all-targets -- -D warnings` → EXIT=0.
+- `cargo test --workspace -- --test-threads=1` → EXIT=0; 952 teszt
+  átment, 0 bukott (144 `test result: ok` sor). Megj.: a
+  `football-worker --test worker_loop::lock_connection_loss_stops_cycle_before_delayed_fetch_finishes`
+  egy korábbi párhuzamos futásban időzítésre bukott; célzott és
+  `--test-threads=1` futtatásra zöld.
+- `./scripts/db-reset.sh` (a .env betöltésével) → EXIT=0, teszt-DB üres;
+  `./scripts/check-foundation.sh` → EXIT=0.
+- `swift test` (FootballAppCore) → 71 teszt, 0 bukás (EXIT=0).
+- `xcodebuild test -project apps/FootballApp.xcodeproj -scheme FootballApp
+  -destination 'platform=macOS' -only-testing:FootballAppTests` → 142 teszt,
+  0 bukás, TEST SUCCEEDED.
+- `xcodebuild build-for-testing …` → TEST BUILD SUCCEEDED (az UI teszt
+  cél is lefordul).
+- **Valódi macOS ellenőrzés** (fixture-szerver + DerivedData app, `FOOTBALL_APP_RUNTIME_FILE`):
+  AX-lekérdezéssel igazolva a verdikt-hero (`DEGRADED`, magyar magyarázat,
+  Frissítve/Integritás számolva), a 6 számláló, a fülek, a keresőmező, a
+  facet-számlálós chipek; „Továbbiak betöltése” után megjelent a 3. (második
+  lapos) hiányjel; az `identity_review` chip szűrt; a Források fülön a
+  `research` („nincs napi keret”, utolsó siker/hiba, karantén 1, következő
+  futás) és `footballdata` („10/25 ma · maradék 15”, breaker nyitva, HTTP
+  503) sorok a várt magyar címkékkel; a forrás-sorok saját AX-azonosítót
+  kaptak (`ops.source.research`, `ops.source.footballdata`). Képernyőkép:
+  `/tmp/opencode-ops-u2-fixed.png`, `/tmp/opencode-ops-sources-u2.png`.
+- **SQL teljesítmény:** a nyitott jelekre (4918 sor) a teljes join+rendezés
+  `EXPLAIN (ANALYZE, BUFFERS)` futásideje **75,980 ms** a fejlesztői DB-n
+  (a válaszplafon és a limit miatt a kliens csak 50 sort kap).
+- **Nem ellenőrzött:** a célzott XCUITest-futtatás ebben a környezetben nem
+  indult el (`Timed out while enabling automation mode` — a 2026-11-20 óta
+  dokumentált TCC/automation környezeti hiba, nem kódhiba); a keresőmezőbe
+  való gépelés valódi appban (AXPress nem támogatott szövegmezőn) nem volt
+  manuálisan reprodukálható, ezt app unit tesztek fedik. A futó daemon a
+  régi binárist futtatja (launchd-telepítés külön döntés), így az élő
+  `/v1/issues` és `/v1/ops/sources` végpontok HTTP-mérése még nem történt.

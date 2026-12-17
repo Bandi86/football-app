@@ -29,7 +29,9 @@ python3 scripts/ui-fixture-server.py --port "$PORT_LOADED" \
     --team-fixture tests/fixtures/ui/team-detail.json \
     --competition-fixture tests/fixtures/ui/competition-detail.json \
     --ops-status-fixture tests/fixtures/ui/ops-status.json \
+    --ops-sources-fixture tests/fixtures/ui/ops-sources.json \
     --issues-fixture tests/fixtures/ui/ops-issues.json \
+    --issues-next-fixture tests/fixtures/ui/ops-issues-next.json \
     --history-fixture tests/fixtures/ui/ops-history.json \
     --ops-summary-fixture tests/fixtures/ui/ops-summary.json \
     --ops-audit-fixture tests/fixtures/ui/ops-audit.json \
@@ -40,12 +42,14 @@ python3 scripts/ui-fixture-server.py --port "$PORT_LOADED" \
 pids+=("$!")
 python3 scripts/ui-fixture-server.py --port "$PORT_EMPTY" --fixture tests/fixtures/ui/empty-day.json \
     --ops-status-fixture tests/fixtures/ui/ops-status.json \
+    --ops-sources-fixture tests/fixtures/ui/ops-sources.json \
     --issues-fixture tests/fixtures/ui/ops-issues-empty.json &
 pids+=("$!")
 python3 scripts/ui-fixture-server.py --port "$PORT_PARTIAL" --fixture tests/fixtures/ui/partial-day.json \
     --team-fixture tests/fixtures/ui/team-detail.json \
     --competition-fixture tests/fixtures/ui/competition-detail.json \
     --ops-status-fixture tests/fixtures/ui/ops-status.json \
+    --ops-sources-fixture tests/fixtures/ui/ops-sources.json \
     --issues-fixture tests/fixtures/ui/ops-issues.json \
     --history-fixture tests/fixtures/ui/ops-history.json \
     --ops-summary-fixture tests/fixtures/ui/ops-summary.json \

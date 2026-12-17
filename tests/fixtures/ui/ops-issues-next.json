@@ -1,0 +1,22 @@
+{
+  "issues": [
+    {
+      "id": "aaaaaaaa-0000-0000-0000-000000000003",
+      "subject_kind": "match",
+      "subject_id": "22222222-2222-2222-2222-222222222222",
+      "subject_label": "Debrecen – Paks · NB I · 2026-11-15 17:00 · scheduled",
+      "code": "missing_odds",
+      "severity": "warning",
+      "detail": { "source": "research" },
+      "first_seen_at": "2026-11-20T08:30:00Z",
+      "last_seen_at": "2026-11-20T09:45:00Z",
+      "resolved_at": null,
+      "source": "daily-check"
+    }
+  ],
+  "count": 1,
+  "total": 3,
+  "next_cursor": null,
+  "has_more": false,
+  "as_of": "2026-11-20T12:00:00Z"
+}

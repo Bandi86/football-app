@@ -431,6 +431,7 @@ async fn apply_manual_match_edit_inner(
     .await?;
 
     tx.commit().await?;
+    let _ = crate::repositories::integrity::mark_integrity_cache_stale(pool).await;
     Ok(ManualResultOutcome {
         observation_id,
         audit_id,

@@ -20,7 +20,10 @@ use crate::routes::issue_action::ResolveResponse;
 use crate::routes::issues::IssuesResponse;
 use crate::routes::manual::{ManualResultRequest, ManualResultResponse};
 use crate::routes::notes::{NoteCreateRequest, NotePatchRequest, NotesResponse};
-use crate::routes::ops::{OpsIntegrity, OpsSource, OpsStatus};
+use crate::routes::ops::{
+    OpsBreakerHealth, OpsCoverageCounts, OpsIntegrity, OpsLastAttempt, OpsLastError,
+    OpsLastSuccess, OpsSource, OpsSourceHealth, OpsSourcesResponse, OpsStatus,
+};
 use crate::routes::player::PlayerResponse;
 use crate::routes::search::SearchResponse;
 use crate::routes::summary::{IssueCodeCount, OpsAction, OpsSummary};
@@ -74,6 +77,7 @@ use crate::error::ApiError;
         crate::routes::match_analysis::match_analysis,
         crate::routes::verification::gates,
         crate::routes::ops::status,
+        crate::routes::ops::sources,
         crate::routes::audit::audit,
         crate::routes::summary::summary,
         crate::routes::issue_action::resolve_issue,
@@ -135,6 +139,13 @@ use crate::error::ApiError;
         football_storage::repositories::player::PlayerIncidentRow,
         OpsStatus,
         OpsIntegrity,
+        OpsSourcesResponse,
+        OpsSourceHealth,
+        OpsBreakerHealth,
+        OpsLastSuccess,
+        OpsLastError,
+        OpsLastAttempt,
+        OpsCoverageCounts,
         OpsSource,
         AuditResponse,
         football_storage::repositories::ops_audit::AuditEntryRow,
@@ -236,7 +247,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 46, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 47, "dokumentált útvonalak: {paths:?}");
         assert!(paths.contains_key("/v1/match/{id}/analysis"));
         assert!(paths.contains_key("/v1/day/{date}/summary"));
         for (path, item) in paths {
