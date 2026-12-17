@@ -357,3 +357,30 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   `ops.audit_20261217_stale_repair_batch` tábla alapján visszaállítható;
   a déli orientációcsere régi csapat-ID-i az
   `ops.audit_20261217_southern_orientation_fix` táblában vannak.
+
+## 21. Kiegészítés — Primera Federación 13 maradék fixture-je (2026-12-17)
+
+- A FlashScore Primera RFEF Group 1/2 fixtures oldalának további
+  "Show more matches" görgetése (200 soros oldallimitig), majd a Dep. Fabril,
+  Real Madrid B, Villarreal B és Cacereno csapat-fixtures oldalainak
+  lekérése alapján mind a 13 hiányzó (2027-04-18..2027-05-23 közötti,
+  `date_only`) fixture bekerült `footballctl ingest-fixture` úton:
+  - 2027-05-09 Torremolinos–Real Madrid Castilla;
+  - 2027-05-02 Ponferradina–Dep. Fabril, 2027-05-09 Dep. Fabril–UD Logroñés,
+    2027-05-02 Real Madrid Castilla–Gimnàstic Tarragona,
+    2027-04-18 Villarreal B–Europa, 2027-05-02 Sant Andreu–Villarreal B,
+    2027-05-09 Villarreal B–Real Murcia;
+  - 2027-05-16 Cacereno–Dep. Fabril, 2027-05-23 Dep. Fabril–Mirandés,
+    2027-05-16 Real Madrid Castilla–CDA Aguilas FC,
+    2027-05-23 Europa–Real Madrid Castilla,
+    2027-05-16 Alcorcón–Villarreal B, 2027-05-23 Villarreal B–Real Jaén.
+- Eredmény: a Primera Federación 2026/27 **760 meccs / 40 csapat**, minden
+  csapatnak **38 meccse**; a 13 új sor mind `date_only` (a normalizáló
+  javítás után nem keletkezett hamis exact idő).
+- Audit: `ops.audit_20261217_primera_fixture_import_final` (13 sor),`
+  `ops.audit_event` (`missing_fixture_import`, policy
+  `flashscore-fixture-fill-primera-final-20261217`).
+- Visszaállás:
+  `scripts/archive/2026-12/rollback-2026-12-17-primera-fixture-import-final.sql`.
+- Ellenőrzés: `footballctl integrity` **OK**; stale scheduled 0;
+  duplikált kickoff/fixture/cross-source 0.

@@ -328,11 +328,24 @@
   `ops.audit_20261217_southern_orientation_fix`.
 - Eredmény: **lejárt scheduled eredmény nélkül 0**; integritás **OK**.
 
+### Primera Federación 13 maradék fixture
+
+- A FlashScore fixtures oldal 200 soros limitjéig görgetve, majd a Dep. Fabril,
+  Real Madrid B, Villarreal B és Cacereno csapat-fixtures oldalairól pótoltam
+  a 2027-04-18..2027-05-23 közötti 13 hiányzó `date_only` fixture-öt
+  (`ingest-fixture`, research source ID-k).
+- Eredmény: Primera Federación 2026/27 **760 meccs / 40 csapat**, minden
+  csapatnak **38 meccse**.
+- Audit: `ops.audit_20261217_primera_fixture_import_final` (13 sor),
+  `ops.audit_event` (`missing_fixture_import`, policy
+  `flashscore-fixture-fill-primera-final-20261217`).
+- Visszaállás:
+  `scripts/archive/2026-12/rollback-2026-12-17-primera-fixture-import-final.sql`.
+
 ### Következő döntési pont
 
-- A Primera Federación 13 hiányzó későbbi (2027-04-18 utáni) fixture-je a
-  fixtures oldal további görgetésével szerezhető be; a hátralévő munka a
-  hiányzó csapatstatisztikák/xG és a még logó nélküli csapatok felmérése.
+- A hátralévő munka a hiányzó csapatstatisztikák/xG és a még logó nélküli
+  csapatok felmérése.
 
 ## 8. Üzemeltetés oldal újratervezése — U4 (önálló folytatás)
 
