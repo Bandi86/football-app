@@ -162,6 +162,54 @@ struct OpsModelsTests {
         #expect(source.nextJobAt != nil)
     }
 
+    @Test func decodesAuditPageWithDetailTotalAndCursor() throws {
+        let json = """
+        {"entries":[
+          {"id":"bbbbbbbb-0000-0000-0000-000000000001","actor":"ops",
+           "action":"issue_resolved","subject_kind":"match","subject_id":null,
+           "detail":{"reason":"ellenőrizve","rows":2},"created_at":"2026-11-20T12:00:00Z"}],
+         "count":1,"total":3,"has_more":true,"next_cursor":"v1:next",
+         "as_of":"2026-11-20T12:30:00Z"}
+        """.data(using: .utf8)!
+        let page = try APIDecoding.makeDecoder().decode(AuditResponseDTO.self, from: json)
+        #expect(page.count == 1)
+        #expect(page.total == 3)
+        #expect(page.hasMore == true)
+        #expect(page.nextCursor == "v1:next")
+        #expect(page.asOf != nil)
+        let detail = try #require(page.entries.first?.detail)
+        let items = OpsFormatting.detailItems(detail)
+        #expect(items.first?.label == "Indoklás")
+        #expect(items.first?.value == "ellenőrizve")
+        #expect(items.contains { $0.label == "Sorok" && $0.value == "2" })
+    }
+
+    @Test func decodesResolveResponseWithIdempotencyOutcome() throws {
+        let json = """
+        {"issue_id":"aaaaaaaa-0000-0000-0000-000000000001","resolved":true,
+         "changed":true,"reused":false,"audit_id":"cccccccc-0000-0000-0000-000000000001",
+         "resolved_at":"2026-11-20T12:00:00Z","subject_kind":"match",
+         "subject_id":"11111111-1111-1111-1111-111111111111"}
+        """.data(using: .utf8)!
+        let response = try APIDecoding.makeDecoder().decode(ResolveResponseDTO.self, from: json)
+        #expect(response.resolved)
+        #expect(response.changed == true)
+        #expect(response.reused == false)
+        #expect(response.auditId != nil)
+        #expect(response.resolvedAt != nil)
+        #expect(response.subjectKind == "match")
+        #expect(response.subjectId != nil)
+    }
+
+    @Test func formatsAuditActionsAndSubjectKindsInHungarian() {
+        #expect(OpsFormatting.auditActionLabel("issue_resolved") == "Hiányjel lezárva")
+        #expect(OpsFormatting.auditActionLabel("manual_match_edit") == "Kézi meccsszerkesztés")
+        #expect(OpsFormatting.auditActionLabel("ismeretlen_akcio") == "ismeretlen_akcio")
+        #expect(OpsFormatting.subjectKindLabel("match") == "Meccs")
+        #expect(OpsFormatting.subjectKindLabel("day") == "Nap")
+        #expect(OpsFormatting.detailItems(nil).isEmpty)
+    }
+
     @Test func formatsSourceHealthInHungarian() {
         #expect(OpsFormatting.bytes(500) == "500 B")
         #expect(OpsFormatting.bytes(5000) == "4,9 KB")

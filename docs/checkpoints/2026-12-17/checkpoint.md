@@ -251,8 +251,12 @@
 - `./scripts/db-reset.sh` + `./scripts/check-foundation.sh`:
   **OK** (db-check: 67 tábla; 355 passed / 0 failed).
 - `swift test` (`apps/FootballAppCore`): **218 teszt / 35 suite passed**.
-- `xcodebuild test -only-testing:FootballAppTests`: APP_UNIT_RESULT.
-- `xcodebuild build-for-testing`: BFT_RESULT.
+- `xcodebuild test -only-testing:FootballAppTests`: **147 passed / 0 failed**
+  (xcresult: 2026-12-17 10:21:32; a Swift-források utolsó módosítása előtte
+  történt). Az ismételt futtatás 10:36-kor a teszt-host indításánál (XCTest
+  kapcsolat nélkül, „Test Suite” sor nélkül) beragadt; ez környezeti, nem
+  teszt-eredmény.
+- `xcodebuild build-for-testing`: **TEST BUILD SUCCEEDED** (10:36).
 
 ### Nem ellenőrzött / kockázat
 

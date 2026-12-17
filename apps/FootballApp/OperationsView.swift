@@ -4,13 +4,18 @@ import FootballAppCore
 /// Üzemeltetés: őszinte verdikt, kiemelt teendők, számlálók és részletes
 /// fülek (Teendők, Források, Adatminőség, Rendszer, Audit).
 struct OperationsView: View {
+    /// Az érintett meccs megnyitása a fő navigációban (a HomeView routeStackjébe).
+    var onOpenMatch: ((UUID) -> Void)? = nil
+
     @State private var model = OpsModel()
     @State private var selectedTab: OpsTab = .issues
     @State private var searchText = ""
+    @State private var auditRange = "all"
 
     var body: some View {
         VStack(alignment: .leading, spacing: 0) {
             header
+                .sheet(isPresented: resolveSheetPresented) { resolveSheet }
             Rectangle().fill(AppTheme.hairline).frame(height: 2)
             content
         }
@@ -22,6 +27,13 @@ struct OperationsView: View {
         )) {
             issueDetailSheet
         }
+    }
+
+    private var resolveSheetPresented: Binding<Bool> {
+        Binding(
+            get: { model.pendingResolveIssue != nil },
+            set: { if !$0 { model.cancelResolve() } }
+        )
     }
 
     private var header: some View {
@@ -811,7 +823,7 @@ struct OperationsView: View {
 
             if issue.resolvedAt == nil {
                 Button {
-                    Task { await model.resolveIssue(issue.id) }
+                    model.beginResolve(issue)
                 } label: {
                     Image(systemName: "checkmark.circle")
                         .foregroundStyle(AppTheme.liveGreen)
@@ -871,32 +883,192 @@ struct OperationsView: View {
 
     @ViewBuilder
     private var issueDetailSheet: some View {
-        VStack(alignment: .leading, spacing: 12) {
-            if let issue = model.selectedIssue {
-                Text(AccessibilityLabels.issueDetailTitle(
-                    OpsFormatting.issueCodeLabel(issue.code)
+        if let issue = model.selectedIssue {
+            let code = OpsFormatting.issueCodeLabel(issue.code)
+            let severity = OpsFormatting.severityLabel(issue.severity)
+            let source = OpsFormatting.sourceLabel(issue.source)
+            let subject = issue.subjectLabel?.isEmpty == false
+                ? issue.subjectLabel!
+                : "\(OpsFormatting.subjectLabel(issue.subjectKind)): \(issue.subjectId.uuidString)"
+            let first = OpsFormatting.timestamp(issue.firstSeenAt)
+            let last = OpsFormatting.timestamp(issue.lastSeenAt)
+            let resolved = issue.resolvedAt != nil
+            let details = OpsFormatting.detailItems(issue.detail)
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(spacing: 8) {
+                    Text(AccessibilityLabels.issueDetailTitle(code))
+                        .font(.appText(17, weight: .semibold))
+                        .foregroundStyle(AppTheme.primaryText)
+                    Text(resolved ? "MEGOLDVA" : "NYITOTT")
+                        .font(.appLabel(9))
+                        .foregroundStyle(resolved ? AppTheme.liveGreen : AppTheme.accent)
+                }
+
+                VStack(alignment: .leading, spacing: 6) {
+                    infoLine("Súlyosság", severity)
+                    infoLine("Tárgy", subject)
+                    infoLine("Forrás", source)
+                    infoLine("Először látva", first)
+                    infoLine("Utoljára látva", last)
+                    if let resolvedAt = issue.resolvedAt {
+                        infoLine("Megoldva", OpsFormatting.timestamp(resolvedAt))
+                    }
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityLabel(AccessibilityLabels.issueDetailLabel(
+                    code: code, severity: severity, subject: subject, source: source,
+                    firstSeen: first, lastSeen: last, resolved: resolved
                 ))
-                .font(.appText(17, weight: .semibold))
-                .foregroundStyle(AppTheme.primaryText)
+                .accessibilityIdentifier(AccessibilityLabels.issueDetailIdentifier)
+
+                if !details.isEmpty {
+                    VStack(alignment: .leading, spacing: 4) {
+                        Text("RÉSZLETEK")
+                            .font(.appLabel(9))
+                            .tracking(1.0)
+                            .foregroundStyle(AppTheme.secondaryText)
+                        ForEach(details) { item in
+                            HStack(alignment: .top, spacing: 8) {
+                                Text("\(item.label):")
+                                    .font(.appLabel())
+                                    .foregroundStyle(AppTheme.secondaryText)
+                                    .frame(width: 130, alignment: .leading)
+                                Text(item.value)
+                                    .font(.appText(12))
+                                    .foregroundStyle(AppTheme.primaryText)
+                                    .lineLimit(3)
+                            }
+                        }
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityIdentifier("ops.issue.\(issue.id.uuidString).detail")
+                }
+
+                if issue.subjectKind == .match, let onOpenMatch {
+                    Button {
+                        model.closeIssue()
+                        onOpenMatch(issue.subjectId)
+                    } label: {
+                        Label(AccessibilityLabels.issueOpenMatchLabel, systemImage: "arrow.up.right.square")
+                    }
+                    .accessibilityIdentifier(AccessibilityLabels.issueOpenMatchIdentifier)
+                }
+
+                Rectangle().fill(AppTheme.hairline).frame(height: 1)
 
                 if issue.subjectKind != .match {
                     Text("A részletes idővonal meccsekhez érhető el.")
                         .foregroundStyle(AppTheme.secondaryText)
                         .accessibilityIdentifier(AccessibilityLabels.historyEmptyIdentifier)
+                    Spacer()
                 } else {
-                    historyContent
+                    ScrollView { historyContent }
+                        .frame(minHeight: 200)
+                }
+
+                HStack {
+                    Spacer()
+                    Button("Bezárás") { model.closeIssue() }
+                        .keyboardShortcut(.cancelAction)
                 }
             }
-            Spacer()
-            HStack {
-                Spacer()
-                Button("Bezárás") { model.closeIssue() }
-                    .keyboardShortcut(.cancelAction)
-            }
+            .padding(24)
+            .frame(minWidth: 560, minHeight: 320)
+            .background(AppTheme.background)
         }
-        .padding(24)
-        .frame(minWidth: 560, minHeight: 320)
-        .background(AppTheme.background)
+    }
+
+    private func infoLine(_ label: String, _ value: String) -> some View {
+        HStack(alignment: .top, spacing: 8) {
+            Text(label)
+                .font(.appLabel())
+                .foregroundStyle(AppTheme.secondaryText)
+                .frame(width: 130, alignment: .leading)
+            Text(value)
+                .font(.appText(13))
+                .foregroundStyle(AppTheme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+        }
+    }
+
+    /// Megerősítő lap a megoldáshoz: kötelező indoklás, busy állapot és
+    /// hibaüzenet; a lista csak a szerver visszaigazolt válasza után frissül.
+    @ViewBuilder
+    private var resolveSheet: some View {
+        if let issue = model.pendingResolveIssue {
+            let code = OpsFormatting.issueCodeLabel(issue.code)
+            let subject = issue.subjectLabel?.isEmpty == false
+                ? issue.subjectLabel!
+                : "\(OpsFormatting.subjectLabel(issue.subjectKind)): \(issue.subjectId.uuidString)"
+            let submitting = model.resolveState == .submitting
+            VStack(alignment: .leading, spacing: 14) {
+                Text(AccessibilityLabels.resolveTitle(code))
+                    .font(.appText(17, weight: .semibold))
+                    .foregroundStyle(AppTheme.primaryText)
+                    .accessibilityIdentifier(AccessibilityLabels.resolveSheetIdentifier)
+                Text(subject)
+                    .font(.appLabel())
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .lineLimit(2)
+                Text(AccessibilityLabels.resolveReasonHint)
+                    .font(.appLabel())
+                    .foregroundStyle(AppTheme.secondaryText)
+                TextField(
+                    AccessibilityLabels.resolveReasonLabel,
+                    text: Binding(
+                        get: { model.resolveReason },
+                        set: { model.resolveReason = $0 }
+                    ),
+                    axis: .vertical
+                )
+                .textFieldStyle(.roundedBorder)
+                .lineLimit(3...5)
+                .accessibilityLabel(AccessibilityLabels.resolveReasonLabel)
+                .accessibilityIdentifier(AccessibilityLabels.resolveReasonIdentifier)
+                .disabled(submitting)
+
+                switch model.resolveState {
+                case .failed(let error):
+                    Text(error.userMessage)
+                        .font(.appText(12))
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier(AccessibilityLabels.resolveErrorIdentifier)
+                case .validation(let message):
+                    Text(message)
+                        .font(.appText(12))
+                        .foregroundStyle(.red)
+                        .accessibilityIdentifier(AccessibilityLabels.resolveErrorIdentifier)
+                case .submitting:
+                    HStack(spacing: 8) {
+                        ProgressView().controlSize(.small)
+                        Text(AccessibilityLabels.resolveBusyLabel)
+                            .font(.appLabel())
+                            .foregroundStyle(AppTheme.secondaryText)
+                    }
+                    .accessibilityIdentifier("ops.resolve.busy")
+                case .idle:
+                    EmptyView()
+                }
+
+                HStack(spacing: 10) {
+                    Spacer()
+                    Button(AccessibilityLabels.resolveCancelLabel) { model.cancelResolve() }
+                        .keyboardShortcut(.cancelAction)
+                        .disabled(submitting)
+                        .accessibilityIdentifier(AccessibilityLabels.resolveCancelIdentifier)
+                    Button(AccessibilityLabels.resolveConfirmLabel) {
+                        Task { await model.submitResolve() }
+                    }
+                    .keyboardShortcut(.defaultAction)
+                    .disabled(submitting)
+                    .accessibilityIdentifier(AccessibilityLabels.resolveConfirmIdentifier)
+                }
+            }
+            .padding(24)
+            .frame(minWidth: 460)
+            .background(AppTheme.background)
+        }
     }
 
     @ViewBuilder
@@ -1282,22 +1454,28 @@ struct OperationsView: View {
                     .foregroundStyle(AppTheme.secondaryText)
                     .accessibilityIdentifier(AccessibilityLabels.opsAuditIdentifier)
                 Spacer()
-                Picker("Tárgy", selection: Binding(
-                    get: { model.auditSubjectKind ?? "" },
-                    set: { model.auditSubjectKind = $0.isEmpty ? nil : $0 }
-                )) {
-                    Text("Minden tárgy").tag("")
-                    ForEach(["match", "team", "competition", "day"], id: \.self) { kind in
-                        Text(kind).tag(kind)
+                Button(AccessibilityLabels.auditResetLabel) {
+                    auditRange = "all"
+                    model.updateAuditQuery { query in
+                        query.actor = nil
+                        query.action = nil
+                        query.subjectKind = nil
+                        query.from = nil
+                        query.to = nil
                     }
                 }
-                .pickerStyle(.menu)
-                .frame(width: 160)
-                .accessibilityIdentifier("ops.audit.filter")
+                .buttonStyle(.plain)
+                .font(.appLabel())
+                .foregroundStyle(AppTheme.accent)
+                .accessibilityIdentifier(AccessibilityLabels.auditResetIdentifier)
             }
             .padding(.horizontal, 18)
-            .padding(.vertical, 12)
-            .background(AppTheme.surface)
+            .padding(.top, 12)
+            .padding(.bottom, 8)
+
+            auditFilters
+                .padding(.horizontal, 18)
+                .padding(.bottom, 10)
 
             Rectangle().fill(AppTheme.hairline).frame(height: 1)
 
@@ -1311,6 +1489,94 @@ struct OperationsView: View {
         .clipShape(RoundedRectangle(cornerRadius: 16, style: .continuous))
     }
 
+    private var auditFilters: some View {
+        HStack(spacing: 10) {
+            Picker("Tárgy", selection: Binding(
+                get: { model.auditQuery.subjectKind ?? "" },
+                set: { value in
+                    model.updateAuditQuery { $0.subjectKind = value.isEmpty ? nil : value }
+                }
+            )) {
+                Text("Minden tárgy").tag("")
+                ForEach(["match", "team", "competition", "day"], id: \.self) { kind in
+                    Text(OpsFormatting.subjectKindLabel(kind)).tag(kind)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 140)
+            .accessibilityLabel("Tárgy szűrő")
+            .accessibilityIdentifier("ops.audit.filter")
+
+            Picker(AccessibilityLabels.auditActorLabel, selection: Binding(
+                get: { model.auditQuery.actor ?? "" },
+                set: { value in
+                    model.updateAuditQuery { $0.actor = value.isEmpty ? nil : value }
+                }
+            )) {
+                Text("Minden actor").tag("")
+                ForEach(["ops", "ui", "detect", "cli"], id: \.self) { actor in
+                    Text(actor).tag(actor)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 130)
+            .accessibilityLabel(AccessibilityLabels.auditActorLabel)
+            .accessibilityIdentifier(AccessibilityLabels.auditActorIdentifier)
+
+            Picker(AccessibilityLabels.auditActionLabel, selection: Binding(
+                get: { model.auditQuery.action ?? "" },
+                set: { value in
+                    model.updateAuditQuery { $0.action = value.isEmpty ? nil : value }
+                }
+            )) {
+                Text("Minden művelet").tag("")
+                ForEach(auditActionOptions, id: \.self) { action in
+                    Text(OpsFormatting.auditActionLabel(action)).tag(action)
+                }
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(maxWidth: 190)
+            .accessibilityLabel(AccessibilityLabels.auditActionLabel)
+            .accessibilityIdentifier(AccessibilityLabels.auditActionIdentifier)
+
+            Picker(AccessibilityLabels.auditRangeLabel, selection: $auditRange) {
+                Text("Minden idő").tag("all")
+                Text("24 óra").tag("24h")
+                Text("7 nap").tag("7d")
+            }
+            .labelsHidden()
+            .pickerStyle(.menu)
+            .frame(width: 120)
+            .onChange(of: auditRange) { _, value in
+                model.updateAuditQuery { query in
+                    switch value {
+                    case "24h":
+                        query.from = Date().addingTimeInterval(-86_400)
+                        query.to = nil
+                    case "7d":
+                        query.from = Date().addingTimeInterval(-7 * 86_400)
+                        query.to = nil
+                    default:
+                        query.from = nil
+                        query.to = nil
+                    }
+                }
+            }
+            .accessibilityLabel(AccessibilityLabels.auditRangeLabel)
+            .accessibilityIdentifier(AccessibilityLabels.auditRangeIdentifier)
+
+            Spacer()
+        }
+    }
+
+    private let auditActionOptions = [
+        "issue_resolved", "manual_match_edit", "issues_detected",
+        "identity_approve_create", "match_dedupe_merge",
+    ]
+
     @ViewBuilder
     private var auditList: some View {
         switch model.auditState {
@@ -1320,14 +1586,37 @@ struct OperationsView: View {
             ErrorStateView(message: error.userMessage, retry: { Task { await model.loadAudit() } })
         case .loaded(let response):
             if response.entries.isEmpty {
-                Text(AccessibilityLabels.auditEmptyTitle)
+                let filtered = model.auditQuery.actor != nil || model.auditQuery.action != nil
+                    || model.auditQuery.subjectKind != nil || model.auditQuery.from != nil
+                Text(filtered ? AccessibilityLabels.auditEmptyFilteredTitle : AccessibilityLabels.auditEmptyTitle)
                     .foregroundStyle(AppTheme.secondaryText)
                     .padding(20)
+                    .frame(maxWidth: .infinity, alignment: .leading)
                     .accessibilityIdentifier(AccessibilityLabels.auditEmptyIdentifier)
             } else {
                 ForEach(response.entries) { entry in
                     auditRow(entry)
                     Rectangle().fill(AppTheme.hairline).frame(height: 1).padding(.leading, 18)
+                }
+                let hasMore = response.hasMore ?? ((response.total ?? response.count) > response.entries.count)
+                if hasMore, response.nextCursor != nil {
+                    Button(AccessibilityLabels.auditLoadMoreLabel) {
+                        Task { await model.loadMoreAudit() }
+                    }
+                    .buttonStyle(.plain)
+                    .font(.appLabel(11))
+                    .foregroundStyle(AppTheme.accent)
+                    .padding(.horizontal, 18)
+                    .padding(.vertical, 12)
+                    .accessibilityIdentifier(AccessibilityLabels.auditLoadMoreIdentifier)
+                }
+                if let total = response.total {
+                    Text("\(response.entries.count) / \(total) esemény")
+                        .font(.appLabel())
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .padding(.horizontal, 18)
+                        .padding(.vertical, 10)
+                        .frame(maxWidth: .infinity, alignment: .leading)
                 }
             }
         }
@@ -1335,24 +1624,36 @@ struct OperationsView: View {
 
     private func auditRow(_ entry: AuditEntryRowDTO) -> some View {
         let time = OpsFormatting.timestamp(entry.createdAt)
-        let subject = "\(entry.subjectKind): \(entry.subjectId?.uuidString.prefix(8) ?? "-")"
-        return HStack(spacing: 12) {
+        let subjectKind = OpsFormatting.subjectKindLabel(entry.subjectKind)
+        let subject = "\(subjectKind): \(entry.subjectId?.uuidString.prefix(8) ?? "—")"
+        let action = OpsFormatting.auditActionLabel(entry.action)
+        let details = OpsFormatting.detailItems(entry.detail)
+        let detailText = details.map { "\($0.label): \($0.value)" }.joined(separator: " · ")
+        return HStack(alignment: .top, spacing: 12) {
             Image(systemName: "clock.arrow.circlepath").foregroundStyle(AppTheme.secondaryText)
             VStack(alignment: .leading, spacing: 3) {
-                Text(entry.action)
+                Text(action)
                     .font(.appText(13))
                     .foregroundStyle(AppTheme.primaryText)
                     .accessibilityIdentifier(AccessibilityLabels.auditEntryIdentifier(for: entry.id))
                 Text("\(time) · \(entry.actor) · \(subject)")
                     .font(.appLabel())
                     .foregroundStyle(AppTheme.secondaryText)
+                if !details.isEmpty {
+                    Text(detailText)
+                        .font(.appLabel())
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(3)
+                        .accessibilityIdentifier(AccessibilityLabels.auditDetailIdentifier(for: entry.id))
+                }
             }
             Spacer()
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
         .accessibilityLabel(AccessibilityLabels.auditEntryLabel(
-            time: time, actor: entry.actor, action: entry.action, subject: subject
+            time: time, actor: entry.actor, action: action, subject: subject,
+            detail: detailText
         ))
     }
 }

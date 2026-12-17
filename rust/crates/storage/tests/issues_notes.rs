@@ -6,7 +6,9 @@ use chrono::NaiveDate;
 use football_domain::ops::{IssueCode, IssueSeverity, IssueSource, IssueSubjectKind, NoteKind};
 use football_storage::repositories::detect;
 use football_storage::repositories::history;
-use football_storage::repositories::issue::{self, IssueFilter, IssueScope, NewIssue};
+use football_storage::repositories::issue::{
+    self, IssueFilter, IssueScope, NewIssue, ResolveIssueInput,
+};
 use football_storage::repositories::note::{self, NotePatch};
 use football_storage::test_support::{seed_min_match, test_pool};
 use serde_json::json;
@@ -67,11 +69,32 @@ async fn resolved_issue_is_kept_but_a_new_open_one_is_created() {
     )
     .await
     .unwrap();
-    assert!(issue::resolve(&pool, first).await.unwrap());
-    assert!(
-        !issue::resolve(&pool, first).await.unwrap(),
-        "újra lezárás nem ír"
-    );
+    let closed = issue::resolve_with_audit(
+        &pool,
+        ResolveIssueInput {
+            issue_id: first,
+            actor: "ops",
+            reason: "teszt lezárás",
+            idempotency_key: "storage-test-close-1",
+        },
+    )
+    .await
+    .unwrap();
+    assert!(closed.changed);
+    assert!(closed.audit_id.is_some());
+    let again = issue::resolve_with_audit(
+        &pool,
+        ResolveIssueInput {
+            issue_id: first,
+            actor: "ops",
+            reason: "újra lezárás",
+            idempotency_key: "storage-test-close-2",
+        },
+    )
+    .await
+    .unwrap();
+    assert!(!again.changed, "újra lezárás nem ír");
+    assert!(again.reused);
     let second = issue::upsert_seen(
         &pool,
         &match_issue(match_id, IssueCode::OpenPast, IssueSeverity::Info),

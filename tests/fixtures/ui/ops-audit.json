@@ -6,7 +6,10 @@
       "action": "manual_match_edit",
       "subject_kind": "match",
       "subject_id": "11111111-1111-1111-1111-111111111111",
-      "detail": {},
+      "detail": {
+        "note": "odds kézi ellenőrzés",
+        "field_key": "kickoff_at"
+      },
       "created_at": "2026-11-20T12:00:00Z"
     },
     {
@@ -15,9 +18,16 @@
       "action": "issues_detected",
       "subject_kind": "day",
       "subject_id": null,
-      "detail": {},
+      "detail": {
+        "rows": 4,
+        "ok": true
+      },
       "created_at": "2026-11-20T11:00:00Z"
     }
   ],
-  "count": 2
+  "count": 2,
+  "total": 3,
+  "has_more": true,
+  "next_cursor": "v1:1763640000000000:bbbbbbbb-0000-0000-0000-000000000002",
+  "as_of": "2026-11-20T12:30:00Z"
 }

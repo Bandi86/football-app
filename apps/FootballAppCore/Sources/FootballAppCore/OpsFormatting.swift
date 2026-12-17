@@ -1,5 +1,20 @@
 import Foundation
 
+/// Egy allowlistelt részlet-mező emberi címkével és értékkel (audit/issue detail).
+public struct OpsDetailItem: Equatable, Sendable, Identifiable {
+    public let key: String
+    public let label: String
+    public let value: String
+
+    public var id: String { key }
+
+    public init(key: String, label: String, value: String) {
+        self.key = key
+        self.label = label
+        self.value = value
+    }
+}
+
 /// Üzemeltetési szövegek egyetlen forrása. A szín itt sem hordoz egyedül
 /// információt: minden jelhez tartozik magyar szöveg is.
 public enum OpsFormatting {
@@ -111,6 +126,98 @@ public enum OpsFormatting {
         if coverage.fetching > 0 { parts.append("lekérés alatt \(coverage.fetching)") }
         if coverage.skipped > 0 { parts.append("kihagyva \(coverage.skipped)") }
         return parts.joined(separator: " · ")
+    }
+
+    /// RFC 3339 időbélyeg az API `from`/`to` szűrőihez.
+    public static func iso8601(_ date: Date) -> String {
+        let formatter = ISO8601DateFormatter()
+        formatter.formatOptions = [.withInternetDateTime]
+        return formatter.string(from: date)
+    }
+
+    /// Tárgy-típus emberi címkéje (audit-sorokhoz).
+    public static func subjectKindLabel(_ raw: String) -> String {
+        switch raw {
+        case "match": return "Meccs"
+        case "team": return "Csapat"
+        case "competition": return "Verseny"
+        case "day": return "Nap"
+        default: return raw.isEmpty ? "Ismeretlen tárgy" : raw
+        }
+    }
+
+    /// Audit-akciók magyar címkéje; ismeretlen akciónál a nyers név marad.
+    public static func auditActionLabel(_ action: String) -> String {
+        switch action {
+        case "manual_match_edit": return "Kézi meccsszerkesztés"
+        case "issue_resolved": return "Hiányjel lezárva"
+        case "issues_detected": return "Hiányjelek észlelve"
+        case "identity_approve_create": return "Identitás jóváhagyva"
+        case "match_dedupe_merge": return "Duplikátum összevonva"
+        case "player_import": return "Játékosimport"
+        case "team_stats_import": return "Csapatstatisztika-import"
+        case "referee_null_backfill": return "Játékvezető pótlása"
+        case "research_match_link": return "Kutatási meccs-link"
+        case "match_team_relink": return "Csapat újrakapcsolása"
+        default: return action.isEmpty ? "Ismeretlen művelet" : action
+        }
+    }
+
+    private static func detailLabel(_ key: String) -> String {
+        switch key {
+        case "reason": return "Indoklás"
+        case "note": return "Megjegyzés"
+        case "policy": return "Szabályzat"
+        case "rule", "rule_key": return "Szabály"
+        case "source": return "Forrás"
+        case "source_ref": return "Forrás-hivatkozás"
+        case "file": return "Fájl"
+        case "batch": return "Köteg"
+        case "rows": return "Sorok"
+        case "official_rows": return "Hivatalos sorok"
+        case "uid": return "Azonosító"
+        case "ok": return "Rendben"
+        case "duplicate_id": return "Duplikátum"
+        case "home": return "Hazai"
+        case "away": return "Vendég"
+        case "competition": return "Verseny"
+        case "winner": return "Győztes"
+        case "label": return "Címke"
+        case "date": return "Dátum"
+        case "code": return "Kód"
+        case "issue_id": return "Hiányjel"
+        case "match_id": return "Meccs"
+        case "severity": return "Súlyosság"
+        case "side": return "Oldal"
+        case "bytes": return "Méret (byte)"
+        case "key": return "Kulcs"
+        case "field_key": return "Mező"
+        case "action": return "Művelet"
+        case "reverify_day": return "Újraellenőrzés napja"
+        default: return key.replacingOccurrences(of: "_", with: " ")
+        }
+    }
+
+    private static let detailPriority: [String] = [
+        "reason", "note", "policy", "rule", "rule_key", "source", "source_ref",
+        "file", "batch", "rows", "official_rows", "ok",
+    ]
+
+    /// Az allowlistelt `detail` emberi mezői: az indoklás/megjegyzés elöl,
+    /// a többi kulcs rendezve; az ismeretlen kulcs is olvasható marad.
+    public static func detailItems(_ detail: JSONValue?) -> [OpsDetailItem] {
+        guard case .object(let fields)? = detail else { return [] }
+        let keys = fields.keys.sorted { lhs, rhs in
+            let l = detailPriority.firstIndex(of: lhs) ?? Int.max
+            let r = detailPriority.firstIndex(of: rhs) ?? Int.max
+            return l == r ? lhs < rhs : l < r
+        }
+        return keys.compactMap { key in
+            guard let value = fields[key] else { return nil }
+            let text = value.displayText
+            guard !text.isEmpty else { return nil }
+            return OpsDetailItem(key: key, label: detailLabel(key), value: text)
+        }
     }
 
     /// A `/v1/ops/summary?date=` és a DTO `date` mezőjének közös kulcsa.

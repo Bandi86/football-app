@@ -1005,8 +1005,8 @@ final class FootballAppUITests: XCTestCase {
                 .map { $0.identifier }.filter { !$0.isEmpty }
             XCTFail("az audit esemény hiányzik; AX: \(found.prefix(80).joined(separator: ", "))")
         }
-        XCTAssertTrue(textElement(valueContains: "manual_match_edit", in: app).exists,
-                      "az audit akció szövege hiányzik")
+        XCTAssertTrue(textElement(valueContains: "Kézi meccsszerkesztés", in: app).exists,
+                      "az audit akció magyar szövege hiányzik")
     }
 
     /// S174 — az összefoglaló dátuma nem a mai napra van rögzítve: a választó
@@ -1037,6 +1037,76 @@ final class FootballAppUITests: XCTestCase {
         let resolve = element("ops.issue.resolve.AAAAAAAA-0000-0000-0000-000000000001", in: app)
         XCTAssertTrue(resolve.waitForExistence(timeout: 15), "a megoldás akció hiányzik")
         XCTAssertTrue(resolve.label.contains("Jel megoldottnak jelölése"), resolve.label)
+    }
+
+    func testOperationsResolveRequiresConfirmationAndReason() throws {
+        let app = try openOperations(Self.loadedPort)
+        let resolve = element("ops.issue.resolve.AAAAAAAA-0000-0000-0000-000000000001", in: app)
+        XCTAssertTrue(resolve.waitForExistence(timeout: 15), "a megoldás akció hiányzik")
+        resolve.click()
+        let sheetTitle = element("ops.resolve.sheet", in: app)
+        XCTAssertTrue(sheetTitle.waitForExistence(timeout: 10), "a megerősítő lap nem jelent meg")
+        let confirm = element("ops.resolve.confirm", in: app)
+        XCTAssertTrue(confirm.exists, "a megerősítő gomb hiányzik")
+        confirm.click()
+        let error = element("ops.resolve.error", in: app)
+        XCTAssertTrue(error.waitForExistence(timeout: 10), "az üres indoklás hibája nem jelenik meg")
+        XCTAssertTrue(error.label.contains("kötelező"), error.label)
+        XCTAssertTrue(sheetTitle.exists, "hiba után a lap nyitva marad")
+
+        let reason = element("ops.resolve.reason", in: app)
+        reason.click()
+        reason.typeText("ellenőrizve az idővonalon")
+        confirm.click()
+        XCTAssertTrue(waitForGone(sheetTitle, timeout: 15), "sikeres lezárás után a lap nem záródott be")
+    }
+
+    func testOperationsIssueInspectorShowsDetailsAndOpensMatch() throws {
+        let app = try openOperations(Self.loadedPort)
+        let issue = element("ops.issue.AAAAAAAA-0000-0000-0000-000000000001", in: app)
+        XCTAssertTrue(issue.waitForExistence(timeout: 15), "a hiányjel nem jelenik meg")
+        issue.click()
+        let detail = element("ops.issue.detail", in: app)
+        XCTAssertTrue(detail.waitForExistence(timeout: 10), "a jel részletei nem jelennek meg")
+        XCTAssertTrue(detail.label.contains("Hiányzó odds"), detail.label)
+        XCTAssertTrue(detail.label.contains("megoldatlan"), detail.label)
+        let openMatch = element("ops.issue.openMatch", in: app)
+        XCTAssertTrue(openMatch.waitForExistence(timeout: 10), "a meccs megnyitása gomb hiányzik")
+        openMatch.click()
+        XCTAssertTrue(element("home.route.title", in: app).waitForExistence(timeout: 15),
+                      "a meccs útvonal nem nyílt meg")
+    }
+
+    func testOperationsAuditFilterAndLoadMore() throws {
+        let app = try openOperations(Self.loadedPort)
+        let auditTab = element("ops.tab.audit", in: app)
+        XCTAssertTrue(auditTab.waitForExistence(timeout: 10), "az Audit fül hiányzik")
+        auditTab.click()
+        let first = element("ops.audit.BBBBBBBB-0000-0000-0000-000000000001", in: app)
+        let second = element("ops.audit.BBBBBBBB-0000-0000-0000-000000000002", in: app)
+        XCTAssertTrue(first.waitForExistence(timeout: 15), "az első audit esemény hiányzik")
+        XCTAssertTrue(textElement(valueContains: "Megjegyzés: odds kézi ellenőrzés", in: app).exists,
+                      "az audit emberi részlete hiányzik")
+
+        let loadMore = element("ops.audit.loadMore", in: app)
+        XCTAssertTrue(loadMore.waitForExistence(timeout: 10), "a Továbbiak gomb hiányzik")
+        loadMore.click()
+        let third = element("ops.audit.BBBBBBBB-0000-0000-0000-000000000003", in: app)
+        XCTAssertTrue(third.waitForExistence(timeout: 15), "a következő audit-oldal nem töltődött be")
+
+        let actorPicker = element("ops.audit.actor", in: app)
+        XCTAssertTrue(actorPicker.waitForExistence(timeout: 10), "az actor szűrő hiányzik")
+        actorPicker.click()
+        let uiOption = app.menuItems["ui"]
+        XCTAssertTrue(uiOption.waitForExistence(timeout: 5), "az actor menüpont hiányzik")
+        uiOption.click()
+        XCTAssertTrue(waitForGone(second, timeout: 10), "az actor szűrő nem rejtette el a nem illeszkedő eseményt")
+        XCTAssertTrue(first.waitForExistence(timeout: 10), "az illeszkedő esemény eltűnt")
+
+        let reset = element("ops.audit.reset", in: app)
+        XCTAssertTrue(reset.exists, "a szűrők törlése gomb hiányzik")
+        reset.click()
+        XCTAssertTrue(second.waitForExistence(timeout: 10), "a szűrő törlése nem hozta vissza a listát")
     }
 
     func testOperationsSearchFiltersIssuesInline() throws {

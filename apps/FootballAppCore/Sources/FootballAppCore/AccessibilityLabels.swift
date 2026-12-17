@@ -374,23 +374,77 @@ public enum AccessibilityLabels {
     public static let opsAuditIdentifier = "ops.audit"
     public static let auditEmptyIdentifier = "ops.audit.empty"
     public static let auditEmptyTitle = "Még nincs audit-esemény."
+    public static let auditEmptyFilteredTitle = "Nincs a szűrőnek megfelelő audit-esemény."
 
     public static func auditEntryLabel(
         time: String,
         actor: String,
         action: String,
-        subject: String
+        subject: String,
+        detail: String? = nil
     ) -> String {
-        "\(time), \(actor), \(action), \(subject)"
+        var parts = [time, actor, action, subject]
+        if let detail, !detail.isEmpty { parts.append(detail) }
+        return parts.joined(separator: ", ")
     }
 
     public static func auditEntryIdentifier(for id: UUID) -> String {
         "ops.audit.\(id.uuidString)"
     }
 
+    public static func auditDetailIdentifier(for id: UUID) -> String {
+        "ops.audit.detail.\(id.uuidString)"
+    }
+
+    public static let auditActorIdentifier = "ops.audit.actor"
+    public static let auditActorLabel = "Actor szűrő"
+    public static let auditActionIdentifier = "ops.audit.action"
+    public static let auditActionLabel = "Action szűrő"
+    public static let auditRangeIdentifier = "ops.audit.range"
+    public static let auditRangeLabel = "Időszak"
+    public static let auditResetIdentifier = "ops.audit.reset"
+    public static let auditResetLabel = "Szűrők törlése"
+    public static let auditLoadMoreIdentifier = "ops.audit.loadMore"
+    public static let auditLoadMoreLabel = "További audit-események"
+
+    public static let issueDetailIdentifier = "ops.issue.detail"
+    public static let issueDetailSectionLabel = "Jel részletei"
+    public static let issueOpenMatchIdentifier = "ops.issue.openMatch"
+    public static let issueOpenMatchLabel = "Meccs megnyitása"
+
     public static let issueResolveLabel = "Jel megoldottnak jelölése"
 
     public static func issueResolveIdentifier(for id: UUID) -> String {
         "ops.issue.resolve.\(id.uuidString)"
+    }
+
+    public static let resolveSheetIdentifier = "ops.resolve.sheet"
+    public static let resolveReasonIdentifier = "ops.resolve.reason"
+    public static let resolveReasonLabel = "Megoldás indoklása"
+    public static let resolveReasonHint = "Kötelező, rövid indoklás (pl. miért tekinthető megoldottnak)."
+    public static let resolveConfirmIdentifier = "ops.resolve.confirm"
+    public static let resolveConfirmLabel = "Megoldottnak jelölöm"
+    public static let resolveCancelIdentifier = "ops.resolve.cancel"
+    public static let resolveCancelLabel = "Mégse"
+    public static let resolveBusyLabel = "Megoldás folyamatban…"
+    public static let resolveErrorIdentifier = "ops.resolve.error"
+    public static let resolveReasonRequiredMessage = "Az indoklás megadása kötelező."
+
+    public static func resolveTitle(_ code: String) -> String {
+        "Jel megoldottnak jelölése: \(code)"
+    }
+
+    public static func issueDetailLabel(
+        code: String,
+        severity: String,
+        subject: String,
+        source: String,
+        firstSeen: String,
+        lastSeen: String,
+        resolved: Bool
+    ) -> String {
+        let state = resolved ? "megoldva" : "megoldatlan"
+        return "\(code), \(severity), \(subject), forrás \(source), először \(firstSeen), "
+            + "utoljára \(lastSeen), \(state)"
     }
 }

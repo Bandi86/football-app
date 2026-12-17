@@ -47,6 +47,15 @@ final class OpsModel {
         case error(APIError)
     }
 
+    /// A megoldás-művelet állapota: a lista csak visszaigazolt válasz után frissül,
+    /// hiba esetén a már betöltött lista megmarad és az indokló lap mutatja a hibát.
+    enum ResolveState: Equatable {
+        case idle
+        case submitting
+        case failed(APIError)
+        case validation(String)
+    }
+
     var state: State = .idle
     var issuesState: ListState = .idle
     var historyState: HistoryState = .idle
@@ -60,9 +69,22 @@ final class OpsModel {
         didSet { Task { await loadSummary() } }
     }
 
-    /// A globális audit-feed tárgy szerinti szűrője.
+    /// A globális audit-feed szűrője (tárgy, actor, action, időszak, cursor).
+    var auditQuery = AuditQueryDTO() {
+        didSet {
+            if oldValue != auditQuery {
+                Task { await loadAudit() }
+            }
+        }
+    }
+
+    /// A globális audit-feed tárgy szerinti szűrője (kompatibilitás a nézettel).
     var auditSubjectKind: String? {
-        didSet { Task { await loadAudit() } }
+        get { auditQuery.subjectKind }
+        set {
+            let normalized = newValue?.isEmpty == false ? newValue : nil
+            updateAuditQuery { $0.subjectKind = normalized }
+        }
     }
 
     /// Az oldal scope-ja: globális vagy mai nap. Váltáskor minden
@@ -74,8 +96,17 @@ final class OpsModel {
         didSet { Task { await loadIssues() } }
     }
 
-    /// Kiválasztott jel: meccs-tárgy esetén az idővonal részletezője nyílik meg.
+    /// Kiválasztott jel: a részletező lap (leírás + idővonal) nyílik meg.
     private(set) var selectedIssue: IssueRowDTO?
+
+    /// A megoldás-megerősítő lap állapota.
+    private(set) var pendingResolveIssue: IssueRowDTO?
+    var resolveReason = ""
+    private(set) var resolveState: ResolveState = .idle
+    private(set) var resolveIdempotencyKey = ""
+    /// Az utolsó visszaigazolt lezárás válasza (audit_id, reused, resolved_at).
+    private(set) var lastResolveOutcome: ResolveResponseDTO?
+    private var resolveKeyReason: String?
 
     private let loader: any RuntimeInfoLoading
     private let serviceFactory: (RuntimeInfo) throws -> OpsService
@@ -85,6 +116,7 @@ final class OpsModel {
     private var summaryGeneration = 0
     private var auditGeneration = 0
     private var sourcesGeneration = 0
+    private var resolveGeneration = 0
 
     init(
         loader: any RuntimeInfoLoading = RuntimeInfoLoader(),
@@ -234,15 +266,31 @@ final class OpsModel {
         }
     }
 
+    /// Bármely audit-szűrő módosítása: a cursor nullázódik (új pillanatkép) és
+    /// a feed újratöltődik.
+    func updateAuditQuery(_ transform: (inout AuditQueryDTO) -> Void) {
+        var next = auditQuery
+        transform(&next)
+        next.cursor = nil
+        guard next != auditQuery else { return }
+        auditQuery = next
+    }
+
+    /// Az audit-szűrők visszaállítása az alapértelmezésre.
+    func resetAuditQuery() {
+        var next = AuditQueryDTO(limit: auditQuery.limit)
+        next.subjectId = auditQuery.subjectId
+        guard next != auditQuery else { return }
+        auditQuery = next
+    }
+
     func loadAudit() async {
         auditGeneration &+= 1
         let current = auditGeneration
         if case .loaded = auditState {} else { auditState = .loading }
         do {
             let service = try makeServiceFromRuntime()
-            let response = try await service.audit(
-                limit: 50, subjectKind: auditSubjectKind, subjectID: nil
-            )
+            let response = try await service.audit(query: auditQuery)
             guard current == auditGeneration else { return }
             auditState = .loaded(response)
         } catch is CancellationError {
@@ -252,6 +300,40 @@ final class OpsModel {
             auditState = .error(error)
         } catch {
             guard current == auditGeneration else { return }
+            auditState = .error(.network)
+        }
+    }
+
+    /// A következő audit-oldal hozzáfűzése cursorral; hiba nem törli a listát.
+    func loadMoreAudit() async {
+        guard case .loaded(let current) = auditState else { return }
+        let hasMore = current.hasMore ?? ((current.total ?? current.count) > current.entries.count)
+        guard hasMore, let cursor = current.nextCursor, !cursor.isEmpty else { return }
+        var nextQuery = auditQuery
+        nextQuery.cursor = cursor
+        nextQuery.limit = auditQuery.limit
+        let generationAtStart = auditGeneration
+        do {
+            let service = try makeServiceFromRuntime()
+            let more = try await service.audit(query: nextQuery)
+            guard generationAtStart == auditGeneration,
+                  case .loaded(let latest) = auditState else { return }
+            let merged = AuditResponseDTO(
+                entries: latest.entries + more.entries,
+                count: latest.entries.count + more.entries.count,
+                total: more.total ?? latest.total,
+                hasMore: more.hasMore,
+                nextCursor: more.nextCursor,
+                asOf: more.asOf ?? latest.asOf
+            )
+            auditState = .loaded(merged)
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            guard generationAtStart == auditGeneration else { return }
+            auditState = .error(error)
+        } catch {
+            guard generationAtStart == auditGeneration else { return }
             auditState = .error(.network)
         }
     }
@@ -276,11 +358,59 @@ final class OpsModel {
         }
     }
 
-    /// Csak ops tokenes művelet; a lista a válasz után frissül.
-    func resolveIssue(_ id: UUID) async {
+    // MARK: - Megoldás (megerősítés + indoklás + idempotencia)
+
+    /// A megoldás-megerősítő lap megnyitása egy nyitott jelhez.
+    func beginResolve(_ issue: IssueRowDTO) {
+        resolveGeneration &+= 1
+        pendingResolveIssue = issue
+        resolveReason = ""
+        resolveState = .idle
+        lastResolveOutcome = nil
+        resolveIdempotencyKey = UUID().uuidString.lowercased()
+        resolveKeyReason = nil
+    }
+
+    func cancelResolve() {
+        resolveGeneration &+= 1
+        pendingResolveIssue = nil
+        resolveReason = ""
+        resolveState = .idle
+        resolveIdempotencyKey = ""
+        resolveKeyReason = nil
+    }
+
+    /// A megerősített lezárás elküldése. Csak a szerver visszaigazolt
+    /// válasza után frissül a lista; hiba esetén a lista érintetlen marad.
+    func submitResolve() async {
+        guard let issue = pendingResolveIssue else { return }
+        if resolveState == .submitting { return }
+        let reason = resolveReason.trimmingCharacters(in: .whitespacesAndNewlines)
+        guard !reason.isEmpty else {
+            resolveState = .validation(AccessibilityLabels.resolveReasonRequiredMessage)
+            return
+        }
+        if resolveKeyReason != reason {
+            resolveIdempotencyKey = UUID().uuidString.lowercased()
+            resolveKeyReason = reason
+        }
+        let key = resolveIdempotencyKey
+        resolveGeneration &+= 1
+        let currentGeneration = resolveGeneration
+        resolveState = .submitting
         do {
             let service = try makeServiceFromRuntime()
-            _ = try await service.resolveIssue(id: id)
+            let outcome = try await service.resolveIssue(
+                id: issue.id, reason: reason, idempotencyKey: key
+            )
+            guard currentGeneration == resolveGeneration else { return }
+            lastResolveOutcome = outcome
+            resolveState = .idle
+            pendingResolveIssue = nil
+            resolveReason = ""
+            resolveIdempotencyKey = ""
+            resolveKeyReason = nil
+            // A válasz visszaigazolása után minden érintett erőforrás frissül.
             await loadIssues()
             await loadSummary()
             await loadAudit()
@@ -289,9 +419,11 @@ final class OpsModel {
         } catch is CancellationError {
             return
         } catch let error as APIError {
-            issuesState = .error(error)
+            guard currentGeneration == resolveGeneration else { return }
+            resolveState = .failed(error)
         } catch {
-            issuesState = .error(.network)
+            guard currentGeneration == resolveGeneration else { return }
+            resolveState = .failed(.network)
         }
     }
 

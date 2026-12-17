@@ -59,6 +59,12 @@ def main() -> int:
     parser.add_argument("--markets-fixture", help="opcionális részletes odds-piacok JSON")
     parser.add_argument("--prediction-fixture", help="opcionális shadow predikció JSON")
     parser.add_argument("--ops-audit-fixture", help="opcionális globális audit JSON")
+    parser.add_argument("--ops-audit-next-fixture", help="opcionális következő audit-oldal JSON (cursor lapozáshoz)")
+    parser.add_argument("--resolve-fixture", help="opcionális POST /v1/issue/{id}/resolve válasz JSON")
+    parser.add_argument("--resolve-status", type=int, default=200,
+                        help="resolve válasz státuszkód hiba szimulációjához")
+    parser.add_argument("--resolve-error-code", default="INTERNAL_ERROR")
+    parser.add_argument("--resolve-error-message", default="A hiányjel lezárása sikertelen.")
     parser.add_argument("--kittibot-day-fixture", help="opcionális Kitti Bot napi JSON")
     parser.add_argument("--kittibot-rules-fixture", help="opcionális Kitti Bot szabályok JSON")
     parser.add_argument("--kittibot-stats-fixture", help="opcionális Kitti Bot téma-statisztika JSON")
@@ -113,6 +119,8 @@ def main() -> int:
     notes_payload = read_fixture(args.notes_fixture)
     summary_payload = read_fixture(args.ops_summary_fixture)
     audit_payload = read_fixture(args.ops_audit_fixture)
+    audit_next_payload = read_fixture(args.ops_audit_next_fixture)
+    resolve_payload = read_fixture(args.resolve_fixture)
     team_payload = read_fixture(args.team_fixture)
     competition_payload = read_fixture(args.competition_fixture)
     markets_payload = read_fixture(args.markets_fixture)
@@ -188,7 +196,46 @@ def main() -> int:
             elif path == "/v1/ops/summary" and summary_payload is not None:
                 body, status = summary_payload, 200
             elif path == "/v1/ops/audit" and audit_payload is not None:
-                body, status = audit_payload, 200
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                cursor = (query.get("cursor") or [""])[0]
+                filter_keys = ("actor", "action", "subject_kind", "subject_id", "from", "to")
+                active = {
+                    key: (query.get(key) or [""])[0]
+                    for key in filter_keys
+                    if (query.get(key) or [""])[0]
+                }
+                if cursor and audit_next_payload is not None and not active:
+                    body, status = audit_next_payload, 200
+                elif active:
+                    document = json.loads(audit_payload)
+                    entries = document.get("entries", [])
+
+                    def matches(item):
+                        if active.get("actor") and item.get("actor") != active["actor"]:
+                            return False
+                        if active.get("action") and item.get("action") != active["action"]:
+                            return False
+                        if active.get("subject_kind") and item.get("subject_kind") != active["subject_kind"]:
+                            return False
+                        if active.get("subject_id") and item.get("subject_id") != active["subject_id"]:
+                            return False
+                        created = str(item.get("created_at") or "")
+                        if active.get("from") and created < active["from"]:
+                            return False
+                        if active.get("to") and created > active["to"]:
+                            return False
+                        return True
+
+                    filtered = [item for item in entries if matches(item)]
+                    document["entries"] = filtered
+                    document["count"] = len(filtered)
+                    document["total"] = len(filtered)
+                    document["has_more"] = False
+                    document["next_cursor"] = None
+                    body = json.dumps(document, ensure_ascii=False).encode("utf-8")
+                    status = 200
+                else:
+                    body, status = audit_payload, 200
             elif path.endswith("/history") and path.startswith("/v1/match/") and history_payload is not None:
                 body, status = history_payload, 200
             elif path.endswith("/notes") and path.startswith("/v1/match/") and notes_payload is not None:
@@ -234,6 +281,74 @@ def main() -> int:
                 body, status = b'{"status":"ok","service":"footballd"}', 200
             else:
                 body, status = b'{"error":"not found"}', 404
+            self.send_response(status)
+            self.send_header("Content-Type", "application/json; charset=utf-8")
+            self.send_header("Content-Length", str(len(body)))
+            self.send_header("Connection", "close")
+            self.end_headers()
+            self.wfile.write(body)
+
+        def do_POST(self):  # noqa: N802 - http.server API
+            path = self.path.split("?", 1)[0]
+            length = int(self.headers.get("Content-Length") or "0")
+            raw = self.rfile.read(length) if length else b""
+            status = 404
+            body = b'{"code":"NOT_FOUND","message":"not found"}'
+            if path.startswith("/v1/issue/") and path.endswith("/resolve"):
+                issue_id = path[len("/v1/issue/"):-len("/resolve")]
+                idempotency = (self.headers.get("Idempotency-Key") or "").strip()
+                try:
+                    request = json.loads(raw) if raw else {}
+                except json.JSONDecodeError:
+                    request = None
+                reason = str(request.get("reason") or "").strip() if isinstance(request, dict) else ""
+                if not idempotency:
+                    status = 400
+                    body = json.dumps(
+                        {"code": "BAD_REQUEST", "message": "Az Idempotency-Key fejléc kötelező."},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                elif not reason:
+                    status = 400
+                    body = json.dumps(
+                        {"code": "BAD_REQUEST", "message": "A megoldás indoklása kötelező."},
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                elif args.resolve_status != 200:
+                    status = args.resolve_status
+                    body = json.dumps(
+                        {
+                            "code": args.resolve_error_code,
+                            "message": args.resolve_error_message,
+                        },
+                        ensure_ascii=False,
+                    ).encode("utf-8")
+                elif resolve_payload is not None:
+                    document = json.loads(resolve_payload)
+                    if isinstance(document, dict):
+                        document["issue_id"] = issue_id
+                        document["resolved_at"] = (
+                            datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                        )
+                    status = 200
+                    body = json.dumps(document, ensure_ascii=False).encode("utf-8")
+                else:
+                    status = 200
+                    body = json.dumps(
+                        {
+                            "issue_id": issue_id,
+                            "resolved": True,
+                            "changed": True,
+                            "reused": False,
+                            "audit_id": "cccccccc-0000-0000-0000-000000000001",
+                            "resolved_at": (
+                                datetime.now(timezone.utc).isoformat(timespec="seconds").replace("+00:00", "Z")
+                            ),
+                            "subject_kind": "match",
+                            "subject_id": "11111111-1111-1111-1111-111111111111",
+                        },
+                        ensure_ascii=False,
+                    ).encode("utf-8")
             self.send_response(status)
             self.send_header("Content-Type", "application/json; charset=utf-8")
             self.send_header("Content-Length", str(len(body)))

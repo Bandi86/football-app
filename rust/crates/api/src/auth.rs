@@ -8,12 +8,29 @@ pub enum Scope {
     Ops,
 }
 
+/// A hitelesített token szerepe: az írások auditjában ez az actor, soha nem a
+/// kliens által küldött érték.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Principal {
+    Read,
+    Ops,
+}
+
+impl Principal {
+    pub fn actor(self) -> &'static str {
+        match self {
+            Principal::Read => "read",
+            Principal::Ops => "ops",
+        }
+    }
+}
+
 pub fn authorize(
     headers: &HeaderMap,
     scope: Scope,
     read_token: &str,
     ops_token: &str,
-) -> Result<(), AppError> {
+) -> Result<Principal, AppError> {
     let value = headers
         .get(axum::http::header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
@@ -22,14 +39,17 @@ pub fn authorize(
         .strip_prefix("Bearer ")
         .ok_or_else(AppError::unauthorized)?;
 
-    let allowed = match scope {
-        Scope::Read => token == read_token || token == ops_token,
-        Scope::Ops => token == ops_token,
+    let principal = if token == ops_token {
+        Some(Principal::Ops)
+    } else if token == read_token {
+        Some(Principal::Read)
+    } else {
+        None
     };
 
-    if allowed {
-        Ok(())
-    } else {
-        Err(AppError::unauthorized())
+    match (principal, scope) {
+        (Some(Principal::Ops), _) => Ok(Principal::Ops),
+        (Some(Principal::Read), Scope::Read) => Ok(Principal::Read),
+        _ => Err(AppError::unauthorized()),
     }
 }

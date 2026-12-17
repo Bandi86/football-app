@@ -174,6 +174,22 @@ pub async fn mark_integrity_cache_stale(pool: &PgPool) -> Result<()> {
     Ok(())
 }
 
+/// Ugyanaz a tranzakció részeként: a hívó `tx`-e commitolja a változást és
+/// az érvénytelenítést együtt; hiba esetén egyik sem marad meg.
+pub async fn mark_integrity_cache_stale_tx(
+    tx: &mut sqlx::Transaction<'_, sqlx::Postgres>,
+) -> Result<()> {
+    sqlx::query(
+        "UPDATE ops.integrity_cache
+            SET computed_at = to_timestamp(0)
+          WHERE id = 1 AND computed_at > to_timestamp(0)",
+    )
+    .execute(&mut **tx)
+    .await
+    .context("integritas cache érvénytelenítése")?;
+    Ok(())
+}
+
 /// Az /v1/ops/status integritás-blokkjához: cache-elt pillanatkép
 /// metaadatokkal (`computed_at`, `stale`). Ha nincs még cache, szinkronban
 /// számol és ment; ha elavult, a régit adja vissza és háttérben frissít.

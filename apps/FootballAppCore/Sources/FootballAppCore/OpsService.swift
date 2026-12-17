@@ -9,12 +9,8 @@ public protocol OpsService: Sendable {
     func addNote(matchID: UUID, author: String, body: String, kind: String) async throws -> MatchNoteDTO
     func editNote(id: UUID, body: String, kind: String) async throws -> MatchNoteDTO
     func summary(date: String?) async throws -> OpsSummaryDTO
-    func audit(
-        limit: Int,
-        subjectKind: String?,
-        subjectID: UUID?
-    ) async throws -> AuditResponseDTO
-    func resolveIssue(id: UUID) async throws -> ResolveResponseDTO
+    func audit(query: AuditQueryDTO) async throws -> AuditResponseDTO
+    func resolveIssue(id: UUID, reason: String, idempotencyKey: String) async throws -> ResolveResponseDTO
 }
 
 public struct HTTPOpsService: OpsService {
@@ -131,27 +127,44 @@ public struct HTTPOpsService: OpsService {
         return try await send("GET", "v1/ops/summary", query: query, body: nil, as: OpsSummaryDTO.self)
     }
 
-    public func audit(
-        limit: Int,
-        subjectKind: String?,
-        subjectID: UUID?
-    ) async throws -> AuditResponseDTO {
-        var query = [URLQueryItem(name: "limit", value: String(max(1, min(limit, 200))))]
-        if let subjectKind, !subjectKind.isEmpty {
-            query.append(URLQueryItem(name: "subject_kind", value: subjectKind))
+    public func audit(query: AuditQueryDTO) async throws -> AuditResponseDTO {
+        var items = [URLQueryItem(name: "limit", value: String(max(1, min(query.limit, 200))))]
+        if let subjectKind = query.subjectKind, !subjectKind.isEmpty {
+            items.append(URLQueryItem(name: "subject_kind", value: subjectKind))
         }
-        if let subjectID {
-            query.append(URLQueryItem(name: "subject_id", value: subjectID.uuidString))
+        if let subjectId = query.subjectId {
+            items.append(URLQueryItem(name: "subject_id", value: subjectId.uuidString))
         }
-        return try await send("GET", "v1/ops/audit", query: query, body: nil, as: AuditResponseDTO.self)
+        if let actor = query.actor, !actor.isEmpty {
+            items.append(URLQueryItem(name: "actor", value: actor))
+        }
+        if let action = query.action, !action.isEmpty {
+            items.append(URLQueryItem(name: "action", value: action))
+        }
+        if let from = query.from {
+            items.append(URLQueryItem(name: "from", value: OpsFormatting.iso8601(from)))
+        }
+        if let to = query.to {
+            items.append(URLQueryItem(name: "to", value: OpsFormatting.iso8601(to)))
+        }
+        if let cursor = query.cursor, !cursor.isEmpty {
+            items.append(URLQueryItem(name: "cursor", value: cursor))
+        }
+        return try await send("GET", "v1/ops/audit", query: items, body: nil, as: AuditResponseDTO.self)
     }
 
-    public func resolveIssue(id: UUID) async throws -> ResolveResponseDTO {
-        try await send(
+    public func resolveIssue(
+        id: UUID,
+        reason: String,
+        idempotencyKey: String
+    ) async throws -> ResolveResponseDTO {
+        let payload = try JSONSerialization.data(withJSONObject: ["reason": reason])
+        return try await send(
             "POST",
             "v1/issue/\(id.uuidString)/resolve",
             query: [],
-            body: nil,
+            body: payload,
+            headers: ["Idempotency-Key": idempotencyKey],
             as: ResolveResponseDTO.self
         )
     }
@@ -161,6 +174,7 @@ public struct HTTPOpsService: OpsService {
         _ path: String,
         query: [URLQueryItem],
         body: Data?,
+        headers: [String: String] = [:],
         as type: T.Type
     ) async throws -> T {
         var url = baseURL.appendingPathComponent(path)
@@ -170,6 +184,9 @@ public struct HTTPOpsService: OpsService {
         var request = URLRequest(url: url)
         request.httpMethod = method
         request.setValue("Bearer \(opsToken)", forHTTPHeaderField: "Authorization")
+        for (name, value) in headers {
+            request.setValue(value, forHTTPHeaderField: name)
+        }
         if body != nil {
             request.setValue("application/json", forHTTPHeaderField: "Content-Type")
             request.httpBody = body
@@ -199,11 +216,25 @@ public struct HTTPOpsService: OpsService {
         case 401:
             throw APIError.unauthorized
         case 400:
+            if let message = Self.errorMessage(from: data) {
+                throw APIError.serverMessage(message)
+            }
             throw APIError.badRequest
         case 404:
             throw APIError.notFound
+        case 409:
+            throw APIError.conflict(Self.errorMessage(from: data) ?? "")
         default:
             throw APIError.server
         }
+    }
+
+    /// A szerver tipizált JSON hibájából (`{"code","message"}`) a magyar üzenet.
+    private static func errorMessage(from data: Data) -> String? {
+        guard let object = try? JSONSerialization.jsonObject(with: data) as? [String: Any],
+              let message = object["message"] as? String,
+              !message.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty
+        else { return nil }
+        return message
     }
 }

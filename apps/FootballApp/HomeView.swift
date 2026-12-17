@@ -125,7 +125,7 @@ struct HomeView: View {
                 } else {
                     switch tab {
                     case .ops:
-                        OperationsView()
+                        OperationsView(onOpenMatch: { id in routeStack = [.match(id)] })
                     case .competitions:
                         CompetitionsView()
                     case .teams:

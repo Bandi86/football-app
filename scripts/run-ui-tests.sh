@@ -35,6 +35,7 @@ python3 scripts/ui-fixture-server.py --port "$PORT_LOADED" \
     --history-fixture tests/fixtures/ui/ops-history.json \
     --ops-summary-fixture tests/fixtures/ui/ops-summary.json \
     --ops-audit-fixture tests/fixtures/ui/ops-audit.json \
+    --ops-audit-next-fixture tests/fixtures/ui/ops-audit-next.json \
     --kittibot-day-fixture tests/fixtures/ui/kittibot-day.json \
     --kittibot-rules-fixture tests/fixtures/ui/kittibot-rules.json \
     --kittibot-stats-fixture tests/fixtures/ui/kittibot-stats.json \
@@ -54,6 +55,7 @@ python3 scripts/ui-fixture-server.py --port "$PORT_PARTIAL" --fixture tests/fixt
     --history-fixture tests/fixtures/ui/ops-history.json \
     --ops-summary-fixture tests/fixtures/ui/ops-summary.json \
     --ops-audit-fixture tests/fixtures/ui/ops-audit.json \
+    --ops-audit-next-fixture tests/fixtures/ui/ops-audit-next.json \
     --kittibot-day-fixture tests/fixtures/ui/kittibot-day.json \
     --kittibot-rules-fixture tests/fixtures/ui/kittibot-rules.json \
     --kittibot-stats-fixture tests/fixtures/ui/kittibot-stats.json \

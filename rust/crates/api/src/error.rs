@@ -70,6 +70,16 @@ impl AppError {
         }
     }
 
+    /// 409 tipizált kóddal (pl. idempotencia-kulcs ütközés).
+    pub fn conflict_with_code(code: &'static str, message: impl Into<String>) -> Self {
+        Self {
+            status: StatusCode::CONFLICT,
+            code,
+            message: message.into(),
+            conflict_match_id: None,
+        }
+    }
+
     /// A natural key más meccsre illeszkedik: 409, a válaszban a másik id.
     pub fn conflict(existing_match_id: Uuid) -> Self {
         Self {

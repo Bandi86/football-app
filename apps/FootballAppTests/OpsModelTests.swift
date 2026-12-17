@@ -20,6 +20,8 @@ final class OpsModelTests: XCTestCase {
         let summaryDateRecorder: ((String?) -> Void)?
         let sources: Result<OpsSourcesResponseDTO, APIError>
         let issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)?
+        let auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)?
+        let resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)?
 
         init(
             status: Result<OpsStatus, APIError>,
@@ -30,7 +32,9 @@ final class OpsModelTests: XCTestCase {
             resolve: Result<ResolveResponseDTO, APIError>,
             sources: Result<OpsSourcesResponseDTO, APIError> = .success(OpsSourcesResponseDTO(sources: [])),
             summaryDateRecorder: ((String?) -> Void)? = nil,
-            issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil
+            issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil,
+            auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)? = nil,
+            resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)? = nil
         ) {
             self.status = status
             self.issues = issues
@@ -41,6 +45,8 @@ final class OpsModelTests: XCTestCase {
             self.sources = sources
             self.summaryDateRecorder = summaryDateRecorder
             self.issuesResponder = issuesResponder
+            self.auditResponder = auditResponder
+            self.resolveResponder = resolveResponder
         }
 
         func status() async throws -> OpsStatus { try status.get() }
@@ -63,8 +69,14 @@ final class OpsModelTests: XCTestCase {
             summaryDateRecorder?(date)
             return try summary.get()
         }
-        func audit(limit: Int, subjectKind: String?, subjectID: UUID?) async throws -> AuditResponseDTO { try audit.get() }
-        func resolveIssue(id: UUID) async throws -> ResolveResponseDTO { try resolve.get() }
+        func audit(query: AuditQueryDTO) async throws -> AuditResponseDTO {
+            if let auditResponder { return try auditResponder(query) }
+            return try audit.get()
+        }
+        func resolveIssue(id: UUID, reason: String, idempotencyKey: String) async throws -> ResolveResponseDTO {
+            if let resolveResponder { return try resolveResponder(id, reason, idempotencyKey) }
+            return try resolve.get()
+        }
     }
 
     private let info = RuntimeInfo(port: 56782, readToken: "r", opsToken: "o")
@@ -128,7 +140,10 @@ final class OpsModelTests: XCTestCase {
         audit: Result<AuditResponseDTO, APIError>? = nil,
         sources: Result<OpsSourcesResponseDTO, APIError>? = nil,
         summaryDateRecorder: ((String?) -> Void)? = nil,
-        issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil
+        issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil,
+        resolve: Result<ResolveResponseDTO, APIError>? = nil,
+        auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)? = nil,
+        resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)? = nil
     ) -> OpsModel {
         OpsModel(
             loader: StubLoader(result: .success(info)),
@@ -139,10 +154,12 @@ final class OpsModelTests: XCTestCase {
                     history: history ?? .success(Self.sampleHistory()),
                     summary: summary ?? .success(Self.sampleSummary()),
                     audit: audit ?? .success(Self.sampleAudit()),
-                    resolve: .success(Self.sampleResolve()),
+                    resolve: resolve ?? .success(Self.sampleResolve()),
                     sources: sources ?? .success(OpsSourcesResponseDTO(sources: [])),
                     summaryDateRecorder: summaryDateRecorder,
-                    issuesResponder: issuesResponder
+                    issuesResponder: issuesResponder,
+                    auditResponder: auditResponder,
+                    resolveResponder: resolveResponder
                 )
             }
         )
@@ -305,11 +322,129 @@ final class OpsModelTests: XCTestCase {
         XCTAssertTrue(loaded.verdictExplanationHu.contains("elavult"))
     }
 
-    func testResolveIssueRefreshesLists() async {
+    func testResolveRequiresConfirmationAndReason() async {
         let model = makeModel()
         await model.loadIssues()
-        await model.resolveIssue(Self.sampleIssues().issues[0].id)
+        let issue = Self.sampleIssues().issues[0]
+        model.beginResolve(issue)
+        XCTAssertEqual(model.pendingResolveIssue?.id, issue.id)
+        model.resolveReason = "   "
+        await model.submitResolve()
+        XCTAssertEqual(model.resolveState, .validation(AccessibilityLabels.resolveReasonRequiredMessage))
+        XCTAssertNotNil(model.pendingResolveIssue, "üres indoklással a lap nem záródik be")
+        XCTAssertEqual(model.issuesState, .loaded(Self.sampleIssues()), "hiba előtt a lista nem változik")
+    }
+
+    func testResolveRefreshesListsOnlyAfterConfirmedResponse() async {
+        let model = makeModel()
+        await model.loadIssues()
+        let issue = Self.sampleIssues().issues[0]
+        model.beginResolve(issue)
+        model.resolveReason = "  ellenőrizve az idővonalon  "
+        await model.submitResolve()
+        XCTAssertNil(model.pendingResolveIssue, "sikeres válasz után bezárul a lap")
+        XCTAssertEqual(model.resolveState, .idle)
+        XCTAssertEqual(model.lastResolveOutcome?.issueId, issue.id)
         XCTAssertEqual(model.issuesState, .loaded(Self.sampleIssues()))
+    }
+
+    func testResolveFailureKeepsSheetAndList() async {
+        let model = makeModel(resolve: .failure(.server))
+        await model.loadIssues()
+        model.beginResolve(Self.sampleIssues().issues[0])
+        model.resolveReason = "indoklás"
+        await model.submitResolve()
+        XCTAssertEqual(model.resolveState, .failed(.server))
+        XCTAssertNotNil(model.pendingResolveIssue, "hiba esetén a megerősítő lap nyitva marad")
+        XCTAssertEqual(model.issuesState, .loaded(Self.sampleIssues()), "hiba esetén a lista érintetlen marad")
+    }
+
+    func testResolveRetryKeepsIdempotencyKeyForSameReason() async {
+        var keys: [String] = []
+        var shouldFail = true
+        let model = makeModel(resolveResponder: { _, _, key in
+            keys.append(key)
+            if shouldFail {
+                shouldFail = false
+                throw APIError.server
+            }
+            return Self.sampleResolve()
+        })
+        model.beginResolve(Self.sampleIssues().issues[0])
+        model.resolveReason = "ellenőrizve"
+        await model.submitResolve()
+        XCTAssertEqual(model.resolveState, .failed(.server))
+        await model.submitResolve()
+        XCTAssertEqual(keys.count, 2)
+        XCTAssertEqual(keys[0], keys[1], "ismételt próbánál ugyanaz az Idempotency-Key megy")
+        XCTAssertNil(model.pendingResolveIssue)
+        XCTAssertNotNil(model.lastResolveOutcome)
+    }
+
+    func testLoadMoreAuditUsesCursorAndMergesEntries() async {
+        var queries: [AuditQueryDTO] = []
+        let page1: AuditResponseDTO = Self.decode("""
+        {"entries":[{"id":"00000000-0000-0000-0000-000000000009","actor":"detect",
+          "action":"issues_detected","subject_kind":"day","subject_id":null,
+          "detail":{"rows":2},"created_at":"2026-11-26T12:00:00Z"}],
+         "count":1,"total":2,"has_more":true,"next_cursor":"v1:audit-next",
+         "as_of":"2026-11-26T12:00:00Z"}
+        """)
+        let page2: AuditResponseDTO = Self.decode("""
+        {"entries":[{"id":"00000000-0000-0000-0000-000000000008","actor":"ops",
+          "action":"issue_resolved","subject_kind":"match",
+          "subject_id":"00000000-0000-0000-0000-000000000002",
+          "detail":{"reason":"ellenőrizve"},"created_at":"2026-11-26T11:00:00Z"}],
+         "count":1,"total":2,"has_more":false,"next_cursor":null,
+         "as_of":"2026-11-26T12:00:00Z"}
+        """)
+        let model = makeModel(auditResponder: { query in
+            queries.append(query)
+            return query.cursor == "v1:audit-next" ? page2 : page1
+        })
+        await model.loadAudit()
+        await model.loadMoreAudit()
+        XCTAssertEqual(queries.count, 2)
+        XCTAssertEqual(queries[0].cursor, nil)
+        XCTAssertEqual(queries[1].cursor, "v1:audit-next")
+        guard case .loaded(let merged) = model.auditState else { return XCTFail() }
+        XCTAssertEqual(merged.entries.map(\.actor), ["detect", "ops"])
+        XCTAssertEqual(merged.total, 2)
+        XCTAssertEqual(merged.hasMore, false)
+        await model.loadMoreAudit()
+        XCTAssertEqual(queries.count, 2, "nincs tovább lap")
+    }
+
+    func testAuditFilterChangeResetsCursorAndReloads() async {
+        var queries: [AuditQueryDTO] = []
+        let model = makeModel(auditResponder: { query in
+            queries.append(query)
+            return Self.sampleAudit()
+        })
+        await model.loadAudit()
+        model.updateAuditQuery { query in
+            query.actor = "ops"
+            query.action = "issue_resolved"
+            query.subjectKind = "match"
+        }
+        for _ in 0..<50 {
+            if queries.count >= 2 { break }
+            await Task.yield()
+        }
+        XCTAssertEqual(queries.count, 2)
+        XCTAssertEqual(queries[1].actor, "ops")
+        XCTAssertEqual(queries[1].action, "issue_resolved")
+        XCTAssertEqual(queries[1].subjectKind, "match")
+        XCTAssertNil(queries[1].cursor)
+        model.resetAuditQuery()
+        for _ in 0..<50 {
+            if queries.count >= 3 { break }
+            await Task.yield()
+        }
+        XCTAssertEqual(queries.count, 3)
+        XCTAssertNil(queries[2].actor)
+        XCTAssertNil(queries[2].action)
+        XCTAssertNil(queries[2].subjectKind)
     }
 
     private static func sampleSources() -> OpsSourcesResponseDTO {

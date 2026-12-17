@@ -275,10 +275,10 @@ elrendezés, végül a részletek.
 
 ### U3 — Inspector, műveletek és audit (backend + kliens)
 
-- [ ] A4: audit cursor + actor/action/idő szűrő + allowlistett `detail`.
-- [ ] A5: resolve megerősítéssel, indoklással, tranzakcionális audittal;
+- [x] A4: audit cursor + actor/action/idő szűrő + allowlistett `detail`.
+- [x] A5: resolve megerősítéssel, indoklással, tranzakcionális audittal;
       a kliens csak a visszaigazolt eredmény után frissít.
-- [ ] Kliens: inspector sheet részletekkel, érintett meccs megnyitásával,
+- [x] Kliens: inspector sheet részletekkel, érintett meccs megnyitásával,
       idővonallal; Audit panel szűrhetően, emberi `detail`-lel (H10, H11).
 - **Kapu:** tranzakciós/audit tesztek (hibánál semmi nem commitol);
   idempotencia; Core mutációs állapot teszt; célzott UI teszt
