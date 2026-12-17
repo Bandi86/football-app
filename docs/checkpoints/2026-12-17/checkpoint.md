@@ -358,11 +358,31 @@
 - Visszaállás:
   `scripts/archive/2026-12/rollback-2026-12-17-flashscore-primera-stats.sql`.
 
+### Napi research automatizálás
+
+- Új script: `scripts/research-maintenance.py`; a `scripts/research-sync.sh`
+  (amit a Hermes órás `v2-research-sync-hourly.sh` hív) minden futáskor
+  meghívja `--apply`-val, a discovery job után, nem fatálisan.
+- **Stale eredmények óránként:** LiveScore nyilvános napi feedből szigorú
+  párosítással (azonos orientáció, mindkét név >= 0.82, egyértelmű találat,
+  <= 10 nap, 4 napos duplikátumvédelem) auditált API-edittel pótol; ha nincs
+  stale, hálózat nélkül kilép.
+- **Primera FlashScore napi szinkron:** a két csoport eredményoldaláról pótolja
+  az új eredményeket, az új lezárt meccsekhez pedig xG-t/csapatstatisztikát
+  importál a FlashScore stats oldalról; naponta egyszer fut markerrel.
+- Mért: dry-run 58 Primera esemény, 0 figyelmeztetés, 0 hiányzó stats;
+  apply 8,1 s; a `research-sync.sh --enqueue-only` 0,24 s alatt lefutott,
+  discovery job létrejött, marker skip működött; LiveScore 2026-12-13:
+  465 lezárt esemény. A részletes jelentés:
+  `~/Library/Logs/FootballAppV2/research-maintenance-last.json`.
+- Nyitva marad: többi liga 2026-12-i xG-je és a nem Primera-os hiányzó
+  fixture-ök automatizálása (FlashScore slug/team-map általánosítás).
+
 ### Következő döntési pont
 
-- A napi research működés javítása (automatikus frissítés és hiánypótlás),
-  hogy a hiányzó eredmények/fixture-ök/statisztikák ne kézi utómunka legyen.
-  A maradék 2026-12-i xG és a logó nélküli csapatok külön követhetők.
+- A FlashScore competition-slug/team-map általánosítása további ligák napi
+  xG/statisztika frissítéséhez; a maradék logó nélküli csapatok külön
+  követhetők.
 
 ## 8. Üzemeltetés oldal újratervezése — U4 (önálló folytatás)
 

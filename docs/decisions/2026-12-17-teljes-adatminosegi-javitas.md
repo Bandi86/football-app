@@ -419,3 +419,51 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   ugyanez a renderelt FlashScore-módszer használható, ütemezetten/backfill
   scripttel. A következő szelet a **napi research működés** javítása, hogy
   a hiánypótlás ne kézi utómunka legyen.
+
+## 23. Napi research automatizálás — automatikus stale-eredmény és Primera szinkron (2026-12-17)
+
+- Cél: a hiánypótlás ne kézi utómunka legyen; a napi research folyamat maga
+  keresse és építse be az adatokat. Új script:
+  `scripts/research-maintenance.py`; a meglévő órás
+  `scripts/research-sync.sh` (amelyet a Hermes órás `v2-research-sync-hourly.sh`
+  hív `--enqueue-only` módban) mostantól minden futáskor meghívja
+  `--apply`-val, a discovery job berakása után, nem fatálisan (hiba esetén a
+  joblánc megmarad). Nem kellett új launchd agent vagy fizetős/trial forrás.
+- **1. lépés — lejárt scheduled eredmények automatikus pótlása (óránként):**
+  a DB-ben lekérdezi a 3 óránál régebben kezdődött, scheduled, eredmény nélküli
+  meccseket (S317 hold nélkül). Ha van ilyen, a LiveScore nyilvános napi
+  feedjéből (`prod-cdn-mev-api.livescore.com`, nincs API-kulcs) tölti le a
+  szükséges napokat, és csak szigorú feltételekkel fogad el találatot: azonos
+  hazai/vendég orientáció, mindkét csapatnév hasonlóság >= 0.82, egyértelmű
+  legjobb találat (0.08 haszon), legfeljebb 10 nap eltérés, valamint
+  duplikátumvédelem (4 napon belül már lezárt azonos páros esetén nem ír).
+  Az eredményt a daemon auditált `PUT /v1/match/{id}/edit` útvonalán
+  keresztül rögzíti (observation + provenance + `core.match_result` +
+  audit + reverify), stabil idempotency kulccsal. Ha nincs stale meccs, a
+  lépés hálózat nélkül, azonnal lefut.
+- **2. lépés — Primera Federación napi FlashScore szinkron (naponta egyszer,
+  markerrel):** a két csoport FlashScore eredményoldaláról (Obscura
+  `--obey-robots fetch`) pótolja az új lezárt eredményeket API-n át, majd a
+  még FlashScore statisztikával nem rendelkező lezárt meccsekhez letölti a
+  `/summary/stats/?mid=...` oldalt és a `scripts/import-flashscore-stats.py`-val
+  importálja az xG-t és csapatstatisztikát. A napi futás egyszer fut
+  dátumonként (`~/Library/Logs/FootballAppV2/.research-maint-primera-YYYY-MM-DD.done`),
+  így nem terheli feleslegesen a forrást; `--primera-full` opcióval teljes
+  szezonos eredményoldal-görgetés is kérhető.
+- **Mért ellenőrzés (2026-12-17):**
+  - dry-run: 58 lezárt Primera esemény beolvasva a két csoport eredményoldaláról,
+    0 figyelmeztetés, 0 hiányzó FlashScore statisztika (a korábban importált
+    319/319 megmaradt);
+  - apply: 8,1 s alatt lefutott, stale találat 0 (a LiveScore lépés hálózat
+    nélkül kihagyva), marker és `~/Library/Logs/FootballAppV2/research-maintenance-last.json`
+    elkészült;
+  - a `scripts/research-sync.sh --enqueue-only` hívás 0,24 s alatt lefutott,
+    berakta a discovery jobot, majd a marker miatt a Primera lépést kihagyta,
+    a stale lépés 0 találatot adott;
+  - LiveScore feed-kontroll: 2026-12-13-ra 465 lezárt esemény érkezett
+    (pl. Arsenal–AFC Bournemouth 4–1, 2026-12-13T14:00Z).
+- **Még nyitott:** a többi liga 2026-12-i xG-je (3 858 meccs) és a nem
+  Primera-os versenyek hiányzó fixture-jei még nem automatikusak; a mostani
+  szelet a stale eredmények széles LiveScore-os lefedését és a Primera
+  eredmény/xG/statisztika napi szinkronját zárja. A következő bővítés a
+  FlashScore competition-slug/team-map általánosítása lehet további ligákra.

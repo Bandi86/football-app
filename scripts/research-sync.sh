@@ -78,12 +78,24 @@ RECENT=$(psql "$DATABASE_URL" -X -q -tA -c "
     AND status IN ('pending','leased') AND created_at > now() - interval '20 minutes';")
 if [ "$RECENT" != "0" ]; then
   log "már van friss discovery job erre a napra ($DATE) — nincs új job"
-  exit 0
+else
+  ENTITY_KEY="research-sync-${DATE}-$(TZ=Europe/Budapest date +%H%M)"
+  JOB_ID=$(psql "$DATABASE_URL" -X -q -tA -c "
+    INSERT INTO ops.job (id, source_slug, domain, entity_key, event_type, time_window, due_at, priority, status)
+    VALUES (gen_random_uuid(), 'research', 'day', '$ENTITY_KEY', 'discovery', '$DATE', now(), 5, 'pending')
+    RETURNING id;")
+  log "discovery job berakva: $JOB_ID ($ENTITY_KEY, nap: $DATE)"
 fi
 
-ENTITY_KEY="research-sync-${DATE}-$(TZ=Europe/Budapest date +%H%M)"
-JOB_ID=$(psql "$DATABASE_URL" -X -q -tA -c "
-  INSERT INTO ops.job (id, source_slug, domain, entity_key, event_type, time_window, due_at, priority, status)
-  VALUES (gen_random_uuid(), 'research', 'day', '$ENTITY_KEY', 'discovery', '$DATE', now(), 5, 'pending')
-  RETURNING id;")
-log "discovery job berakva: $JOB_ID ($ENTITY_KEY, nap: $DATE)"
+# Napi automatikus karbantartás: lejárt scheduled eredmények pótlása (LiveScore
+# nyilvános napi feed) és Primera Federación FlashScore eredmény/xG/statisztika
+# szinkron (naponta egyszer markerrel). A kimenet a research-sync.log-ba kerül;
+# hiba esetén sem állítja meg a discovery job láncot.
+if [ "${FOOTBALL_SKIP_MAINTENANCE:-0}" != "1" ]; then
+  log "napi research karbantartás indul (stale eredmények + Primera FlashScore)"
+  if python3 "$REPO/scripts/research-maintenance.py" --apply >>"$LOG" 2>&1; then
+    log "napi research karbantartás kész"
+  else
+    log "FIGYELEM: napi research karbantartás hibával állt le (nem fatális; részletek: $LOG)"
+  fi
+fi
