@@ -307,12 +307,32 @@
   withheld gate 2516; failed job 0; nyitott breaker 0; duplikált
   kickoff/fixture/cross-source 0.
 
+### Maradék 42 stale lezárása
+
+- 4 további FlashScore név-variáns találat (Lokeren, Como W, Cavese, Mafra)
+  után a maradék 38-ból:
+  - 13 eredmény-pótlás (JFL hivatalos 8, azerbajdzsáni Premyer Liqa 3,
+    mianmari M-League 1, kambodzsai Premier League 1);
+  - 22 átütemezés valós jövőbeli időpontra (FlashScore fixtures, JFL,
+    klubok hivatalos fixtures oldalai, Transfermarkt, Southern League);
+  - 1 orientációjavítás + eredmény (Stotfold 1–0 Aylesbury United; a
+    LiveScore-forrás fordított orientációját hivatalos Southern League adat
+    alapján javítottuk);
+  - 1 postponed (Kudrivka–Shakhtar Donetsk, UPL hivatalos: 2027 tavasz, dátum
+    később);
+  - 1 canceled (Tipplap hibás nembesorolású fiktív Frauen-Bundesliga sora:
+    Bremen–Leverkusen N; a valódi férfi Bundesliga-meccs 0–3 finished).
+- Audit: `ops.audit_20261217_stale_result_backfill` **157 result_backfill +
+  15 dedupe_into_existing**; `ops.audit_20261217_stale_repair_batch` (38 sor);
+  `ops.audit_event` `stale_repair_summary`; déli orientáció:
+  `ops.audit_20261217_southern_orientation_fix`.
+- Eredmény: **lejárt scheduled eredmény nélkül 0**; integritás **OK**.
+
 ### Következő döntési pont
 
-- A maradék 42 stale eredmény további FlashScore "Show more matches"
-  klikkeléssel / hiányzó liga-slugokkal pótolható; a Primera Federación
-  13 hiányzó későbbi fixture-je a fixtures oldal további görgetésével
-  szerezhető be.
+- A Primera Federación 13 hiányzó későbbi (2027-04-18 utáni) fixture-je a
+  fixtures oldal további görgetésével szerezhető be; a hátralévő munka a
+  hiányzó csapatstatisztikák/xG és a még logó nélküli csapatok felmérése.
 
 ## 8. Üzemeltetés oldal újratervezése — U4 (önálló folytatás)
 

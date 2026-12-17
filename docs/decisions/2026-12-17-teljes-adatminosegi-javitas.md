@@ -311,3 +311,49 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   `cargo clippy -p football-ingest --all-targets -- -D warnings` OK;
   `footballctl integrity` **OK** (stale 42, withheld 2516, failed job 0,
   breaker 0).
+
+## 20. Kiegészítés — a maradék 42 stale eredmény lezárása (2026-12-17)
+
+- Előbb 4 további név-variáns / időpont-találat került be a már letöltött
+  FlashScore oldalakról: Sporting Lokeren–Club Brugge KV U23 1–0,
+  Como 1907 W–Parma W 1–1, Cavese–Inter U23 1–1, Mafra–Lusitano GC 3–0
+  (stale 42 → 38).
+- A maradék 38 magyarázata többnyire v1-import / Tipplap placeholder dátum
+  volt: a FlashScore rendelt fixtures oldalain, a JFL hivatalos oldalán, a
+  klubok hivatalos fixtures/eredmény oldalain és a Southern Football League
+  hivatalos eredmény-JSON-jében talált valódi időpont/eredmény alapján:
+  - **13 eredmény-pótlás** (8 JFL hivatalos 16. forduló, 3 azerbajdzsáni
+    Premyer Liqa, 1 mianmari M-League, 1 kambodzsai Premier League);
+  - **1 orientációjavítás + eredmény**: Aylesbury United–Stotfold helyett a
+    hivatalos Southern League adat Stotfold 1–0 Aylesbury United (2026-12-12
+    15:00 UTC); a LiveScore-forrás fordítva hozta. A `core.match` hazai/vendég
+    csapatai auditáltan cserélve (`ops.audit_20261217_southern_orientation_fix`,
+    `fixture_orientation_revision` audit esemény), majd az eredmény API-n át
+    rögzítve;
+  - **22 átütemezés** valós jövőbeli időpontra: 4 szaúdi Division 1, 2 francia
+    National 1 Group C, 1 román SuperLiga, 6 szerb Prva Liga, 2 skót
+    Premiership (St Johnstone–Rangers 2027-01-13 20:00 UTC; Celtic–Hibernian
+    2027-01-13 19:45 UTC), 1 PL2, 4 PL U18, 1 Hendon–Hayes & Yeading
+    (2026-12-30 19:45 UTC), 1 maláj Super League;
+  - **1 postponed**: Kudrivka–Shakhtar Donetsk (UPL hivatalos: a 16. fordulós
+    időpont a UEFA-szereplés miatt 2027 tavaszára halasztva, dátum később);
+  - **1 canceled**: Bremen–Leverkusen N (Tipplap hibás nembesorolás miatti
+    fiktív Frauen-Bundesliga sor; a valódi Bundesliga férfi Werder
+    Bremen–Bayer Leverkusen 0–3 finished sorban már létezett ugyanabban az
+    18:30 UTC idősávban).
+- Audit: `ops.audit_20261217_stale_result_backfill` most **157**
+  `result_backfill` + **15** `dedupe_into_existing`; új
+  `ops.audit_20261217_stale_repair_batch` (38 sor: 13 result_backfill,
+  22 reschedule, 1 postponed, 1 canceled, 1 orientation_result_backfill);
+  `ops.audit_event` `stale_repair_summary`. A korábbi 89 FlashScore
+  kézi eseményből 1 Andorra-duplikátumot a napi automatikus dedupe később a
+  lejátszott CF Esperanca–Penya 3–0 sorba olvasztott; ezért 157 a
+  táblázott distinct result_backfill sorok száma.
+- Eredmény: lejárt, scheduled, eredmény nélküli meccs **42 → 0**; integritás
+  **OK**; duplikált kickoff/fixture/cross-source 0; withheld gate 2516;
+  failed job 0; nyitott breaker 0.
+- Visszaállás: a kézi szerkesztések előtti/utáni állapot az
+  `ops.audit_event.detail` (`before`/`after`) és a
+  `ops.audit_20261217_stale_repair_batch` tábla alapján visszaállítható;
+  a déli orientációcsere régi csapat-ID-i az
+  `ops.audit_20261217_southern_orientation_fix` táblában vannak.
