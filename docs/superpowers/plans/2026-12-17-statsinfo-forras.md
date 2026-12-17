@@ -317,3 +317,43 @@ F. Mért verifikáció: dry-run a dev DB-n (linkelési arány, xG-vel bíró
   és a meccs `captured_at`-je a letöltés ideje.
 - A forrás nem hozott létre új `core.match`/`core.team`/`core.competition`
   sort (DB-diff 0).
+
+## 11. Fázis 1 lezárva (2026-12-17) — folytatás 2026-12-18
+
+**Kész (commit `c1d7a42`):** a parser (`crates/ingest/src/statsinfo.rs`),
+a `footballctl statsinfo-import` CLI (dry-run/apply/limit, cache, link,
+`fact.match_stats` + `fact.match_team_stats` + `source_entity_ref` + audit),
+a `match_detail.rs` forrás-preferencia (`research` → `statsinfo` →
+`understat`), a `scripts/v2-imports.sh` órás kör, a telepített bináris
+cseréje, a forráskatalógus-bejegyzés és a checkpoint §10.
+
+**Mért eredmény:** 4 nap (12-13..12-16) → 285 `statsinfo:*` ref,
+189 `fact.match_stats` (89 xG), 5134 `fact.match_team_stats` sor.
+A teljes világmezőnyben a link ~25% (12-16: 38/189, `no_team` 117,
+`no_match` 34) — ez a holnapi munka.
+
+**A user holnapi (2026-12-18) döntése:** teljes integráció + automatizálás,
+országonként/ligánként aliasok, hogy ne legyen duplikáció; jóval nagyobb
+lefedettség + visszamenőleges backfill.
+
+**A folytatás tervpontjai:**
+
+1. **Liga-/országtérkép mérés:** `competition/1/` (909 liga / 174 ország)
+   ↔ v2 `core.competition` (ország+szint+név) párosítás; mekkora a valódi
+   lefedettség (hány ligában van v2 meccs, hányhoz van statsinfo adat).
+2. **Alias-felvétel országonként/ligánként:** a `no_team` listából a hiányzó
+   nevek → `identity.alias` (reviewed), `fold_name` one-to-one ellenőrzéssel;
+   nem hozunk létre entitást. Cél: a top-5 liga 100%, majd a többi ország.
+3. **Teljes backfill:** `--from/--to` (2025-05-10..2023-12-15 tartomány),
+   `--limit`-tel, óvatos rate limittel; a napi kör változatlanul fut.
+4. **Fázis 2:** `pstats` → `fact.match_player_stats`; `lu1/lu2/sub1/sub2` →
+   `fact.match_lineups`; `events` → `fact.match_incidents`
+   (`statsinfo::map_event` kész).
+5. **Automatizálás:** a napi órás kör megvan; kell még hibalista jelentés
+   (`no_team` top ligánként) és lefedettség-mérés (xG % a 13 ligában és a
+   teljes mezőnyben).
+6. **Licenc/ToS:** tisztázatlan (whitelabel termék, nincs ToS link az API-n)
+   — a user döntése; addig csak enrichment, nem kanonikus forrás.
+
+**Átadó:** `~/Documents/Obsidian Vault/notes/handoff-2026-12-17-statsinfo.md`
+**Emlékeztető cron:** `9acb0e5c4684` (2026-12-18 08:30 CET, once, origin).
