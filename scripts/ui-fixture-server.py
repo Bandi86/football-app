@@ -53,6 +53,7 @@ def main() -> int:
     parser.add_argument("--issues-fixture", help="opcionális hiányjel-listája JSON")
     parser.add_argument("--issues-next-fixture", help="opcionális következő lap JSON (cursor lapozáshoz)")
     parser.add_argument("--ops-sources-fixture", help="opcionális gazdag forrás-egészség JSON")
+    parser.add_argument("--ops-system-fixture", help="opcionális rendszer-egészség aggregátum JSON")
     parser.add_argument("--history-fixture", help="opcionális meccs-idővonal JSON")
     parser.add_argument("--notes-fixture", help="opcionális meccsjegyzetek JSON")
     parser.add_argument("--ops-summary-fixture", help="opcionális napi összefoglaló JSON")
@@ -115,6 +116,7 @@ def main() -> int:
     issues_payload = read_fixture(args.issues_fixture)
     issues_next_payload = read_fixture(args.issues_next_fixture)
     ops_sources_payload = read_fixture(args.ops_sources_fixture)
+    ops_system_payload = read_fixture(args.ops_system_fixture)
     history_payload = read_fixture(args.history_fixture)
     notes_payload = read_fixture(args.notes_fixture)
     summary_payload = read_fixture(args.ops_summary_fixture)
@@ -142,6 +144,8 @@ def main() -> int:
                 body, status = ops_status_payload, 200
             elif path == "/v1/ops/sources" and ops_sources_payload is not None:
                 body, status = ops_sources_payload, 200
+            elif path == "/v1/ops/system" and ops_system_payload is not None:
+                body, status = ops_system_payload, 200
             elif path == "/v1/issues" and issues_payload is not None:
                 query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
                 if query.get("cursor") and issues_next_payload is not None:

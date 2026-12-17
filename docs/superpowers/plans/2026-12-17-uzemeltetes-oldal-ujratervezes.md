@@ -286,10 +286,10 @@ elrendezés, végül a részletek.
 
 ### U4 — Rendszer-egészség és Adatminőség panel (backend + kliens)
 
-- [ ] A1 folytatás / A6: a rendszer-egészség adatok (daemon uptime és
+- [x] A1 folytatás / A6: a rendszer-egészség adatok (daemon uptime és
       utolsó tick, következő futások, DB-méret és fő darabszámok, kapu-
       megoszlás, withheld okok) read-only aggregátumként.
-- [ ] Kliens: Adatminőség panel a hard hibák és az adathiány
+- [x] Kliens: Adatminőség panel a hard hibák és az adathiány
       szétválasztásával, withheld-ok bontásával; Rendszer-egészség panel;
       „Újraszámítás” csak ha az A1 recompute jóváhagyott.
 - **Kapu:** aggregátum-tesztek (nulla vs. ismeretlen), UI teszt,

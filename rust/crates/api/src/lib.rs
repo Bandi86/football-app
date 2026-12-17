@@ -2,6 +2,7 @@ pub mod auth;
 pub mod error;
 pub mod openapi;
 pub mod routes;
+pub mod telemetry;
 
 use std::path::PathBuf;
 
@@ -21,6 +22,7 @@ pub struct AppState {
 }
 
 pub fn router(state: AppState) -> Router {
+    telemetry::ensure_started();
     Router::new()
         .route("/v1/health", get(routes::health::health))
         .route("/v1/ai/ask", post(routes::ai::ask))
@@ -115,6 +117,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route("/v1/ops/status", get(routes::ops::status))
         .route("/v1/ops/sources", get(routes::ops::sources))
+        .route("/v1/ops/system", get(routes::ops_system::system))
         .route("/v1/ops/audit", get(routes::audit::audit))
         .route("/v1/ops/summary", get(routes::summary::summary))
         .route(

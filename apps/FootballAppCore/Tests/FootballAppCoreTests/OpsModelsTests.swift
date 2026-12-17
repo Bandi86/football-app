@@ -234,4 +234,87 @@ struct OpsModelsTests {
         """.data(using: .utf8)!)
         #expect(OpsFormatting.coverageSummary(empty) == "még nincs lefedettségi adat")
     }
+
+    @Test func decodesSystemHealthDistinguishingNullFromZero() throws {
+        let json = """
+        {"as_of":"2026-11-20T12:00:00Z",
+         "daemon":{"pid":4242,"started_at":"2026-11-20T09:00:00Z","uptime_seconds":10800},
+         "worker":{"last_tick_at":null,"pending_jobs":0,"leased_jobs":0,"failed_jobs":0,
+                   "next_run_at":null,"next_runs":[]},
+         "database":{"size_bytes":26843545600,"matches":1235657,"teams":25554,
+                     "issues":4918,"audit_events":158692},
+         "publish_gates":{"verified_publish":10,"provisional_publish":0,
+                          "withheld":3,"quarantined":0},
+         "withheld_reasons":[{"rule_key":"MATCH_RESULT_REQUIRED","count":2}],
+         "withheld_without_blocker":1}
+        """.data(using: .utf8)!
+        let system = try APIDecoding.makeDecoder().decode(OpsSystemDTO.self, from: json)
+        #expect(system.daemon.pid == 4242)
+        #expect(system.daemon.uptimeSeconds == 10800)
+        #expect(system.worker.lastTickAt == nil, "nincs tick: ismeretlen, nem nulla időpont")
+        #expect(system.worker.nextRunAt == nil, "nincs függő job: ismeretlen, nem nulla időpont")
+        #expect(system.worker.pendingJobs == 0)
+        #expect(system.worker.failedJobs == 0)
+        #expect(system.worker.nextRuns.isEmpty)
+        #expect(system.database.sizeBytes == 26843545600)
+        #expect(system.database.matches == 1235657)
+        #expect(system.publishGates.withheld == 3)
+        #expect(system.publishGates.provisionalPublish == 0)
+        #expect(system.withheldReasons.first?.ruleKey == "MATCH_RESULT_REQUIRED")
+        #expect(system.withheldReasons.first?.count == 2)
+        #expect(system.withheldWithoutBlocker == 1)
+    }
+
+    @Test func decodesSystemHealthWithScheduledRunAndMissingOptionalAggregates() throws {
+        let json = """
+        {"as_of":"2026-11-20T12:00:00Z",
+         "daemon":{"pid":7,"started_at":"2026-11-20T09:00:00Z","uptime_seconds":59},
+         "worker":{"last_tick_at":"2026-11-20T11:59:30Z","pending_jobs":1,
+                   "leased_jobs":2,"failed_jobs":3,
+                   "next_run_at":"2026-11-20T12:30:00Z",
+                   "next_runs":[{"source_slug":"research","due_at":"2026-11-20T12:30:00Z"}]},
+         "database":{"size_bytes":500,"matches":1,"teams":2,"issues":3,"audit_events":4},
+         "publish_gates":{"verified_publish":0,"provisional_publish":0,
+                          "withheld":0,"quarantined":0}}
+        """.data(using: .utf8)!
+        let system = try APIDecoding.makeDecoder().decode(OpsSystemDTO.self, from: json)
+        #expect(system.worker.lastTickAt != nil)
+        #expect(system.worker.nextRunAt != nil)
+        #expect(system.worker.nextRuns.count == 1)
+        #expect(system.worker.nextRuns.first?.sourceSlug == "research")
+        #expect(system.withheldReasons.isEmpty)
+        #expect(system.withheldWithoutBlocker == 0)
+    }
+
+    @Test func formatsSystemHealthInHungarian() {
+        #expect(OpsFormatting.bytes(26843545600) == "25,0 GB")
+        #expect(OpsFormatting.bytes(1_073_741_824) == "1,0 GB")
+        #expect(OpsFormatting.count(2516) == "2 516")
+        #expect(OpsFormatting.count(1235657) == "1 235 657")
+        #expect(OpsFormatting.count(0) == "0")
+        #expect(OpsFormatting.count(-1234) == "-1 234")
+        #expect(OpsFormatting.uptime(10800) == "3 óra")
+        #expect(OpsFormatting.uptime(11220) == "3 óra 7 perc")
+        #expect(OpsFormatting.uptime(90) == "1 perc")
+        #expect(OpsFormatting.uptime(45) == "45 másodperc")
+        #expect(OpsFormatting.uptime(90000) == "1 nap 1 óra")
+        #expect(OpsFormatting.uptime(nil) == "—")
+        #expect(OpsFormatting.gateStateLabel("verified_publish") == "Ellenőrzött publikálható")
+        #expect(OpsFormatting.gateStateLabel("provisional_publish") == "Ideiglenesen publikálható")
+        #expect(OpsFormatting.gateStateLabel("withheld") == "Visszatartva")
+        #expect(OpsFormatting.gateStateLabel("quarantined") == "Karanténban")
+        #expect(OpsFormatting.withheldReasonLabel("MATCH_RESULT_REQUIRED")
+            == "Lezárt meccshez hiányzik az érvényes eredmény")
+        #expect(OpsFormatting.withheldReasonLabel("RESULT_STATUS_INVARIANT").contains("ellentmond"))
+        #expect(OpsFormatting.withheldReasonLabel("UNKNOWN_RULE") == "UNKNOWN_RULE")
+        let now = Date(timeIntervalSince1970: 1_000_000)
+        #expect(OpsFormatting.relativeAge(now.addingTimeInterval(-30), now: now) == "30 másodperce")
+        #expect(OpsFormatting.relativeAge(now.addingTimeInterval(-180), now: now) == "3 perce")
+        #expect(OpsFormatting.relativeAge(now.addingTimeInterval(-7200), now: now) == "2 órája")
+        #expect(OpsFormatting.relativeAge(now.addingTimeInterval(-172800), now: now) == "2 napja")
+        #expect(OpsFormatting.relativeAge(nil, now: now) == "ismeretlen")
+        #expect(AccessibilityLabels.withheldReasonLabel(reason: "Ok", count: "2 516") == "Ok: 2 516")
+        #expect(AccessibilityLabels.systemDaemonLabel(pid: 4242, startedAt: "indult", uptime: "3 óra")
+            == "Daemon fut, PID 4242, indult indult, uptime 3 óra")
+    }
 }

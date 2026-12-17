@@ -27,6 +27,7 @@ pub mod match_markets;
 pub mod match_micro;
 pub mod note;
 pub mod ops_audit;
+pub mod ops_system;
 pub mod player;
 pub mod raw;
 pub mod referee_merge;

@@ -85,7 +85,7 @@ public enum OpsFormatting {
         timestampFormatter.string(from: date)
     }
 
-    /// Forrás-egészség: emberi adatméret (KB/MB, magyar tizedesvesszővel).
+    /// Forrás-egészség: emberi adatméret (KB/MB/GB, magyar tizedesvesszővel).
     public static func bytes(_ value: Int?) -> String {
         guard let value else { return "—" }
         if value < 1024 { return "\(value) B" }
@@ -93,8 +93,80 @@ public enum OpsFormatting {
             let kb = String(format: "%.1f", Double(value) / 1024).replacingOccurrences(of: ".", with: ",")
             return "\(kb) KB"
         }
-        let mb = String(format: "%.1f", Double(value) / (1024 * 1024)).replacingOccurrences(of: ".", with: ",")
-        return "\(mb) MB"
+        if value < 1024 * 1024 * 1024 {
+            let mb = String(format: "%.1f", Double(value) / (1024 * 1024)).replacingOccurrences(of: ".", with: ",")
+            return "\(mb) MB"
+        }
+        let gb = String(format: "%.1f", Double(value) / (1024 * 1024 * 1024)).replacingOccurrences(of: ".", with: ",")
+        return "\(gb) GB"
+    }
+
+    /// Darabszám ezres csoportosítással, normál szóközzel (pl. „2 516”).
+    public static func count(_ value: Int) -> String {
+        let negative = value < 0
+        let digits = String(abs(value))
+        var grouped = ""
+        for (index, digit) in digits.enumerated() {
+            if index > 0 && (digits.count - index) % 3 == 0 {
+                grouped.append(" ")
+            }
+            grouped.append(digit)
+        }
+        return negative ? "-\(grouped)" : grouped
+    }
+
+    /// Uptime emberi szövege („3 óra 4 perc”); ismeretlen időtartamnál „—”.
+    public static func uptime(_ seconds: Int?) -> String {
+        guard let seconds else { return "—" }
+        let total = max(0, seconds)
+        let days = total / 86_400
+        let hours = (total % 86_400) / 3_600
+        let minutes = (total % 3_600) / 60
+        if days > 0 {
+            return hours > 0 ? "\(days) nap \(hours) óra" : "\(days) nap"
+        }
+        if hours > 0 {
+            return minutes > 0 ? "\(hours) óra \(minutes) perc" : "\(hours) óra"
+        }
+        if minutes > 0 {
+            return "\(minutes) perc"
+        }
+        return "\(total) másodperc"
+    }
+
+    /// Egy ismert időpont relatív kora („3 perce”, „2 órája”); `nil` → „ismeretlen”.
+    public static func relativeAge(_ date: Date?, now: Date = Date()) -> String {
+        guard let date else { return "ismeretlen" }
+        let seconds = max(0, Int(now.timeIntervalSince(date)))
+        if seconds < 60 { return "\(seconds) másodperce" }
+        let minutes = seconds / 60
+        if minutes < 60 { return "\(minutes) perce" }
+        let hours = minutes / 60
+        if hours < 24 { return "\(hours) órája" }
+        return "\(hours / 24) napja"
+    }
+
+    /// Publish gate állapot emberi címkéje.
+    public static func gateStateLabel(_ raw: String) -> String {
+        switch raw {
+        case "verified_publish": return "Ellenőrzött publikálható"
+        case "provisional_publish": return "Ideiglenesen publikálható"
+        case "withheld": return "Visszatartva"
+        case "quarantined": return "Karanténban"
+        default: return raw.isEmpty ? "Ismeretlen állapot" : raw
+        }
+    }
+
+    /// Withheld ok (rule_key) emberi címkéje; ismeretlen kulcsnál a nyers kulcs marad.
+    public static func withheldReasonLabel(_ ruleKey: String) -> String {
+        switch ruleKey {
+        case "MATCH_RESULT_REQUIRED": return "Lezárt meccshez hiányzik az érvényes eredmény"
+        case "RESULT_STATUS_INVARIANT": return "Az eredmény és a státusz ellentmond egymásnak"
+        case "SAME_TEAM_BOTH_SIDES": return "Ugyanaz a csapat mindkét oldalon"
+        case "FOREIGN_TEAMS_DOMESTIC_COMPETITION": return "Külföldi csapatok hazai versenyben"
+        case "MATERIAL_SOURCE_CONFLICT": return "Lényegi forrásütközés"
+        default: return ruleKey.isEmpty ? "Ismeretlen ok" : ruleKey
+        }
     }
 
     /// Forrás-egészség: késleltetés milliszekundumban.

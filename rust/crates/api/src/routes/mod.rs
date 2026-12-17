@@ -21,6 +21,7 @@ pub mod model;
 pub mod notes;
 pub mod on_this_day;
 pub mod ops;
+pub mod ops_system;
 pub mod player;
 pub mod search;
 pub mod summary;

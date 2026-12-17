@@ -313,3 +313,109 @@
   klikkeléssel / hiányzó liga-slugokkal pótolható; a Primera Federación
   13 hiányzó későbbi fixture-je a fixtures oldal további görgetésével
   szerezhető be.
+
+## 8. Üzemeltetés oldal újratervezése — U4 (önálló folytatás)
+
+### Induló állapot
+
+- Git: `main` @ `5d27689` (ahead 8); U1–U3 lezárva, a dev DB érintetlen,
+  a futó `footballd` a régi bináris (pid 18171).
+
+### Backend — read-only rendszer-egészség
+
+- [x] `storage::repositories::ops_system::snapshot`: aggregátum (daemon
+  indulás + uptime, worker utolsó tick / függő, lefoglalt, hibás job /
+  következő futás, DB méret + meccs/csapat/hiányjel/audit szám,
+  publikálási kapu megoszlás a `publish_gate.blockers` jsonb
+  `jsonb_typeof = 'array'` védelemmel, withheld okok `rule_key` szerint
+  `count(DISTINCT match_id)`, blocker nélküli withheld külön). Nincs
+  migráció.
+- [x] `GET /v1/ops/system` (Ops scope; 401 read tokennel), `api::telemetry`
+  (`OnceLock` started_at/uptime; a worker tick-hook a `run_loop_with_tick_hook`
+  `LoopControl` structszal, a `footballd` adja át), OpenAPI path + sémák
+  (48 útvonal); `api/tests/ops_system.rs` és `storage/tests/ops_system_counts.rs`
+  az üres DB nullái, a nulla vs. ismeretlen és a kulcs szerinti bontás
+  ellenőrzésére.
+
+### Kliens — Rendszer és Adatminőség panelek
+
+- [x] `OpsSystemModels.swift`, `OpsService.system()`, `OpsFormatting`
+  (`count` ezres csoportosítás, `bytes` GB-ig, `uptime`, `relativeAge`,
+  `gateStateLabel`, `withheldReasonLabel`), `AccessibilityLabels`
+  (`ops.system*`, `ops.quality.withheld*`), `OpsModel.SystemState` +
+  `loadSystem()` (load / refreshLoop / refreshAll és resolve utáni
+  frissítés).
+- [x] `OperationsView`: a Rendszer fül valódi panel (daemon, worker +
+  következő futások, adatbázis, publikálási kapu + withheld okok +
+  blocker nélküli), betöltés/hiba/„Újrapróbálás” + status-fallback; az
+  Adatminőség panel a hard hibák és az adathiány szétválasztása mellett
+  a withheld okok bontását is mutatja; nincs aktív „Újraszámítás” gomb
+  (nincs jóváhagyott recompute végpont).
+- [x] Fixture: `ops-system.json`, `ui-fixture-server.py`
+  (`--ops-system-fixture` + `/v1/ops/system`), `run-ui-tests.sh`
+  frissítve, `ops-status.json` `withheld_gates` 2540-re igazítva a
+  fixture-ök konzisztenciájához.
+- [x] Tesztek: Core `OpsModelsTests` (null vs. 0, hiányzó mezők,
+  formázás), app `OpsModelTests` (StubService `system()`, `loadSystem`
+  siker/hiba, resolve utáni frissítés — 3 új teszt), 2 célzott XCUITest a
+  Rendszer panelre és az Adatminőség withheld bontásra.
+
+### Valódi macOS ellenőrzés (AX-probe + képernyőkép)
+
+- Fixture-szerver (`--ops-system-fixture`) + Debug app
+  (`FOOTBALL_APP_RUNTIME_FILE=/tmp/opencode-runtime.json`,
+  `FOOTBALL_UI_WINDOW_WIDTH=1400`); Üzemeltetés → Rendszer fül:
+  - „Daemon fut, PID 4242, indult 2026. nov. 20. 10:00, uptime 3 óra”;
+    worker „függő job 1, lefoglalt 0, hibás 1, utolsó tick 2026. nov. 20.
+    12:59, következő futás 2026. nov. 20. 13:30”; következő futások
+    research 13:30 / footballdata 14:00; adatbázis „25,0 GB, meccs
+    1 235 657, csapat 25 554, hiányjel 4 918, audit esemény 158 692”;
+    kapu „ellenőrzött 18 230, ideiglenes 145, visszatartva 2 540,
+    karanténban 3”; withheld okok „Lezárt meccshez hiányzik az érvényes
+    eredmény: 2 516”, „Blocker nélküli withheld: 24”.
+  - Adatminőség fül: „Nincs kemény integritáshiba.” + adathiány sorok,
+    „Withheld publikációs kapu 2 540”, alatta ugyanaz a withheld bontás;
+    az AX-fában nincs „Újraszámítás” gomb (0 találat).
+  - A vizuális ellenőrzés kiszűrt egy hibát: a PID SwiftUI lokalizált
+    számformázással „4 242”-ként jelent meg; `Text(verbatim:)` javította,
+    újraépítés után „PID 4242”.
+- Képernyőképek: `/tmp/opencode-u4-system-final.png`,
+  `/tmp/opencode-u4-quality-final2.png`,
+  `/tmp/opencode-u4-system-scrolled3.png`.
+
+### Ellenőrzés (futtatott parancsok)
+
+- `cargo fmt --all --check`: OK.
+- `cargo clippy --workspace --all-targets -- -D warnings`: OK (a worker
+  `too_many_arguments` javítása `LoopControl` structszal).
+- `cargo test --workspace -- --test-threads=1`: **959 passed / 0 failed**
+  (benne api `ops_system` 1, storage `ops_system_counts` 1, openapi 3).
+- `cargo test -p football-api --test openapi -- --test-threads=1`: OK
+  (48 dokumentált útvonal).
+- `./scripts/db-reset.sh` + `./scripts/check-foundation.sh`: **OK**
+  (db-check: dev 67 tábla / 55 930 550 üzleti sor, test 67 tábla / 0 sor;
+  356 passed / 0 failed).
+- `swift test` (`apps/FootballAppCore`): **221 teszt / 35 suite passed**.
+- `xcodebuild build-for-testing`: **TEST BUILD SUCCEEDED**.
+- `xcodebuild test-without-building -only-testing:FootballAppTests`:
+  **150 passed / 0 failed** (2026-12-17 11:14:05).
+
+### Nem ellenőrzött / kockázat
+
+- A célzott XCUITest-futtatás továbbra sem fut le az ismert környezeti
+  hiba (`Timed out while enabling automation mode`) miatt; a 2 új UI teszt
+  a build-for-testingben lefordul, a viselkedést AX-probe + képernyőkép
+  igazolta.
+- A futó `footballd` régi bináris (pid 18171); az új tick-hookos bináris
+  launchd-vel történő telepítése külön döntés. Az élő `/v1/ops/system`
+  HTTP-mérés a fixture-szerveren történt, a dev DB érintetlen.
+- A napló-rész (log tail) továbbra sem készült el, külön jóváhagyást
+  igényel; az „Újraszámítás” gomb nincs bekötve, mert nincs jóváhagyott
+  recompute végpont.
+
+### Következő döntési pont
+
+- U5 záró simítás: pollozás optimalizálás, utolsó jó adat megőrzése,
+  reduced motion, keskeny ablak, Tab-kör, VoiceOver-címkék; a teljes
+  magyar szövegkészlet visszaolvasása; célzott UI tesztek + valódi macOS
+  ellenőrzés; teljes kapu-sor.

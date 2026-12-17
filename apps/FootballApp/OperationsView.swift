@@ -424,17 +424,47 @@ struct OperationsView: View {
     }
 
     private func systemPanel(_ status: OpsStatus) -> some View {
-        VStack(alignment: .leading, spacing: 8) {
-            Text("RENDSZER-EGÉSZSÉG")
-                .font(.appLabel())
-                .tracking(1.4)
-                .foregroundStyle(AppTheme.secondaryText)
-            Text("A részletes rendszer-egészség (daemon, következő futások, adatbázis) hamarosan itt jelenik meg.")
-                .font(.appText(13))
-                .foregroundStyle(AppTheme.secondaryText)
-            Text("Függő jobok: \(status.pendingJobs) · lefoglalt: \(status.leasedJobs)")
-                .font(.appLabel())
-                .foregroundStyle(AppTheme.secondaryText)
+        VStack(alignment: .leading, spacing: 12) {
+            HStack {
+                Text("RENDSZER-EGÉSZSÉG")
+                    .font(.appLabel())
+                    .tracking(1.4)
+                    .foregroundStyle(AppTheme.secondaryText)
+                Spacer()
+                if case .loaded(let system) = model.systemState {
+                    Text("pillanatkép: \(OpsFormatting.timestamp(system.asOf))")
+                        .font(.appLabel())
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+            }
+            switch model.systemState {
+            case .idle, .loading:
+                HStack(spacing: 8) {
+                    ProgressView().controlSize(.small)
+                    Text("A rendszer-egészség betöltése…")
+                        .font(.appLabel())
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+                systemStatusFallback(status)
+            case .error(let error):
+                HStack(spacing: 8) {
+                    Image(systemName: "exclamationmark.triangle.fill").foregroundStyle(.orange)
+                    Text("A rendszer-egészség részletei nem tölthetők be: \(error.userMessage)")
+                        .font(.appText(13))
+                        .foregroundStyle(AppTheme.primaryText)
+                    Spacer()
+                    Button("Újrapróbálás") { Task { await model.loadSystem() } }
+                        .buttonStyle(.bordered)
+                        .controlSize(.small)
+                        .accessibilityIdentifier("ops.system.retry")
+                }
+                systemStatusFallback(status)
+            case .loaded(let system):
+                systemDaemonSection(system.daemon)
+                systemWorkerSection(system.worker)
+                systemDatabaseSection(system.database)
+                systemGatesSection(system)
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(16)
@@ -444,6 +474,265 @@ struct OperationsView: View {
                 .strokeBorder(AppTheme.hairline)
         )
         .accessibilityIdentifier("ops.system")
+    }
+
+    private func systemStatusFallback(_ status: OpsStatus) -> some View {
+        Text("Függő jobok: \(OpsFormatting.count(status.pendingJobs)) · lefoglalt: \(OpsFormatting.count(status.leasedJobs))")
+            .font(.appLabel())
+            .foregroundStyle(AppTheme.secondaryText)
+    }
+
+    private func systemDaemonSection(_ daemon: OpsDaemonInfoDTO) -> some View {
+        let started = OpsFormatting.timestamp(daemon.startedAt)
+        let uptime = OpsFormatting.uptime(daemon.uptimeSeconds)
+        let label = AccessibilityLabels.systemDaemonLabel(
+            pid: daemon.pid, startedAt: started, uptime: uptime
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("DAEMON")
+                .font(.appLabel(9))
+                .foregroundStyle(AppTheme.secondaryText)
+            HStack(spacing: 8) {
+                Circle().fill(AppTheme.liveGreen).frame(width: 7, height: 7)
+                Text(verbatim: "Fut · PID \(daemon.pid)")
+                    .font(.appText(13, weight: .medium))
+                    .foregroundStyle(AppTheme.primaryText)
+            }
+            Text("Indult: \(started) · uptime \(uptime)")
+                .font(.appLabel())
+                .foregroundStyle(AppTheme.secondaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(AccessibilityLabels.systemDaemonIdentifier)
+    }
+
+    private func systemWorkerSection(_ worker: OpsWorkerInfoDTO) -> some View {
+        let lastTick: String = {
+            guard let tick = worker.lastTickAt else { return "még nem volt worker-tick" }
+            return "\(OpsFormatting.timestamp(tick)) (\(OpsFormatting.relativeAge(tick)))"
+        }()
+        let nextRun: String = {
+            guard let next = worker.nextRunAt else { return "nincs ütemezett futás" }
+            return OpsFormatting.timestamp(next)
+        }()
+        let label = AccessibilityLabels.systemWorkerLabel(
+            lastTick: lastTick,
+            pending: OpsFormatting.count(worker.pendingJobs),
+            leased: OpsFormatting.count(worker.leasedJobs),
+            failed: OpsFormatting.count(worker.failedJobs),
+            nextRun: nextRun
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("WORKER")
+                    .font(.appLabel(9))
+                    .foregroundStyle(AppTheme.secondaryText)
+                Text("Függő job: \(OpsFormatting.count(worker.pendingJobs)) · lefoglalt: \(OpsFormatting.count(worker.leasedJobs)) · hibás: \(OpsFormatting.count(worker.failedJobs))")
+                Text("Utolsó worker-tick: \(lastTick)")
+                Text("Következő futás: \(nextRun)")
+            }
+            .font(.appLabel())
+            .foregroundStyle(AppTheme.primaryText)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(label)
+            .accessibilityIdentifier(AccessibilityLabels.systemWorkerIdentifier)
+
+            if !worker.nextRuns.isEmpty {
+                VStack(alignment: .leading, spacing: 4) {
+                    Text("KÖVETKEZŐ FUTÁSOK")
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityIdentifier(AccessibilityLabels.systemNextRunsIdentifier)
+                    ForEach(Array(worker.nextRuns.enumerated()), id: \.element.id) { index, run in
+                        HStack {
+                            Text(run.sourceSlug)
+                            Spacer()
+                            Text(OpsFormatting.timestamp(run.dueAt)).font(.scoreboard(12))
+                        }
+                        .font(.appLabel())
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel("\(run.sourceSlug): \(OpsFormatting.timestamp(run.dueAt))")
+                        .accessibilityIdentifier(AccessibilityLabels.systemNextRunIdentifier(index))
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    private func systemDatabaseSection(_ database: OpsDatabaseInfoDTO) -> some View {
+        let size = OpsFormatting.bytes(database.sizeBytes)
+        let label = AccessibilityLabels.systemDatabaseLabel(
+            size: size,
+            matches: OpsFormatting.count(database.matches),
+            teams: OpsFormatting.count(database.teams),
+            issues: OpsFormatting.count(database.issues),
+            auditEvents: OpsFormatting.count(database.auditEvents)
+        )
+        return VStack(alignment: .leading, spacing: 6) {
+            Text("ADATBÁZIS")
+                .font(.appLabel(9))
+                .foregroundStyle(AppTheme.secondaryText)
+            Text("Méret: \(size)")
+                .font(.appText(13, weight: .medium))
+                .foregroundStyle(AppTheme.primaryText)
+            Text("Meccs: \(OpsFormatting.count(database.matches)) · Csapat: \(OpsFormatting.count(database.teams)) · Hiányjel: \(OpsFormatting.count(database.issues)) · Audit: \(OpsFormatting.count(database.auditEvents))")
+                .font(.appLabel())
+                .foregroundStyle(AppTheme.secondaryText)
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(label)
+        .accessibilityIdentifier(AccessibilityLabels.systemDatabaseIdentifier)
+    }
+
+    private func systemGatesSection(_ system: OpsSystemDTO) -> some View {
+        let gates = system.publishGates
+        let summary = AccessibilityLabels.systemGatesLabel(
+            verified: OpsFormatting.count(gates.verifiedPublish),
+            provisional: OpsFormatting.count(gates.provisionalPublish),
+            withheld: OpsFormatting.count(gates.withheld),
+            quarantined: OpsFormatting.count(gates.quarantined)
+        )
+        return VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 4) {
+                Text("PUBLIKÁLÁSI KAPU")
+                    .font(.appLabel(9))
+                    .foregroundStyle(AppTheme.secondaryText)
+                Text("Ellenőrzött: \(OpsFormatting.count(gates.verifiedPublish)) · Ideiglenes: \(OpsFormatting.count(gates.provisionalPublish))")
+                Text("Visszatartva: \(OpsFormatting.count(gates.withheld)) · Karanténban: \(OpsFormatting.count(gates.quarantined))")
+            }
+            .font(.appLabel())
+            .foregroundStyle(AppTheme.primaryText)
+            .accessibilityElement(children: .combine)
+            .accessibilityLabel(summary)
+            .accessibilityIdentifier(AccessibilityLabels.systemGatesIdentifier)
+
+            if gates.withheld > 0 || !system.withheldReasons.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("WITHHELD OKOK SZERINT")
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityIdentifier(AccessibilityLabels.systemWithheldTitleIdentifier)
+                    if system.withheldReasons.isEmpty {
+                        Text("Nincs ismert ok a visszatartott kapukhoz.")
+                            .font(.appText(13))
+                            .foregroundStyle(AppTheme.secondaryText)
+                    } else {
+                        ForEach(system.withheldReasons) { reason in
+                            withheldReasonRow(
+                                reason,
+                                identifier: AccessibilityLabels.systemWithheldReasonIdentifier(reason.ruleKey)
+                            )
+                        }
+                    }
+                    if system.withheldWithoutBlocker > 0 {
+                        HStack {
+                            Text("Blocker nélküli withheld")
+                            Spacer()
+                            Text(OpsFormatting.count(system.withheldWithoutBlocker)).font(.scoreboard(12))
+                        }
+                        .font(.appLabel())
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(
+                            AccessibilityLabels.withheldReasonLabel(
+                                reason: "Blocker nélküli withheld",
+                                count: OpsFormatting.count(system.withheldWithoutBlocker)
+                            )
+                        )
+                        .accessibilityIdentifier(AccessibilityLabels.systemWithheldWithoutBlockerIdentifier)
+                    }
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .padding(12)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+    }
+
+    /// A withheld okok bontása az Adatminőség panelen (semleges szín: adathiány).
+    @ViewBuilder
+    private func withheldBreakdown(_ integrity: OpsIntegrity) -> some View {
+        let total = integrity.withheldGates
+        switch model.systemState {
+        case .loaded(let system):
+            if system.publishGates.withheld > 0 || !system.withheldReasons.isEmpty {
+                VStack(alignment: .leading, spacing: 6) {
+                    Text("WITHHELD OKOK SZERINT")
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityIdentifier(AccessibilityLabels.qualityWithheldTitleIdentifier)
+                    if system.withheldReasons.isEmpty {
+                        Text("Nincs ismert ok a visszatartott kapukhoz.")
+                            .font(.appText(13))
+                            .foregroundStyle(AppTheme.secondaryText)
+                    } else {
+                        ForEach(system.withheldReasons) { reason in
+                            withheldReasonRow(
+                                reason,
+                                identifier: AccessibilityLabels.qualityWithheldReasonIdentifier(reason.ruleKey)
+                            )
+                        }
+                    }
+                    if system.withheldWithoutBlocker > 0 {
+                        HStack {
+                            Text("Blocker nélküli withheld")
+                            Spacer()
+                            Text(OpsFormatting.count(system.withheldWithoutBlocker)).font(.scoreboard(12))
+                        }
+                        .font(.appLabel())
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityElement(children: .combine)
+                        .accessibilityLabel(
+                            AccessibilityLabels.withheldReasonLabel(
+                                reason: "Blocker nélküli withheld",
+                                count: OpsFormatting.count(system.withheldWithoutBlocker)
+                            )
+                        )
+                        .accessibilityIdentifier(AccessibilityLabels.qualityWithheldWithoutBlockerIdentifier)
+                    }
+                }
+                .padding(12)
+                .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+            }
+        case .idle, .loading:
+            if total > 0 {
+                Text("A visszatartott okok bontása betöltés alatt…")
+                    .font(.appLabel())
+                    .foregroundStyle(AppTheme.secondaryText)
+            }
+        case .error:
+            if total > 0 {
+                Text("A visszatartott okok bontása nem tölthető be.")
+                    .font(.appLabel())
+                    .foregroundStyle(.orange)
+            }
+        }
+    }
+
+    private func withheldReasonRow(_ reason: OpsWithheldReasonDTO, identifier: String) -> some View {
+        let label = OpsFormatting.withheldReasonLabel(reason.ruleKey)
+        let count = OpsFormatting.count(reason.count)
+        return HStack {
+            Text(label)
+            Spacer()
+            Text(count).font(.scoreboard(12))
+        }
+        .font(.appLabel())
+        .foregroundStyle(AppTheme.primaryText)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(AccessibilityLabels.withheldReasonLabel(reason: label, count: count))
+        .accessibilityIdentifier(identifier)
     }
 
     // MARK: - Összefoglaló
@@ -1191,6 +1480,8 @@ struct OperationsView: View {
                 }
                 .padding(12)
                 .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10))
+
+                withheldBreakdown(integrity)
 
                 HStack(spacing: 12) {
                     qualityCounter("Duplikátum-csoport", (integrity.duplicateKickoffGroups + integrity.duplicateFixtureGroups + (integrity.unresolvedDuplicateFixtureGroups ?? 0)))

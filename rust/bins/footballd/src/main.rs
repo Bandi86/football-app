@@ -97,15 +97,20 @@ async fn main() -> Result<()> {
         let tick_secs = worker_tick_secs(std::env::var("WORKER_TICK_SECS").ok().as_deref());
         let worker_id = uuid::Uuid::now_v7();
         tracing::info!(worker_id = %worker_id, tick_secs, "worker elindult");
-        Some(tokio::spawn(football_worker::runner::run_loop(
-            pool.clone(),
-            store,
-            fetchers,
-            adapters,
-            worker_id,
-            std::time::Duration::from_secs(tick_secs),
-            shutdown_rx,
-        )))
+        Some(tokio::spawn(
+            football_worker::runner::run_loop_with_tick_hook(
+                pool.clone(),
+                store,
+                fetchers,
+                adapters,
+                worker_id,
+                football_worker::runner::LoopControl {
+                    tick_interval: std::time::Duration::from_secs(tick_secs),
+                    shutdown: shutdown_rx,
+                },
+                football_api::telemetry::record_worker_tick_now,
+            ),
+        ))
     } else {
         None
     };

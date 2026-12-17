@@ -47,6 +47,13 @@ final class OpsModel {
         case error(APIError)
     }
 
+    enum SystemState: Equatable {
+        case idle
+        case loading
+        case loaded(OpsSystemDTO)
+        case error(APIError)
+    }
+
     /// A megoldás-művelet állapota: a lista csak visszaigazolt válasz után frissül,
     /// hiba esetén a már betöltött lista megmarad és az indokló lap mutatja a hibát.
     enum ResolveState: Equatable {
@@ -62,6 +69,7 @@ final class OpsModel {
     var summaryState: SummaryState = .idle
     var auditState: AuditState = .idle
     var sourcesState: SourcesState = .idle
+    var systemState: SystemState = .idle
 
     /// Az összefoglaló dátuma `yyyy-MM-dd` kulcsként; változása új lekérést indít.
     /// Az API `/v1/ops/summary?date=` paraméterével azonos formátum.
@@ -116,6 +124,7 @@ final class OpsModel {
     private var summaryGeneration = 0
     private var auditGeneration = 0
     private var sourcesGeneration = 0
+    private var systemGeneration = 0
     private var resolveGeneration = 0
 
     init(
@@ -358,6 +367,26 @@ final class OpsModel {
         }
     }
 
+    func loadSystem() async {
+        systemGeneration &+= 1
+        let current = systemGeneration
+        if case .loaded = systemState {} else { systemState = .loading }
+        do {
+            let service = try makeServiceFromRuntime()
+            let response = try await service.system()
+            guard current == systemGeneration else { return }
+            systemState = .loaded(response)
+        } catch is CancellationError {
+            return
+        } catch let error as APIError {
+            guard current == systemGeneration else { return }
+            systemState = .error(error)
+        } catch {
+            guard current == systemGeneration else { return }
+            systemState = .error(.network)
+        }
+    }
+
     // MARK: - Megoldás (megerősítés + indoklás + idempotencia)
 
     /// A megoldás-megerősítő lap megnyitása egy nyitott jelhez.
@@ -415,6 +444,7 @@ final class OpsModel {
             await loadSummary()
             await loadAudit()
             await loadSources()
+            await loadSystem()
             await load()
         } catch is CancellationError {
             return
@@ -439,6 +469,7 @@ final class OpsModel {
             await load()
             await loadIssues()
             await loadSources()
+            await loadSystem()
             await loadSummary()
             await loadAudit()
             try? await Task.sleep(for: .seconds(60))
@@ -469,6 +500,7 @@ final class OpsModel {
         await load()
         await loadIssues()
         await loadSources()
+        await loadSystem()
         await loadSummary()
         await loadAudit()
     }

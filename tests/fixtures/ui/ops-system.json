@@ -1,0 +1,36 @@
+{
+  "as_of": "2026-11-20T12:00:00Z",
+  "daemon": {
+    "pid": 4242,
+    "started_at": "2026-11-20T09:00:00Z",
+    "uptime_seconds": 10800
+  },
+  "worker": {
+    "last_tick_at": "2026-11-20T11:59:30Z",
+    "pending_jobs": 1,
+    "leased_jobs": 0,
+    "failed_jobs": 1,
+    "next_run_at": "2026-11-20T12:30:00Z",
+    "next_runs": [
+      {"source_slug": "research", "due_at": "2026-11-20T12:30:00Z"},
+      {"source_slug": "footballdata", "due_at": "2026-11-20T13:00:00Z"}
+    ]
+  },
+  "database": {
+    "size_bytes": 26843545600,
+    "matches": 1235657,
+    "teams": 25554,
+    "issues": 4918,
+    "audit_events": 158692
+  },
+  "publish_gates": {
+    "verified_publish": 18230,
+    "provisional_publish": 145,
+    "withheld": 2540,
+    "quarantined": 3
+  },
+  "withheld_reasons": [
+    {"rule_key": "MATCH_RESULT_REQUIRED", "count": 2516}
+  ],
+  "withheld_without_blocker": 24
+}

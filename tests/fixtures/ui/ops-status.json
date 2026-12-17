@@ -30,7 +30,7 @@
     "same_pair_same_instant_groups": 0,
     "same_pair_same_day_groups": 0,
     "pending_reviews": 2,
-    "withheld_gates": 0,
+    "withheld_gates": 2540,
     "failed_jobs": 1,
     "open_breakers": 0
   }

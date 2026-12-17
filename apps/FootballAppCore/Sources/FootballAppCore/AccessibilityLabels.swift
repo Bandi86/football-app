@@ -447,4 +447,72 @@ public enum AccessibilityLabels {
         return "\(code), \(severity), \(subject), forrás \(source), először \(firstSeen), "
             + "utoljára \(lastSeen), \(state)"
     }
+
+    // MARK: - Rendszer-egészség és adatminőség (U4)
+
+    public static let systemIdentifier = "ops.system"
+    public static let systemDaemonIdentifier = "ops.system.daemon"
+    public static let systemWorkerIdentifier = "ops.system.worker"
+    public static let systemDatabaseIdentifier = "ops.system.database"
+    public static let systemGatesIdentifier = "ops.system.gates"
+    public static let systemNextRunsIdentifier = "ops.system.nextRuns"
+    public static let systemWithheldTitleIdentifier = "ops.system.withheld.title"
+
+    public static func systemNextRunIdentifier(_ index: Int) -> String {
+        "ops.system.nextRun.\(index)"
+    }
+
+    public static func systemWithheldReasonIdentifier(_ ruleKey: String) -> String {
+        "ops.system.withheld.\(ruleKey)"
+    }
+
+    public static let systemWithheldWithoutBlockerIdentifier = "ops.system.withheld.without-blocker"
+
+    public static let qualityWithheldTitleIdentifier = "ops.quality.withheld.title"
+
+    public static func qualityWithheldReasonIdentifier(_ ruleKey: String) -> String {
+        "ops.quality.withheld.\(ruleKey)"
+    }
+
+    public static let qualityWithheldWithoutBlockerIdentifier = "ops.quality.withheld.without-blocker"
+
+    public static func systemDaemonLabel(pid: Int, startedAt: String, uptime: String) -> String {
+        "Daemon fut, PID \(pid), indult \(startedAt), uptime \(uptime)"
+    }
+
+    public static func systemWorkerLabel(
+        lastTick: String,
+        pending: String,
+        leased: String,
+        failed: String,
+        nextRun: String
+    ) -> String {
+        "Worker: függő job \(pending), lefoglalt \(leased), hibás \(failed), "
+            + "utolsó tick: \(lastTick), következő futás: \(nextRun)"
+    }
+
+    public static func systemDatabaseLabel(
+        size: String,
+        matches: String,
+        teams: String,
+        issues: String,
+        auditEvents: String
+    ) -> String {
+        "Adatbázis \(size), meccs \(matches), csapat \(teams), hiányjel \(issues), "
+            + "audit esemény \(auditEvents)"
+    }
+
+    public static func systemGatesLabel(
+        verified: String,
+        provisional: String,
+        withheld: String,
+        quarantined: String
+    ) -> String {
+        "Publikálási kapu: ellenőrzött \(verified), ideiglenes \(provisional), "
+            + "visszatartva \(withheld), karanténban \(quarantined)"
+    }
+
+    public static func withheldReasonLabel(reason: String, count: String) -> String {
+        "\(reason): \(count)"
+    }
 }

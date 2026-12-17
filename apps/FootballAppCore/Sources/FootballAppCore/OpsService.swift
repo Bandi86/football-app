@@ -3,6 +3,7 @@ import Foundation
 public protocol OpsService: Sendable {
     func status() async throws -> OpsStatus
     func sources() async throws -> OpsSourcesResponseDTO
+    func system() async throws -> OpsSystemDTO
     func issues(query: IssuesQueryDTO) async throws -> IssuesResponseDTO
     func history(matchID: UUID, limit: Int) async throws -> HistoryResponseDTO
     func notes(matchID: UUID) async throws -> NotesResponseDTO
@@ -30,6 +31,10 @@ public struct HTTPOpsService: OpsService {
 
     public func sources() async throws -> OpsSourcesResponseDTO {
         try await send("GET", "v1/ops/sources", query: [], body: nil, as: OpsSourcesResponseDTO.self)
+    }
+
+    public func system() async throws -> OpsSystemDTO {
+        try await send("GET", "v1/ops/system", query: [], body: nil, as: OpsSystemDTO.self)
     }
 
     public func issues(query: IssuesQueryDTO) async throws -> IssuesResponseDTO {

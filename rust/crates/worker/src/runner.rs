@@ -104,6 +104,12 @@ async fn run_cycle_unlocked(
     })
 }
 
+/// A worker-ciklus futásvezérlése: tick-köz és leállítási jel.
+pub struct LoopControl {
+    pub tick_interval: Duration,
+    pub shutdown: watch::Receiver<bool>,
+}
+
 pub async fn run_loop(
     pool: PgPool,
     store: ObjectStore,
@@ -111,8 +117,39 @@ pub async fn run_loop(
     adapters: HashMap<String, Box<dyn SourceAdapter>>,
     worker_id: Uuid,
     tick_interval: Duration,
-    mut shutdown: watch::Receiver<bool>,
+    shutdown: watch::Receiver<bool>,
 ) -> Result<()> {
+    run_loop_with_tick_hook(
+        pool,
+        store,
+        fetchers,
+        adapters,
+        worker_id,
+        LoopControl {
+            tick_interval,
+            shutdown,
+        },
+        || {},
+    )
+    .await
+}
+
+/// A `run_loop` változata, amely minden tick-kísérlet befejezése után
+/// (siker és hiba esetén is) meghívja a megadott hookot. A telemetria így
+/// a worker crate API-dependenciája nélkül is rögzíthető.
+pub async fn run_loop_with_tick_hook<F: FnMut() + Send>(
+    pool: PgPool,
+    store: ObjectStore,
+    fetchers: Fetchers,
+    adapters: HashMap<String, Box<dyn SourceAdapter>>,
+    worker_id: Uuid,
+    control: LoopControl,
+    mut on_tick: F,
+) -> Result<()> {
+    let LoopControl {
+        tick_interval,
+        mut shutdown,
+    } = control;
     let mut interval = tokio::time::interval(tick_interval);
     interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
 
@@ -128,7 +165,9 @@ pub async fn run_loop(
                 }
             }
             _ = interval.tick() => {
-                match run_cycle(&pool, &store, &fetchers, &adapters, worker_id).await {
+                let outcome = run_cycle(&pool, &store, &fetchers, &adapters, worker_id).await;
+                on_tick();
+                match outcome {
                     Ok(Some(outcome)) => tracing::info!(
                         generated = outcome.generated,
                         processed = outcome.processed,

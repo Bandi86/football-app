@@ -1174,6 +1174,69 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(footballdata.label.contains("HTTP 503"), footballdata.label)
     }
 
+    func testOperationsSystemHealthPanelShowsDaemonWorkerDatabaseAndGates() throws {
+        let app = try openOperations(Self.loadedPort)
+        let tab = element("ops.tab.system", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "a Rendszer fül hiányzik")
+        tab.click()
+        XCTAssertTrue(element("ops.system", in: app).waitForExistence(timeout: 15),
+                      "a rendszer-egészség panel nem jelent meg")
+
+        let daemon = element("ops.system.daemon", in: app)
+        XCTAssertTrue(daemon.waitForExistence(timeout: 15), "a daemon szekció nem jelent meg")
+        XCTAssertTrue(daemon.label.contains("PID 4242"), daemon.label)
+        XCTAssertTrue(daemon.label.contains("uptime 3 óra"), daemon.label)
+
+        let worker = element("ops.system.worker", in: app)
+        XCTAssertTrue(worker.waitForExistence(timeout: 10), "a worker szekció nem jelent meg")
+        XCTAssertTrue(worker.label.contains("függő job 1"), worker.label)
+        XCTAssertTrue(worker.label.contains("utolsó tick"), worker.label)
+
+        let database = element("ops.system.database", in: app)
+        XCTAssertTrue(database.waitForExistence(timeout: 10), "az adatbázis szekció nem jelent meg")
+        XCTAssertTrue(database.label.contains("25,0 GB"), database.label)
+        XCTAssertTrue(database.label.contains("1 235 657"), database.label)
+
+        let gates = element("ops.system.gates", in: app)
+        XCTAssertTrue(gates.waitForExistence(timeout: 10), "a publikálási kapu szekció nem jelent meg")
+        XCTAssertTrue(gates.label.contains("visszatartva 2 540"), gates.label)
+
+        let reason = element("ops.system.withheld.MATCH_RESULT_REQUIRED", in: app)
+        XCTAssertTrue(reason.waitForExistence(timeout: 10), "a withheld ok nem jelent meg")
+        XCTAssertTrue(reason.label.contains("Lezárt meccshez hiányzik az érvényes eredmény"), reason.label)
+        XCTAssertTrue(reason.label.contains("2 516"), reason.label)
+
+        let withoutBlocker = element("ops.system.withheld.without-blocker", in: app)
+        XCTAssertTrue(withoutBlocker.exists, "a blocker nélküli withheld sor hiányzik")
+        XCTAssertTrue(withoutBlocker.label.contains("24"), withoutBlocker.label)
+
+        let firstRun = element("ops.system.nextRun.0", in: app)
+        XCTAssertTrue(firstRun.waitForExistence(timeout: 10), "a következő futás sora nem jelent meg")
+        XCTAssertTrue(firstRun.label.contains("research"), firstRun.label)
+        XCTAssertFalse(app.buttons["Újraszámítás"].exists,
+                       "jóváhagyott recompute végpont nélkül nem lehet aktív Újraszámítás gomb")
+    }
+
+    func testOperationsQualityShowsWithheldReasonBreakdown() throws {
+        let app = try openOperations(Self.loadedPort)
+        let tab = element("ops.tab.quality", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 10), "az Adatminőség fül hiányzik")
+        tab.click()
+        XCTAssertTrue(element("ops.quality", in: app).waitForExistence(timeout: 15),
+                      "az adatminőség panel nem jelent meg")
+        XCTAssertTrue(textElement(valueContains: "Nincs kemény integritáshiba", in: app).exists,
+                      "a kemény hibák állapota hiányzik")
+        let reason = element("ops.quality.withheld.MATCH_RESULT_REQUIRED", in: app)
+        XCTAssertTrue(reason.waitForExistence(timeout: 15), "a withheld okok bontása nem jelent meg")
+        XCTAssertTrue(reason.label.contains("Lezárt meccshez hiányzik az érvényes eredmény"), reason.label)
+        XCTAssertTrue(reason.label.contains("2 516"), reason.label)
+        let withoutBlocker = element("ops.quality.withheld.without-blocker", in: app)
+        XCTAssertTrue(withoutBlocker.exists, "a blocker nélküli withheld sor hiányzik")
+        XCTAssertTrue(withoutBlocker.label.contains("24"), withoutBlocker.label)
+        XCTAssertFalse(app.buttons["Újraszámítás"].exists,
+                       "jóváhagyott recompute végpont nélkül nem lehet aktív Újraszámítás gomb")
+    }
+
     // MARK: - Segédek
 
     private func openLoadedMatchDetail() throws -> XCUIApplication {

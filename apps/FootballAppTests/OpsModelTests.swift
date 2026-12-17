@@ -19,9 +19,11 @@ final class OpsModelTests: XCTestCase {
         let resolve: Result<ResolveResponseDTO, APIError>
         let summaryDateRecorder: ((String?) -> Void)?
         let sources: Result<OpsSourcesResponseDTO, APIError>
+        let system: Result<OpsSystemDTO, APIError>
         let issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)?
         let auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)?
         let resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)?
+        let systemResponder: (() throws -> OpsSystemDTO)?
 
         init(
             status: Result<OpsStatus, APIError>,
@@ -31,10 +33,12 @@ final class OpsModelTests: XCTestCase {
             audit: Result<AuditResponseDTO, APIError>,
             resolve: Result<ResolveResponseDTO, APIError>,
             sources: Result<OpsSourcesResponseDTO, APIError> = .success(OpsSourcesResponseDTO(sources: [])),
+            system: Result<OpsSystemDTO, APIError> = .success(OpsModelTests.sampleSystem()),
             summaryDateRecorder: ((String?) -> Void)? = nil,
             issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil,
             auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)? = nil,
-            resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)? = nil
+            resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)? = nil,
+            systemResponder: (() throws -> OpsSystemDTO)? = nil
         ) {
             self.status = status
             self.issues = issues
@@ -43,14 +47,20 @@ final class OpsModelTests: XCTestCase {
             self.audit = audit
             self.resolve = resolve
             self.sources = sources
+            self.system = system
             self.summaryDateRecorder = summaryDateRecorder
             self.issuesResponder = issuesResponder
             self.auditResponder = auditResponder
             self.resolveResponder = resolveResponder
+            self.systemResponder = systemResponder
         }
 
         func status() async throws -> OpsStatus { try status.get() }
         func sources() async throws -> OpsSourcesResponseDTO { try sources.get() }
+        func system() async throws -> OpsSystemDTO {
+            if let systemResponder { return try systemResponder() }
+            return try system.get()
+        }
         func issues(query: IssuesQueryDTO) async throws -> IssuesResponseDTO {
             if let issuesResponder { return issuesResponder(query) }
             return try issues.get()
@@ -81,7 +91,7 @@ final class OpsModelTests: XCTestCase {
 
     private let info = RuntimeInfo(port: 56782, readToken: "r", opsToken: "o")
 
-    private static func decode<T: Decodable>(_ json: String) -> T {
+    private nonisolated static func decode<T: Decodable>(_ json: String) -> T {
         try! APIDecoding.makeDecoder().decode(T.self, from: Data(json.utf8))
     }
 
@@ -132,6 +142,22 @@ final class OpsModelTests: XCTestCase {
         """)
     }
 
+    nonisolated static func sampleSystem() -> OpsSystemDTO {
+        decode("""
+        {"as_of":"2026-11-20T12:00:00Z",
+         "daemon":{"pid":4242,"started_at":"2026-11-20T09:00:00Z","uptime_seconds":10800},
+         "worker":{"last_tick_at":"2026-11-20T11:59:30Z","pending_jobs":1,
+                   "leased_jobs":0,"failed_jobs":0,
+                   "next_run_at":"2026-11-20T12:30:00Z",
+                   "next_runs":[{"source_slug":"research","due_at":"2026-11-20T12:30:00Z"}]},
+         "database":{"size_bytes":1073741824,"matches":10,"teams":2,"issues":1,"audit_events":3},
+         "publish_gates":{"verified_publish":5,"provisional_publish":1,
+                          "withheld":2,"quarantined":0},
+         "withheld_reasons":[{"rule_key":"MATCH_RESULT_REQUIRED","count":2}],
+         "withheld_without_blocker":0}
+        """)
+    }
+
     private func makeModel(
         status: Result<OpsStatus, APIError>? = nil,
         issues: Result<IssuesResponseDTO, APIError>? = nil,
@@ -139,6 +165,8 @@ final class OpsModelTests: XCTestCase {
         summary: Result<OpsSummaryDTO, APIError>? = nil,
         audit: Result<AuditResponseDTO, APIError>? = nil,
         sources: Result<OpsSourcesResponseDTO, APIError>? = nil,
+        system: Result<OpsSystemDTO, APIError>? = nil,
+        systemResponder: (() throws -> OpsSystemDTO)? = nil,
         summaryDateRecorder: ((String?) -> Void)? = nil,
         issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil,
         resolve: Result<ResolveResponseDTO, APIError>? = nil,
@@ -156,10 +184,12 @@ final class OpsModelTests: XCTestCase {
                     audit: audit ?? .success(Self.sampleAudit()),
                     resolve: resolve ?? .success(Self.sampleResolve()),
                     sources: sources ?? .success(OpsSourcesResponseDTO(sources: [])),
+                    system: system ?? .success(Self.sampleSystem()),
                     summaryDateRecorder: summaryDateRecorder,
                     issuesResponder: issuesResponder,
                     auditResponder: auditResponder,
-                    resolveResponder: resolveResponder
+                    resolveResponder: resolveResponder,
+                    systemResponder: systemResponder
                 )
             }
         )
@@ -524,5 +554,40 @@ final class OpsModelTests: XCTestCase {
         // Nincs tovább lap: újabb hívás nem indul.
         await model.loadMoreIssues()
         XCTAssertEqual(queries.count, 2)
+    }
+
+    func testSystemLoadsIntoState() async {
+        let system = Self.sampleSystem()
+        let model = makeModel(system: .success(system))
+        await model.loadSystem()
+        XCTAssertEqual(model.systemState, .loaded(system))
+        guard case .loaded(let loaded) = model.systemState else { return XCTFail() }
+        XCTAssertEqual(loaded.worker.lastTickAt != nil, true)
+        XCTAssertEqual(loaded.withheldReasons.first?.ruleKey, "MATCH_RESULT_REQUIRED")
+        XCTAssertEqual(loaded.withheldWithoutBlocker, 0)
+    }
+
+    func testSystemFailureShowsErrorWithoutDroppingStatus() async {
+        let model = makeModel(system: .failure(.server))
+        await model.load()
+        await model.loadSystem()
+        XCTAssertEqual(model.systemState, .error(.server))
+        XCTAssertEqual(model.state, .loaded(Self.sampleStatus()),
+                       "a rendszer-egészség hibája nem törli a statusz-verdiktet")
+    }
+
+    func testResolveRefreshesSystemDetails() async {
+        var calls = 0
+        let system = Self.sampleSystem()
+        let model = makeModel(systemResponder: {
+            calls += 1
+            return system
+        })
+        await model.loadIssues()
+        model.beginResolve(Self.sampleIssues().issues[0])
+        model.resolveReason = "ellenőrizve"
+        await model.submitResolve()
+        XCTAssertEqual(calls, 1, "sikeres lezárás után a rendszer-egészség is frissül")
+        XCTAssertEqual(model.systemState, .loaded(system))
     }
 }
