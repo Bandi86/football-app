@@ -1,0 +1,169 @@
+# 2026-12-17 — Teljes adatminőségi javítási kör (12 pont)
+
+**Státusz: RÉSZBEN VÉGREHAJTVA, forrás-korlátos pontok dokumentálva.**
+
+A 2026-12-17-i audit 12 pontját sorban dolgoztuk fel. Minden adatváltozás
+tranzakciós, auditált (`ops.audit_event`, illetve dedikált
+`ops.audit_20261217_*` táblák), a kézi SQL-szeletekhez rollback script készült.
+
+## 1. P0 — integritás FAIL megszüntetése
+
+- `Bolivian Liga Pro/Rel` (ország nélküli ESPN címke) competition merge a
+  `Primera Division: Qualification Play-offs` [BO] versenybe.
+- `CD Mineros Potosi – ABB` 2026-12-16: a `livescore:1928248` scheduled sor
+  és az `espn:401941991` finished (1–4) sor azonos fixture (2026-12-16T23:00Z);
+  a **finished** sor maradt, a másik archiválva (`dedupe pair`).
+- Eredmény: `unresolved_duplicate_fixture_groups` 1 → 0; integritás-verdikt
+  **OK**.
+
+## 2. P0 — 3 függő identitás-review
+
+- `espn:8040` Lion City Sailors FC → Lion City Sailors (15+570 meccs),
+  `espn:7229` CD FAS → FAS (28+34), `espn:21312` Rajasthan United → Rajasthan
+  United FC (1+110). Mindhárom `identity merge-team --via-alias`, majd
+  `identity approve` a túlélő entitásra.
+- `pending_reviews`: 3 → **0**.
+
+## 3. P0 — elavult gate-ek és issue-k
+
+- 19 `DUPLICATE_NATURAL_KEY` withheld gate (élő duplikátum már 0) és 4 üres
+  blokkerű gate: az érintett napok `reverify` futtatása (2026-11-24..12-06,
+  2026-06-19, 2026-06-27) után mind eltűnt.
+- 4 régi `source_conflict` issue lezárva (`issue_resolve` audit); 3 meccs már
+  nem withheld, 1 issue-hoz már nem tartozott meccs.
+- `withheld` 2540 → **2516**, kizárólag `MATCH_RESULT_REQUIRED` (forrásadat-
+  hiány) maradt.
+
+## 4. P1 — Segunda Federación 2026/27 + Liga MX Femenil tisztítás
+
+- 7 csapat-merge CLI-vel (`entity_merge_archive`): Real Valladolid Promesas →
+  Real Valladolid II; Reus → Reus FC Reddis; SCR Pena Deportiva → Peña Dep.
+  Santa Eulalia; Calvo Sotelo Puertollano → CS Puertollano; Salamanca CF Uds B
+  → Salamanca CF UDS; Linares Deportivo (livescore) → Linares Deportivo;
+  CD Guadalajara W → Guadalajara Chivas (női).
+- Kézi, auditált relink (`ops.audit_20261217_segunda_cleanup_matches`,
+  `..._objects`): Eibar main → Eibar B, Girona main → Girona B, Castellon main
+  → Castellon B, Tenerife main → Tenerife B, Las Palmas main → Las Palmas B;
+  a `Girona–Almeria` 2026-11-08 LaLiga 2 meccs visszahelyezve a LaLiga 2-be
+  (S7 competition_bleed_move téves áthelyezés); Ourense CF és SD Logroñés új
+  entitásként leválasztva az UD Ourense / UD Logroñés entitásról, alias- és
+  source-ref mozgatással.
+- Eredmény: mind az 5 Segunda Federación csoportban **18 csapat**, 0 alacsony
+  meccsszámú entitás, 0 azonos versenyen belüli duplikátum.
+- Liga MX Femenil mellékhatás rendezése: 9 női csapat-merge, a [XX]
+  `Liga MX Femenil` gyűjtőverseny 18 férfi entitású csapatának átkötése,
+  4 hiányzó Apertura-meccs áthelyezése, 51 cross-competition + 1 playoff
+  duplikátum `dedupe pair`, a Playoff stage beolvasztva az Apertura versenybe.
+  Az aktív `Liga MX Femenil Apertura` 2026/27 **138 meccs / 18 csapat**; a
+  [XX] gyűjtőverseny 2026/27 szezonja 0 meccses (történelmi szezonjai maradtak).
+- A Linares Deportivo 12 harmadik osztályú chilei Primera B sora a meglévő
+  `COMPETITION_THIRD_DIVISION_MISMATCH` editorial hold scripttel hold alá
+  került (12 hold + 12 audit).
+
+## 5. P1 — 49 név-alapú competition mismatch
+
+- `ops.audit_20261215_nullid_comp_mismatch_v5`: 49 sor.
+- 7 sor rendezve (3 Liga MX Femenil Apertura a helyes verseny alá került,
+  továbbá 4 ritka: Celtic–Dundee United → Scottish Premiership; Once Caldas–
+  Atlético Nacional → Cup [CO]; Varbergs–Östersunds → Swedish Allsvenskan
+  Pro/Rel; Rhode Island–Maine Fort Kent → NCAAM Soccer).
+- 42 sor tudatosan a jelenlegi (helyes) versenyen maradt: 36 forrás-oldali
+  rossz címke (La Liga 2 / Second League B), 4 nemi kontextus (Ligue 1 vs
+  Première Ligue női, La Liga vs Liga F, Bundesliga vs Frauen-Bundesliga),
+  2 J2/J3 névhasználati variáns.
+- Diszpozíció: `ops.audit_20261217_nullid_disposition` (49 sor).
+- A [XX] Liga MX Femenil gyűjtőverseny 55 meccse is feldolgozásra került
+  (49 azonos nap + 2 dátumon átnyúló duplikátum; 4 hiányzó meccs átmozgatva).
+
+## 6. P1 — 211 lejárt, eredmény nélküli scheduled meccs
+
+- Mind 2026-12-10..16 közötti; 0 olyan meccs van, amelynél a tárolt
+  megfigyelésekben eredmény (vagy finished státusz) lenne. Tehát valódi
+  forrásadat-hiány; eredményt nem találtunk ki.
+- Nagy részük v1-import eredetű alsóbb liga / date_only placeholder; friss
+  forrásgyűjtés (network backfill) szükséges.
+
+## 7. P1 — hiányzó fixture-ök
+
+- LaLiga 2: 437 / 22 csapat; mind a 25 hiányzó fixture Celta Fortuna érintett
+  (18 meccs van meg a 40-ből; a többi 21 csapat 40–41 meccses).
+- Primera Federación: 707 / 40 a 760-as teljes szezonból (53 hiányzik).
+- League One: 551 / 24; 1 hiányzó pár (AFC Wimbledon–Stevenage második meccse).
+- A többi vizsgált top liga teljes. Forrásból nem pótolható találgatás nélkül.
+
+## 8. P1 — forrás team-ID nemi konfliktusok
+
+- Friss mérés: `ops.audit_20261217_team_gender_conflicts` 362 natural_key
+  (research 284, tipplap 77, soccerway 1).
+- Kódjavítás: `research.rs` `team_context` mostantól a versenynév mellett a
+  csapatnév jelölőit is figyeli (`(W)`, `W`, `WFC`, `(női)`, `femin*`,
+  `femenil`, `frauen`, `vrouwen`, `damen`, `kvinde`, `ladies`, stb.),
+  a versenymarkerlista bővült (`femenil`, `feminin`); a tipplap adapter
+  ugyanígy a csapatnévből is felismeri a női ágat. Új tesztek:
+  `team_name_markers_and_femenil_override_default_male_context`.
+- A történelmi `stage.observation` sorokat nem írtuk át; a fennmaradó 362
+  konfliktus runtime S318-context guard alatt van és audit táblában látható.
+
+## 9. P1 — vegyes tisztítás
+
+- `XX` aktív csapat 453, ország nélküli 96 (nagy részük vegyes/nemzetközi vagy
+  nulla meccses); nem alkalmaztunk vak országpótlást.
+- Üres 2026/27 szezonok: 161 → **159**; a `LaLiga EA Sports` és
+  `Copa de la Reina Women` üres szellemversenyek beolvasztva a La Liga, illetve
+  Copa de la Reina alá; a `Primera División Femenina` üres 2026/27 szezonja
+  törölve (audit: `ops.audit_20261217_empty_season_delete`). A maradék 159
+  jellemzően forrás nélküli kupa/selejtező szezon; nem töröltük tömegesen.
+- 6 quarantined tipplap coverage slot (2026-11-18..12-01) történelmi
+  parser-hiba; nem módosítottuk, továbbra is jelzés.
+
+## 10. P2 — team statistics backfill
+
+- A nyers objektumtárból (agent data/raw) visszanyerhető volt a 2026-11-21..30
+  közötti research ESPN detail: 395 `_espn` fájl, ebből 182 tartalmaz
+  team_statistics-et.
+- `footballctl team-stats-import --apply`: **170 meccs / 8 437 stat sor** írt
+  (dry-run ugyanez). A 2026-11 végére így 169 meccs / 8 391 sor, 2026-12-re
+  425 meccs / 21 496 sor van a `fact.match_team_stats` táblában.
+- Korlát: a nyers capture-ök csak 2026-11-21-től indulnak, a research API
+  lokális JSON-jei Aug–Nov20 között nincsenek meg (2026/08..11 könyvtárak
+  üresek). Aug–Nov20 pótlása csak hálózati forrás-újragyűjtéssel lehetséges.
+
+## 11. P2 — logók
+
+- `import-luukhopman-logos.py --dry-run`: 396 repófájl, **0 egzakt jelölt**,
+  19 178 fuzzy találat kihagyva (kockázatos). A 4 650 2026/27-es meccses,
+  logó nélküli csapat ebből a forrásból nem orvosolható egzaktan; új
+  logóforrás vagy biztonságosabb ország-kontextusú fuzzy szabály kell.
+
+## 12. P2 — research link / xG / UI
+
+- `research-match-link --dry-run 2026-01-01..2026-07-31`: 13 092 fájl /
+  10 280 alkalmas / 3 489 már linkelt / 6 791 nincs pár / 0 új link. A maradék
+  fuzzy nélkül nem párosítható.
+- 2026-12-i xG külső forrás hiánya és a manuális UI vizuális ellenőrzés
+  továbbra is nyitott (utóbbi TCC/automation miatt).
+
+## Ellenőrzés
+
+- `footballctl integrity` (debug, friss build): **OK — de ADATHIÁNY**;
+  hard hibák mind 0; stale_scheduled 211; withheld 2516; failed job 0;
+  breaker 0.
+- Daemon újraépítve (`cargo build -p footballd --features obscura`),
+  telepítve és újraindítva; `/v1/health` 200, `/v1/day/2026-12-17` 200,
+  `/v1/ops/status` 200, integrity verdict **OK**, pending_reviews 0.
+- `cargo fmt --all --check`: OK.
+- `cargo test -p football-ingest --lib`: **91 passed, 0 failed**.
+- `cargo clippy -p football-ingest --all-targets -- -D warnings`: OK.
+- A teljes workspace kapu jelenleg külső, nem ehhez a szelethez tartozó
+  módosítások miatt áll meg (`crates/api/tests/issues_contract.rs` hiányzó
+  `subject_label` / `as_of` / `facets` / `has_more` mezők); ezeket nem
+  módosítottuk/stage-eltük.
+
+## Visszaállás
+
+- Segunda Federación kézi rész: `scripts/archive/2026-12/rollback-2026-12-17-segunda-federacion-cleanup.sql`
+- Liga MX Femenil kézi rész: `scripts/archive/2026-12/rollback-2026-12-17-ligamx-femenil-cleanup.sql`
+- Nullid ritka versenymozgatás: `scripts/archive/2026-12/rollback-2026-12-17-nullid-comp-fix.sql`
+- Primera B [CL] hold: meglévő `rollback-2026-12-16-primera-b-cl-third-division-hold.sql`
+- CLI merge/dedupe műveletek: `ops.entity_merge_archive`, `ops.dedupe_archive`
+  payload + audit események.
