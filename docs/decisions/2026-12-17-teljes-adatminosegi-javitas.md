@@ -228,3 +228,33 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   (a 2027-04-27-i placeholder visszaállítása a dedupe_archive payloadból történik).
 - Maradék: Primera Federación 53 hiányzó fixture (főleg RC Deportivo Fabril,
   Real Madrid Castilla, Villarreal B), forrás-API nélkül nem pótolható.
+
+
+## 17. Kiegészítés — további források eredmény-pótlásra (2026-12-17)
+
+- A research bővítéseként két további nyilvános forrást használtam a 211
+  lejárt, eredmény nélküli scheduled meccshez:
+  - **LiveScore** napi JSON (`prod-cdn-mev-api.livescore.com`, a research
+    `docs/livescore-fetch.py` logikájával, 2026-12-09..17);
+  - **OpenFoot API** (`/v1/matches?competition=...&date=...`, Keychain-kulcs,
+    a `starter` csomag 5000-es havi kvótájából).
+- Találat és alkalmazás: **80 meccs** (LiveScore 73 + OpenFoot-only 7):
+  - **65** esetben a találat a stale placeholder sor valódi eredménye és
+    pontos kickoffja: `PUT /v1/match/{id}/edit` auditált úton (observation +
+    provenance + `core.match_result`, `status=finished`, `kickoff_precision=exact`,
+    majd reverify). Ebből 39 `verified_publish`, 26 `provisional_publish`;
+    a forrás által igazolt 0–0 eredmények is rögzítve.
+  - **15** esetben a stale `date_only` sor egy már létező, exact, lejátszott
+    sor duplikátuma volt → `dedupe pair` a meglévő finished sorba.
+  - Audit: `ops.audit_20261217_stale_result_backfill` (80 sor),
+    `ops.audit_event` (`stale_result_backfill`).
+- Eredmény: stale scheduled **211 → 131**. A maradék 131 jellemzően olyan
+  alsóbb/regionális liga, amelyet a LiveScore/OpenFoot nem fed le (Campeonato
+  de Portugal Prio 25, First Division League SA 12, Challenge League MT 8,
+  Japan Football League 8, Thai League 2 8, Campionato Primavera 2 6,
+  Liga Revelação U23 6, Prva Liga RS 6, Premier League KH 5, stb.).
+- Integritás az eredmény-pótlás után: **OK**; duplikált kickoff/fixture 0,
+  feloldatlan cross-source duplikátum 0.
+- Az OpenFoot `/v1/matches/{id}/xg` és `/lineups` végpontjai a `starter`
+  csomagon 403-at adnak; a 2026-12-i xG és a Primera Federación
+  team_statistics továbbra is forrás-korlátos.

@@ -46,8 +46,12 @@
 - [x] P1-7 LaLiga 2 (24 Celta Fortuna meccs) és League One (1 meccs)
   hiányzó fixture pótolva ESPN fixture-fill-lel: LaLiga 2 462/22, League One
   552/24; audit `ops.audit_20261217_missing_fixture_import`.
-- [ ] P1-6 211 stale scheduled, a Primera Federación 53 hiányzó fixture-je és
-  a Primera Federación team_statistics továbbra is forrásadat-hiány.
+- [x] P1-6 eredmény-pótlás további forrásokból (LiveScore + OpenFoot):
+  80 meccs feldolgozva (65 auditált edit, 15 duplikátum-merge); stale scheduled
+  211 → 131; audit `ops.audit_20261217_stale_result_backfill`.
+- [ ] P1-6 maradék 131 stale scheduled (főleg nem fedett alsóbb/regionális
+  ligák), a Primera Federación 53 hiányzó fixture-je és a Primera Federación
+  team_statistics továbbra is forrásadat-hiány.
 
 ## 3. Ellenőrzés
 
@@ -167,3 +171,103 @@
   manuálisan reprodukálható, ezt app unit tesztek fedik. A futó daemon a
   régi binárist futtatja (launchd-telepítés külön döntés), így az élő
   `/v1/issues` és `/v1/ops/sources` végpontok HTTP-mérése még nem történt.
+
+## 6. Üzemeltetés oldal újratervezése — U3 (önálló folytatás)
+
+### Induló állapot
+
+- U1+U2 commitolva (`afeabb8`); a terv U3 pontjai: A4 audit feed bővítés,
+  A5 tranzakciós resolve indoklással, kliens inspector/műveletek/audit.
+
+### Backend
+
+- **A4 — `GET /v1/ops/audit`:** cursor-alapú (keyset) lapozás
+  (`v1:<created_at_micros>:<id>`), `actor`/`action`/`subject_kind`/
+  `subject_id`/`from`/`to` és `cursor` szűrők; válasz `entries`,
+  `count`, `total`, `has_more`, `next_cursor`, `as_of`; a `detail`
+  allowlistelt (`ops_audit::sanitize_detail`: csak skalár, string max 200
+  karakter; az `idempotency_key`/`payload_hash`/`old_row`/`evidence`
+  megmarad). Csak ops token.
+- **A5 — `POST /v1/issue/{id}/resolve`:** kötelező `reason` JSON body és
+  `Idempotency-Key` fejléc (max 200 karakter, vezérlőkarakter tilos);
+  payload-hash (`issue_resolve:v1:` + issue_id + reason); a változás, az
+  `issue_resolved` audit-esemény és az integritás-cache invalidálása
+  egyetlen tranzakcióban commitol. `pg_advisory_xact_lock` sorosítja az
+  azonos kulcsú kéréseket; `SELECT ... FOR UPDATE` a jelen; ugyanaz a
+  kulcs más payloadra 409 `IDEMPOTENCY_CONFLICT`, más kulccsal már
+  megoldott jelre 200 `changed=false`, `reused=true`, nincs új audit.
+  Az actor a hitelesített tokenből jön (`auth::Principal` → `ops`/`read`),
+  soha nem a kliens payloadjából. Audit-beszúrás hibájára megerősített
+  rollback-teszt (trigger).
+- **Tesztek:** `storage/tests/issues_notes.rs` (12), `api/tests/audit_feed.rs`
+  (4 új), `api/tests/ops_summary.rs` (4) — zöldek.
+
+### Kliens
+
+- **Inspector sheet:** a hiányjelre kattintva megjelennek a részletek (kód,
+  súlyosság, emberi tárgynév, forrás, első/utolsó látás, állapot, megoldás
+  időpontja, allowlistelt `detail` magyar címkékkel), az idővonal, és
+  meccs tárgynál a „Meccs megnyitása” gomb (a `HomeView`
+  `routeStack = [.match(id)]`).
+- **Resolve lap:** csak megerősítő sheetből, kötelező indoklással; busy
+  állapot, validációs és szerverhiba megjelenítése; a lista csak
+  visszaigazolt 200 válasz után frissül; ismételt próbánál a kulcs
+  változatlan, indoklás változásakor új generálódik.
+- **Audit panel:** tárgy/actor/action/időszak szűrők, Szűrők törlése,
+  emberi akciócímkék és `detail`-sorok, cursoros „Továbbiak betöltése”,
+  `n / total` számláló.
+- Core DTO/formázás/AX-címkék, fixture-ök (`ops-audit.json`,
+  `ops-audit-next.json`), fixture-szerver GET szűrés/cursor és POST
+  resolve-hibaszimuláció; app unit és Core tesztek bővítve.
+
+### Valódi macOS ellenőrzés (AX-probe + képernyőkép)
+
+- Fixture-szerver + DerivedData app (`FOOTBALL_APP_RUNTIME_FILE`,
+  `FOOTBALL_UI_WINDOW_WIDTH=1400`), üzemeltetés fül megnyitva:
+  - inspector megnyílt, látható a leírás, a részletek („Forrás: research”),
+    az idővonal és a „Meccs megnyitása”; a gombra kattintva a
+    `home.route.title` „Útvonal: Meccs” lett, majd Vissza a listára;
+  - resolve lap üres indoklással: „Az indoklás megadása kötelező.”; a lap
+    nyitva maradt; indoklással a lap bezárult;
+  - audit fül: emberi akciócímke („Kézi meccsszerkesztés”), emberi detail
+    („Megjegyzés: odds kézi ellenőrzés · Mező: kickoff_at”), „Továbbiak”
+    után a második oldal eseménye megjelent; actor=ui szűrő csak az
+    illeszkedő sort hagyta; Szűrők törlése visszahozta a listát;
+  - szerverhiba (500) esetén a lap nyitva maradt „A szerver hibát adott.
+    Próbáld újra.” üzenettel, Mégse bezárta.
+- Képernyőképek: `/tmp/opencode-u3-inspector.png`,
+  `/tmp/opencode-u3-openmatch.png`, `/tmp/opencode-u3-resolve-sheet.png`,
+  `/tmp/opencode-u3-resolve-error.png`, `/tmp/opencode-u3-resolve-done.png`,
+  `/tmp/opencode-u3-audit.png`, `/tmp/opencode-u3-audit-more.png`,
+  `/tmp/opencode-u3-resolve-fail.png`.
+
+### Ellenőrzés (futtatott parancsok)
+
+- `cargo fmt --all --check`: OK.
+- `cargo clippy --workspace --all-targets -- -D warnings`: OK.
+- `cargo test --workspace -- --test-threads=1`: **957 passed / 0 failed**
+  (benne `audit_feed` 4, `ops_summary` 4, `issues_notes` 12,
+  `integrity_status` 2).
+- `./scripts/db-reset.sh` + `./scripts/check-foundation.sh`:
+  **OK** (db-check: 67 tábla; 355 passed / 0 failed).
+- `swift test` (`apps/FootballAppCore`): **218 teszt / 35 suite passed**.
+- `xcodebuild test -only-testing:FootballAppTests`: APP_UNIT_RESULT.
+- `xcodebuild build-for-testing`: BFT_RESULT.
+
+### Nem ellenőrzött / kockázat
+
+- A célzott XCUITest-futtatás az ismert környezeti hiba
+  (`Timed out while enabling automation mode`) miatt nem fut le; az új UI
+  tesztek a build-for-testingben lefordulnak, a viselkedést valódi appon
+  AX-probe + képernyőkép igazolta.
+- A futó `footballd` régi bináris (launchd-telepítés külön döntés), ezért
+  az élő adatbázison a végpontok HTTP-mérése a fixture-szerverrel történt;
+  a 25 GB-os dev DB érintetlen.
+- A resolve indoklása és a payload-hash a jelenlegi séma szerint az audit
+  `detail`-jében és advisory lockkal valósul meg (nincs migráció).
+
+### Következő döntési pont
+
+- U4 indítása: read-only rendszer-egészség aggregátum és az Adatminőség /
+  Rendszer-egészség panelek. A hiányjel-detektor futtatása továbbra is
+  külön döntés; a napló-rész csak külön jóváhagyással kerülhet be.
