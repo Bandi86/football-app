@@ -397,11 +397,32 @@
   `scripts/archive/2026-12/rollback-2026-12-17-flashscore-primera-stats.sql`
   (az audit tábla minden FlashScore stats sort tartalmaz).
 
+### A 17 decemberi xG-találat zárása
+
+- `scripts/flashscore-leagues-sync.py` új `--since` opciója segítségével
+  15 aktív meccshez pótolta a FlashScore xG-t/statisztikát; a 17-ből 2 sor
+  duplikátum fixture volt.
+- Adattisztítás: `identity merge-team --via-alias --apply`
+  (TSV Eintracht Braunschweig → Braunschweig, Karlsruher SC → Karlsruhe);
+  6 ellenőrzött `dedupe pair` (2. Bundesliga Braunschweig–Karlsruhe és három
+  Ligue 2 placeholder/férfi-női duplikátum, valamint Montpellier–Red Star,
+  Reims–Sochaux placeholder sorok) — mind `footballctl` audit/archív úton.
+- Eredményjavítás: Granada–Girona 3–1 → **0–0** (LiveScore 1811189 +
+  FlashScore; conflict resolved manual, reverify `verified_publish`);
+  Karlsruhe–Holstein Kiel 2–1 → **0–1** (LiveScore 1813417 + FlashScore).
+- Összesítés: FlashScore stats audit **693 sor**, `fact.match_team_stats`
+  **47 122 sor**, 693 xG-s meccs; a 13 liga 2026-12-i lefedettsége
+  **298/298 (100%)** (2 duplikátum törlés után).
+- Ellenőrzés: `footballctl integrity` **OK**; stale 0; failed job 0;
+  breaker 0. A 2026-12-13-i reverify egy meglévő, külön kezelendő
+  Dreams FC–Asante Kotoko SC conflictot tett láthatóvá (withheld 2516→2517).
+
 ### Következő döntési pont
 
-- A maradék 17 decemberi xG-találat (korai ablak / duplikátum-eltérések)
-  célzott kezelése, valamint a még logó nélküli csapatok; a napi automatikus
-  szinkron innentől a 13 ligát és a Primera Federaciónt folyamatosan frissíti.
+- A még logó nélküli csapatok felmérése, valamint a ghánai Premier League
+  Dreams FC–Asante Kotoko SC nyitott forráskonfliktusának rendezése;
+  a napi automatikus FlashScore szinkron innentől a 13 ligát és a Primera
+  Federaciónt folyamatosan frissíti.
 
 ## 8. Üzemeltetés oldal újratervezése — U4 (önálló folytatás)
 

@@ -502,3 +502,51 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   `scripts/archive/2026-12/rollback-2026-12-17-flashscore-primera-stats.sql`
   scripttel törölhetők (az audit tábla minden FlashScore stats importot
   tartalmaz).
+
+## 25. A maradék 17 decemberi xG-találat zárása (2026-12-17)
+
+- A `scripts/flashscore-leagues-sync.py` új `--since YYYY-MM-DD` opciót kapott
+  (csak ettől az UTC-naptól importál stats/xG manifestet), így a korábbi
+  ablaton kívüli, legfeljebb 29 eseményes eredményoldal-ablakból kimaradt
+  meccsek célzottan pótolhatók voltak `--full --since 2026-12-01` módban.
+- **Adattisztítás, ami a 17-ből 2 sort érintett:**
+  - `footballctl identity merge-team --via-alias --apply`:
+    `TSV Eintracht Braunschweig` → `Braunschweig`, `Karlsruher SC` →
+    `Karlsruhe` (2. Bundesliga 2026/27 azonos csapat; a research-ingest
+    név-változatból keletkezett 1, illetve 3 meccses duplikátum entitás).
+  - `footballctl dedupe pair` 6 ellenőrzött duplikátumra:
+    - 2. Bundesliga Braunschweig–Karlsruhe 4–2 duplikátum sor;
+    - Ligue 2 Rodez–Reims 2026-12-04 `date_only` placeholder → 2026-12-07-i
+      0–1 valódi sor;
+    - Ligue 2 Nantes–Grenoble 2026-11-21 placeholder → 2026-11-23-i valódi sor;
+    - Ligue 2 Sochaux–Montpellier (női) rossz nemű duplikátum → férfi
+      Montpellier-sor (2026-12-14 0–0);
+    - Ligue 2 Montpellier–Red Star 2026-10-24-i 0–0 placeholder → 2026-10-26-i
+      2–1 valódi sor (LiveScore 20261026 FT);
+    - Ligue 2 Reims–Sochaux 2026-10-31-i 0–0 placeholder → 2026-11-02-i
+      2–0 valódi sor (LiveScore 20261102 FT).
+  - Minden merge/dedupe a `footballctl` saját audit- és archív útján
+    (`ops.entity_merge_archive`, `ops.dedupe_archive`, `ops.audit_event`)
+    történt; a visszaállítás ezek payloadjaiból lehetséges.
+- **Eredményjavítások auditált API-edittel:**
+  - Granada–Girona (LaLiga 2, 2026-12-13): a hibás 3–1 research eredmény
+    helyett **0–0** (LiveScore event 1811189 FT 0–0, HT 0–0; FlashScore
+    LaLiga 2 eredményoldal 0–0). A research forrással keletkezett
+    `MATERIAL_SOURCE_CONFLICT`-ot `footballctl resolve-conflict` oldotta fel
+    a kézi megfigyelés javára; reverify után `verified_publish`.
+  - Karlsruhe–Holstein Kiel (2. Bundesliga, 2026-12-05): a hibás 2–1 helyett
+    **0–1** (LiveScore event 1813417 FT 0–1, HT 0–1; FlashScore 0–1).
+- **Stats/xG pótlás:** a 17 esetből 2 duplikátum sor törlődött, a maradék
+  **15 lezárt meccshez** importálta a script a FlashScore xG-t és
+  csapatstatisztikát (11 korai ablakos + 4 vegyes találat).
+  Összesítés: `ops.audit_20261217_flashscore_primera_stats` **693 sor**,
+  `fact.match_stats` 693 FlashScore xG-s meccs, `fact.match_team_stats`
+  **47 122 sor**.
+- **2026-12 lefedettség a 13 ligában:** **298/298 (100%)** lezárt meccs
+  rendelkezik FlashScore xG-vel (a 300-ból 2 duplikátum fixture törlődött);
+  mind a 13 liga 100%-os.
+- **Ellenőrzés:** `footballctl integrity` **OK**, stale scheduled 0, failed
+  job 0, nyitott breaker 0. A 2026-12-13-i reverify egy korábban meglévő
+  unresolved conflictot (Dreams FC–Asante Kotoko SC, ghánai Premier League)
+  tett láthatóvá `withheld` gate-ként, ezért a globális withheld 2516 → 2517;
+  ez nem ehhez a javításhoz tartozó adat, külön kezelendő.
