@@ -527,6 +527,9 @@ def main():
     ap.add_argument("--skip-primera", action="store_true")
     ap.add_argument("--force-primera", action="store_true")
     ap.add_argument("--primera-full", action="store_true")
+    ap.add_argument("--skip-leagues", action="store_true")
+    ap.add_argument("--force-leagues", action="store_true")
+    ap.add_argument("--leagues-full", action="store_true")
     args = ap.parse_args()
     load_env()
     LOG_DIR.mkdir(parents=True, exist_ok=True)
@@ -546,6 +549,40 @@ def main():
         except Exception as e:
             log(f"Primera pass hiba: {e}")
             report["primera_error"] = str(e)[:400]
+            rc = 1
+    if not args.skip_leagues:
+        cmd = [sys.executable, str(REPO / "scripts/flashscore-leagues-sync.py")]
+        if args.apply:
+            cmd.append("--apply")
+        if args.force_leagues:
+            cmd.append("--force")
+        if args.leagues_full:
+            cmd.append("--full")
+        try:
+            res = subprocess.run(cmd, capture_output=True, text=True, timeout=1800)
+            tail = res.stdout.strip().splitlines()[-1] if res.stdout.strip() else ""
+            if tail:
+                try:
+                    d = json.loads(tail)
+                    report["flashscore_leagues"] = {
+                        "date": d.get("date"), "mode": d.get("mode"),
+                        "skipped_marker": d.get("skipped_marker", False),
+                        "stats_manifest": d.get("stats_manifest", 0),
+                        "stats_import_rc": d.get("stats_import_rc"),
+                        "warnings": len(d.get("warnings") or []),
+                        "leagues": {k: {"events": v.get("events"), "mapped": v.get("mapped"),
+                                        "actions": len(v.get("actions") or []),
+                                        "warnings_total": v.get("warnings_total", 0)}
+                                    for k, v in (d.get("leagues") or {}).items()},
+                    }
+                except Exception:
+                    report["flashscore_leagues"] = {"stdout_tail": tail[:300]}
+            if res.returncode != 0:
+                report["flashscore_leagues_error"] = res.stderr.strip()[-300:]
+                rc = 1
+        except Exception as e:
+            log(f"flashscore leagues pass hiba: {e}")
+            report["flashscore_leagues_error"] = str(e)[:300]
             rc = 1
     path = LOG_DIR / "research-maintenance-last.json"
     try:

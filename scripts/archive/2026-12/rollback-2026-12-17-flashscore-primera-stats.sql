@@ -1,5 +1,7 @@
--- Visszaállás: 2026-12-17 FlashScore Primera Federación stats/xG import
--- Az importált meccsek listája: ops.audit_20261217_flashscore_primera_stats.
+-- Visszaállás: 2026-12-17 FlashScore stats/xG import (Primera Federación és a
+-- flashscore-leagues.json szerinti jelentős ligák; mindkettő ugyanabba az audit
+-- táblába importál). Az importált meccsek listája:
+-- ops.audit_20261217_flashscore_primera_stats.
 BEGIN;
 DELETE FROM fact.match_team_stats
  WHERE source_id = (SELECT id FROM ops.source WHERE code = 'flashscore')

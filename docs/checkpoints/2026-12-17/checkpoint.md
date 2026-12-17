@@ -378,11 +378,30 @@
 - Nyitva marad: többi liga 2026-12-i xG-je és a nem Primera-os hiányzó
   fixture-ök automatizálása (FlashScore slug/team-map általánosítás).
 
+### Több jelentős liga napi FlashScore szinkron
+
+- Új `scripts/flashscore-leagues-sync.py` + `scripts/flashscore-leagues.json`:
+  13 jelentős liga (PL, Championship, League One, La Liga, LaLiga 2, Serie A,
+  Serie B, Bundesliga, 2. Bundesliga, Ligue 1, Ligue 2, Eredivisie,
+  Primeira Liga) napi eredmény- és xG/csapatstatisztika szinkronja; a
+  `research-maintenance.py` hívja óránként, saját napi markerrel.
+- Backfill: **359 újabb lezárt meccs** FlashScore statisztikával; teljes
+  FlashScore statisztika **678 meccs** (319 Primera + 359 liga),
+  `fact.match_team_stats` **46 102 sor**, audit 678 sor.
+- 2026-12-es xG a 13 ligában: **283/300 (94,3%)** lezárt meccs; a maradék 17
+  főleg korai decemberi ablakon kívüli meccs vagy adateltérés/duplikátum
+  figyelmeztetés (nem lett kitalált adat).
+- Ellenőrzés: `research-maintenance.py --apply --skip-stale` 0,12 s,
+  marker skip; `footballctl integrity` **OK**; stale 0.
+- Visszaállás:
+  `scripts/archive/2026-12/rollback-2026-12-17-flashscore-primera-stats.sql`
+  (az audit tábla minden FlashScore stats sort tartalmaz).
+
 ### Következő döntési pont
 
-- A FlashScore competition-slug/team-map általánosítása további ligák napi
-  xG/statisztika frissítéséhez; a maradék logó nélküli csapatok külön
-  követhetők.
+- A maradék 17 decemberi xG-találat (korai ablak / duplikátum-eltérések)
+  célzott kezelése, valamint a még logó nélküli csapatok; a napi automatikus
+  szinkron innentől a 13 ligát és a Primera Federaciónt folyamatosan frissíti.
 
 ## 8. Üzemeltetés oldal újratervezése — U4 (önálló folytatás)
 

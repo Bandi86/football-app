@@ -1,0 +1,118 @@
+{
+  "leagues": [
+    {
+      "key": "premier-league",
+      "db_competition": "Premier League",
+      "country_code": "GB-ENG",
+      "results_url": "https://www.flashscore.com/football/england/premier-league/results/",
+      "aliases": {
+        "Nottingham": "Nott'm Forest",
+        "Nottm Forest": "Nott'm Forest"
+      }
+    },
+    {
+      "key": "championship",
+      "db_competition": "Championship",
+      "country_code": "GB-ENG",
+      "results_url": "https://www.flashscore.com/football/england/championship/results/",
+      "aliases": {
+        "Sheffield Utd": "Sheffield United",
+        "Wolves": "Wolverhampton Wanderers"
+      }
+    },
+    {
+      "key": "league-one",
+      "db_competition": "League One",
+      "country_code": "GB-ENG",
+      "results_url": "https://www.flashscore.com/football/england/league-one/results/",
+      "aliases": {
+        "MK Dons": "Milton Keynes Dons"
+      }
+    },
+    {
+      "key": "laliga",
+      "db_competition": "La Liga",
+      "country_code": "ES",
+      "results_url": "https://www.flashscore.com/football/spain/laliga/results/",
+      "aliases": {
+        "Atl. Madrid": "Atlético de Madrid",
+        "Dep. A Coruna": "La Coruna"
+      }
+    },
+    {
+      "key": "laliga2",
+      "db_competition": "LaLiga 2",
+      "country_code": "ES",
+      "results_url": "https://www.flashscore.com/football/spain/laliga2/results/",
+      "aliases": {
+        "Celta Vigo B": "Celta Fortuna"
+      }
+    },
+    {
+      "key": "serie-a",
+      "db_competition": "Serie A",
+      "country_code": "IT",
+      "results_url": "https://www.flashscore.com/football/italy/serie-a/results/",
+      "aliases": {}
+    },
+    {
+      "key": "serie-b",
+      "db_competition": "Serie B",
+      "country_code": "IT",
+      "results_url": "https://www.flashscore.com/football/italy/serie-b/results/",
+      "aliases": {}
+    },
+    {
+      "key": "bundesliga",
+      "db_competition": "Bundesliga",
+      "country_code": "DE",
+      "results_url": "https://www.flashscore.com/football/germany/bundesliga/results/",
+      "aliases": {
+        "B. Monchengladbach": "M'gladbach",
+        "Eintracht Frankfurt": "Ein Frankfurt",
+        "FC Koln": "FC Cologne"
+      }
+    },
+    {
+      "key": "2-bundesliga",
+      "db_competition": "2. Bundesliga",
+      "country_code": "DE",
+      "results_url": "https://www.flashscore.com/football/germany/2-bundesliga/results/",
+      "aliases": {}
+    },
+    {
+      "key": "ligue-1",
+      "db_competition": "Ligue 1",
+      "country_code": "FR",
+      "results_url": "https://www.flashscore.com/football/france/ligue-1/results/",
+      "aliases": {
+        "PSG": "Paris SG"
+      }
+    },
+    {
+      "key": "ligue-2",
+      "db_competition": "Ligue 2",
+      "country_code": "FR",
+      "results_url": "https://www.flashscore.com/football/france/ligue-2/results/",
+      "aliases": {
+        "St Etienne": "Saint-Étienne"
+      }
+    },
+    {
+      "key": "eredivisie",
+      "db_competition": "Eredivisie",
+      "country_code": "NL",
+      "results_url": "https://www.flashscore.com/football/netherlands/eredivisie/results/",
+      "aliases": {
+        "G.A. Eagles": "Go Ahead Eagles"
+      }
+    },
+    {
+      "key": "primeira-liga",
+      "db_competition": "Primeira Liga",
+      "country_code": "PT",
+      "results_url": "https://www.flashscore.com/football/portugal/liga-portugal/results/",
+      "aliases": {}
+    }
+  ]
+}

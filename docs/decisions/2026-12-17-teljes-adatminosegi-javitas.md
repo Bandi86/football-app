@@ -467,3 +467,38 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   szelet a stale eredmények széles LiveScore-os lefedését és a Primera
   eredmény/xG/statisztika napi szinkronját zárja. A következő bővítés a
   FlashScore competition-slug/team-map általánosítása lehet további ligákra.
+
+## 24. Több jelentős liga napi FlashScore szinkron (2026-12-17)
+
+- Új általános script: `scripts/flashscore-leagues-sync.py`, konfigurációja
+  `scripts/flashscore-leagues.json`. 13 ligát fed: Premier League,
+  Championship, League One, La Liga, LaLiga 2, Serie A, Serie B, Bundesliga,
+  2. Bundesliga, Ligue 1, Ligue 2, Eredivisie, Primeira Liga.
+- Működés: a FlashScore renderelt eredményoldaláról beolvassa a legutóbbi
+  lezárt meccseket, a DB csapatnevekhez automatikusan/page-specifikus
+  aliasokkal köti (`aliases` a JSON-ban; bizonytalan/eltérő találatnál nem
+  ír), pótolja a scheduled sorok eredményét auditált API-edittel, majd a
+  FlashScore xG/statisztika nélküli lezárt meccsekhez letölti a
+  `/summary/stats/?mid=...` oldalt és a `scripts/import-flashscore-stats.py`-val
+  importál. Naponta egyszer fut
+  `.research-maint-flashscore-leagues-YYYY-MM-DD.done` markerrel; a
+  `scripts/research-maintenance.py` hívja a `scripts/research-sync.sh` órás
+  futásából. Kézi backfillhez `--force`, `--full`, `--only key1,key2`.
+- **2026-12-17-i backfill:** 359 további lezárt meccs (a 13 ligából) kapott
+  FlashScore `fact.match_stats` + `fact.match_team_stats` sort; a teljes
+  FlashScore statisztika most **678 meccs** (319 Primera + 359 liga),
+  `fact.match_team_stats` **46 102 sor**, audit tábla 678 sor.
+- **2026-12-es xG lefedettség a 13 ligában:** 283/300 lezárt meccs (94,3%)
+  rendelkezik xG-vel; a maradék 17 főleg néhány korai decemberi meccs, amely
+  kívül esett a legutóbbi 29 eseményes eredményoldal-ablakon, valamint
+  adateltérés/duplikált fixture sorok (pl. Granada–Girona DB 3–1 vs FS 0–0;
+  2. Bundesliga Braunschweig/Karlsruhe duplikátumok; Ligue 2 Rodez–Reims,
+  Nantes–Grenoble duplikátumok). Ezeket a script szándékosan nem írja át,
+  hanem figyelmeztetésként naplózza.
+- **Ellenőrzés:** `research-maintenance.py --apply --skip-stale` a két napi
+  marker miatt 0,12 s alatt lefutott, mindkét szinkron `skipped_marker`;
+  `footballctl integrity` **OK**, stale 0, failed job 0, breaker 0.
+- **Visszaállás:** a FlashScore stats sorok a meglévő
+  `scripts/archive/2026-12/rollback-2026-12-17-flashscore-primera-stats.sql`
+  scripttel törölhetők (az audit tábla minden FlashScore stats importot
+  tartalmaz).
