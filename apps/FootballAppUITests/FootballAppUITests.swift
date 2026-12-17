@@ -1237,6 +1237,26 @@ final class FootballAppUITests: XCTestCase {
                        "jóváhagyott recompute végpont nélkül nem lehet aktív Újraszámítás gomb")
     }
 
+    func testOperationsNarrowWindowKeepsControlsReachable() throws {
+        let app = try openOperations(Self.loadedPort, width: 820)
+        app.activate()
+        let window = app.windows.firstMatch
+        XCTAssertTrue(window.waitForExistence(timeout: 30), "az alkalmazás ablaka hiányzik")
+        XCTAssertEqual(window.frame.width, 820, accuracy: 1, "a szűk tesztablak nem 820 pt szélességű")
+        for identifier in [
+            "ops.scope", "ops.refresh", "ops.verdict",
+            "ops.tab.issues", "ops.tab.sources", "ops.tab.quality",
+            "ops.tab.system", "ops.tab.audit",
+        ] {
+            let control = element(identifier, in: app)
+            XCTAssertTrue(control.waitForExistence(timeout: 10), "a szűk Üzemeltetés nézetből hiányzik: \(identifier)")
+            XCTAssertTrue(control.isHittable, "a szűk Üzemeltetés vezérlője nem kattintható: \(identifier)")
+        }
+        for identifier in ["ops.issues.search", "ops.issues.sort", "ops.issues.openOnly"] {
+            XCTAssertTrue(element(identifier, in: app).exists, "a szűk nézetből hiányzik: \(identifier)")
+        }
+    }
+
     // MARK: - Segédek
 
     private func openLoadedMatchDetail() throws -> XCUIApplication {

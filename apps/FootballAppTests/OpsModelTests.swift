@@ -20,10 +20,13 @@ final class OpsModelTests: XCTestCase {
         let summaryDateRecorder: ((String?) -> Void)?
         let sources: Result<OpsSourcesResponseDTO, APIError>
         let system: Result<OpsSystemDTO, APIError>
-        let issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)?
+        let issuesResponder: ((IssuesQueryDTO) async throws -> IssuesResponseDTO)?
         let auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)?
         let resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)?
         let systemResponder: (() throws -> OpsSystemDTO)?
+        let statusResponder: (() async throws -> OpsStatus)?
+        let sourcesResponder: (() async throws -> OpsSourcesResponseDTO)?
+        let recorder: ((String) -> Void)?
 
         init(
             status: Result<OpsStatus, APIError>,
@@ -35,10 +38,13 @@ final class OpsModelTests: XCTestCase {
             sources: Result<OpsSourcesResponseDTO, APIError> = .success(OpsSourcesResponseDTO(sources: [])),
             system: Result<OpsSystemDTO, APIError> = .success(OpsModelTests.sampleSystem()),
             summaryDateRecorder: ((String?) -> Void)? = nil,
-            issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil,
+            issuesResponder: ((IssuesQueryDTO) async throws -> IssuesResponseDTO)? = nil,
             auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)? = nil,
             resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)? = nil,
-            systemResponder: (() throws -> OpsSystemDTO)? = nil
+            systemResponder: (() throws -> OpsSystemDTO)? = nil,
+            statusResponder: (() async throws -> OpsStatus)? = nil,
+            sourcesResponder: (() async throws -> OpsSourcesResponseDTO)? = nil,
+            recorder: ((String) -> Void)? = nil
         ) {
             self.status = status
             self.issues = issues
@@ -53,16 +59,29 @@ final class OpsModelTests: XCTestCase {
             self.auditResponder = auditResponder
             self.resolveResponder = resolveResponder
             self.systemResponder = systemResponder
+            self.statusResponder = statusResponder
+            self.sourcesResponder = sourcesResponder
+            self.recorder = recorder
         }
 
-        func status() async throws -> OpsStatus { try status.get() }
-        func sources() async throws -> OpsSourcesResponseDTO { try sources.get() }
+        func status() async throws -> OpsStatus {
+            recorder?("status")
+            if let statusResponder { return try await statusResponder() }
+            return try status.get()
+        }
+        func sources() async throws -> OpsSourcesResponseDTO {
+            recorder?("sources")
+            if let sourcesResponder { return try await sourcesResponder() }
+            return try sources.get()
+        }
         func system() async throws -> OpsSystemDTO {
+            recorder?("system")
             if let systemResponder { return try systemResponder() }
             return try system.get()
         }
         func issues(query: IssuesQueryDTO) async throws -> IssuesResponseDTO {
-            if let issuesResponder { return issuesResponder(query) }
+            recorder?("issues")
+            if let issuesResponder { return try await issuesResponder(query) }
             return try issues.get()
         }
         func history(matchID: UUID, limit: Int) async throws -> HistoryResponseDTO { try history.get() }
@@ -76,10 +95,12 @@ final class OpsModelTests: XCTestCase {
             throw APIError.network
         }
         func summary(date: String?) async throws -> OpsSummaryDTO {
+            recorder?("summary")
             summaryDateRecorder?(date)
             return try summary.get()
         }
         func audit(query: AuditQueryDTO) async throws -> AuditResponseDTO {
+            recorder?("audit")
             if let auditResponder { return try auditResponder(query) }
             return try audit.get()
         }
@@ -90,6 +111,18 @@ final class OpsModelTests: XCTestCase {
     }
 
     private let info = RuntimeInfo(port: 56782, readToken: "r", opsToken: "o")
+
+    /// Aszinkron feltétel kivárása: a didSet-ek által indított Taskok
+    /// végrehajtására kis lépésekben vár, hogy terhelés alatt se legyen verseny.
+    private func waitUntil(
+        timeout: TimeInterval = 2,
+        _ condition: () -> Bool
+    ) async {
+        let deadline = Date().addingTimeInterval(timeout)
+        while !condition() && Date() < deadline {
+            try? await Task.sleep(for: .milliseconds(5))
+        }
+    }
 
     private nonisolated static func decode<T: Decodable>(_ json: String) -> T {
         try! APIDecoding.makeDecoder().decode(T.self, from: Data(json.utf8))
@@ -167,8 +200,11 @@ final class OpsModelTests: XCTestCase {
         sources: Result<OpsSourcesResponseDTO, APIError>? = nil,
         system: Result<OpsSystemDTO, APIError>? = nil,
         systemResponder: (() throws -> OpsSystemDTO)? = nil,
+        statusResponder: (() async throws -> OpsStatus)? = nil,
+        sourcesResponder: (() async throws -> OpsSourcesResponseDTO)? = nil,
+        recorder: ((String) -> Void)? = nil,
         summaryDateRecorder: ((String?) -> Void)? = nil,
-        issuesResponder: ((IssuesQueryDTO) -> IssuesResponseDTO)? = nil,
+        issuesResponder: ((IssuesQueryDTO) async throws -> IssuesResponseDTO)? = nil,
         resolve: Result<ResolveResponseDTO, APIError>? = nil,
         auditResponder: ((AuditQueryDTO) throws -> AuditResponseDTO)? = nil,
         resolveResponder: ((UUID, String, String) throws -> ResolveResponseDTO)? = nil
@@ -189,7 +225,10 @@ final class OpsModelTests: XCTestCase {
                     issuesResponder: issuesResponder,
                     auditResponder: auditResponder,
                     resolveResponder: resolveResponder,
-                    systemResponder: systemResponder
+                    systemResponder: systemResponder,
+                    statusResponder: statusResponder,
+                    sourcesResponder: sourcesResponder,
+                    recorder: recorder
                 )
             }
         )
@@ -457,20 +496,14 @@ final class OpsModelTests: XCTestCase {
             query.action = "issue_resolved"
             query.subjectKind = "match"
         }
-        for _ in 0..<50 {
-            if queries.count >= 2 { break }
-            await Task.yield()
-        }
+        await waitUntil { queries.count >= 2 }
         XCTAssertEqual(queries.count, 2)
         XCTAssertEqual(queries[1].actor, "ops")
         XCTAssertEqual(queries[1].action, "issue_resolved")
         XCTAssertEqual(queries[1].subjectKind, "match")
         XCTAssertNil(queries[1].cursor)
         model.resetAuditQuery()
-        for _ in 0..<50 {
-            if queries.count >= 3 { break }
-            await Task.yield()
-        }
+        await waitUntil { queries.count >= 3 }
         XCTAssertEqual(queries.count, 3)
         XCTAssertNil(queries[2].actor)
         XCTAssertNil(queries[2].action)
@@ -589,5 +622,170 @@ final class OpsModelTests: XCTestCase {
         await model.submitResolve()
         XCTAssertEqual(calls, 1, "sikeres lezárás után a rendszer-egészség is frissül")
         XCTAssertEqual(model.systemState, .loaded(system))
+    }
+
+    // MARK: - U5: pollozás, életciklus, utolsó jó adat
+
+    func testActiveRefreshOnlyLoadsVisibleResources() async {
+        var calls: [String] = []
+        let model = makeModel(recorder: { calls.append($0) })
+        model.activeTab = .sources
+        model.lifecyclePhase = .active
+        await model.refreshActive()
+        XCTAssertEqual(calls, ["status", "summary", "sources"],
+                       "források fülön csak a statusz, az összefoglaló és a források kérnek újra")
+    }
+
+    func testQualityTabRefreshesSystemAggregate() async {
+        var calls: [String] = []
+        let model = makeModel(recorder: { calls.append($0) })
+        model.activeTab = .quality
+        await model.refreshActive()
+        XCTAssertEqual(calls, ["status", "summary", "system"],
+                       "az Adatminőség a withheld bontást a rendszer-aggregátumból olvassa")
+    }
+
+    func testBackgroundStopsPolling() async {
+        var calls: [String] = []
+        let model = makeModel(recorder: { calls.append($0) })
+        model.lifecyclePhase = .background
+        await model.refreshActive()
+        await model.refreshLoop()
+        XCTAssertTrue(calls.isEmpty, "háttérben semmilyen erőforrás nem polloz")
+    }
+
+    func testInFlightStatusLoadIsDeduplicated() async {
+        let gate = AsyncGate()
+        let model = makeModel(statusResponder: {
+            await gate.begin()
+            return Self.sampleStatus()
+        })
+        let first = Task { await model.load() }
+        await gate.waitForCall()
+        let firstCount = await gate.callCount
+        XCTAssertEqual(firstCount, 1)
+        await model.load()
+        let secondCount = await gate.callCount
+        XCTAssertEqual(secondCount, 1, "a futó státusz-kérés alatt induló második nem nyit új hívást")
+        await gate.open()
+        await first.value
+        XCTAssertEqual(model.state, .loaded(Self.sampleStatus()))
+    }
+
+    func testQueryChangeDuringInFlightIssuesReloadsWithNewQuery() async {
+        let gate = AsyncGate()
+        let page: IssuesResponseDTO = Self.decode("""
+        {"issues":[],"count":0,"total":0}
+        """)
+        var queries: [String?] = []
+        let model = makeModel(issuesResponder: { query in
+            queries.append(query.code)
+            if queries.count == 1 { await gate.begin() }
+            return page
+        })
+        let first = Task { await model.loadIssues() }
+        await gate.waitForCall()
+        model.query = IssuesQueryDTO(code: "identity_review", openOnly: true)
+        for _ in 0..<50 where queries.count < 2 {
+            await Task.yield()
+        }
+        XCTAssertEqual(queries.count, 1, "a futó kérés alatt nem indul párhuzamos hívás")
+        await gate.open()
+        await first.value
+        XCTAssertEqual(queries, [nil, "identity_review"],
+                       "a futó kör a végén az új szűrővel újrakér")
+        XCTAssertEqual(model.query.code, "identity_review")
+    }
+
+    func testReloadFailureKeepsLastGoodStatusAndMarksStale() async {
+        var calls = 0
+        let status = Self.sampleStatus()
+        let model = makeModel(statusResponder: {
+            calls += 1
+            if calls == 2 { throw APIError.server }
+            return status
+        })
+        await model.load()
+        XCTAssertNil(model.statusRefreshError)
+        XCTAssertFalse(model.isStatusStale)
+        await model.load()
+        XCTAssertEqual(model.state, .loaded(status), "hiba esetén az utolsó jó állapot megmarad")
+        XCTAssertEqual(model.statusRefreshError, .server)
+        XCTAssertTrue(model.isStatusStale)
+        await model.load()
+        XCTAssertEqual(model.state, .loaded(status))
+        XCTAssertNil(model.statusRefreshError)
+        XCTAssertFalse(model.isStatusStale)
+    }
+
+    func testReloadFailureKeepsLastGoodIssuesAndMarksStale() async {
+        var calls = 0
+        let issues = Self.sampleIssues()
+        let model = makeModel(issuesResponder: { _ in
+            calls += 1
+            if calls == 2 { throw APIError.server }
+            return issues
+        })
+        await model.loadIssues()
+        await model.loadIssues()
+        XCTAssertEqual(model.issuesState, .loaded(issues), "a lista hiba esetén is megmarad")
+        XCTAssertEqual(model.issuesRefreshError, .server)
+        XCTAssertTrue(model.isIssuesStale)
+    }
+
+    func testTabSwitchLoadsMissingResourceOnlyOnce() async {
+        var calls: [String] = []
+        let model = makeModel(recorder: { calls.append($0) })
+        model.activeTab = .sources
+        await model.refreshActiveTab()
+        XCTAssertEqual(calls, ["sources"], "a fül megnyitásakor csak a saját erőforrása kér")
+        await model.refreshActiveTab()
+        XCTAssertEqual(calls, ["sources"], "a már betöltött és friss adat nem kér újra")
+    }
+
+    func testTabSwitchReloadsStaleResourceAndClearsStaleFlag() async {
+        var calls = 0
+        let sources = Self.sampleSources()
+        let model = makeModel(sourcesResponder: {
+            calls += 1
+            if calls == 2 { throw APIError.server }
+            return sources
+        })
+        model.activeTab = .sources
+        await model.refreshActiveTab()
+        await model.loadSources()
+        XCTAssertTrue(model.isSourcesStale)
+        XCTAssertEqual(model.sourcesState, .loaded(sources), "az utolsó jó forrás-adat megmarad")
+        await model.refreshActiveTab()
+        XCTAssertEqual(calls, 3, "az elavult fül újra kér")
+        XCTAssertFalse(model.isSourcesStale)
+    }
+
+    func testManualRefreshLoadsEverythingAndClearsRefreshingFlag() async {
+        var calls: [String] = []
+        let model = makeModel(recorder: { calls.append($0) })
+        await model.refreshAll()
+        XCTAssertEqual(calls, ["status", "issues", "sources", "system", "summary", "audit"])
+        XCTAssertFalse(model.isRefreshing, "a kézi frissítés visszajelzése a végén eltűnik")
+    }
+}
+
+/// Teszt-segéd: egy hívásnál megálló, majd kérésre továbbengedő aszinkron kapu.
+private actor AsyncGate {
+    private var continuation: CheckedContinuation<Void, Never>?
+    private(set) var callCount = 0
+
+    func begin() async {
+        callCount += 1
+        await withCheckedContinuation { continuation = $0 }
+    }
+
+    func waitForCall() async {
+        while callCount == 0 { await Task.yield() }
+    }
+
+    func open() {
+        continuation?.resume()
+        continuation = nil
     }
 }

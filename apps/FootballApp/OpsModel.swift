@@ -71,6 +71,30 @@ final class OpsModel {
     var sourcesState: SourcesState = .idle
     var systemState: SystemState = .idle
 
+    /// A kézi frissítés visszajelzése (a fejlécben látszik, amíg fut).
+    private(set) var isRefreshing = false
+
+    /// Az utolsó jó adat megmarad, ha az ismételt lekérés hibára fut; az
+    /// erőforrás saját hibája jelzi, hogy a látható adat elavult.
+    private(set) var statusRefreshError: APIError?
+    private(set) var issuesRefreshError: APIError?
+    private(set) var summaryRefreshError: APIError?
+    private(set) var auditRefreshError: APIError?
+    private(set) var sourcesRefreshError: APIError?
+    private(set) var systemRefreshError: APIError?
+
+    var isStatusStale: Bool { statusRefreshError != nil }
+    var isIssuesStale: Bool { issuesRefreshError != nil }
+    var isSummaryStale: Bool { summaryRefreshError != nil }
+    var isAuditStale: Bool { auditRefreshError != nil }
+    var isSourcesStale: Bool { sourcesRefreshError != nil }
+    var isSystemStale: Bool { systemRefreshError != nil }
+
+    /// A pollozási kör az éppen látható fület és az app életciklusát követi.
+    /// Háttérben semmi nem kér újra; aktív nézetben csak a látott erőforrások.
+    var activeTab: OpsTab = .issues
+    var lifecyclePhase: AppLifecyclePhase = .active
+
     /// Az összefoglaló dátuma `yyyy-MM-dd` kulcsként; változása új lekérést indít.
     /// Az API `/v1/ops/summary?date=` paraméterével azonos formátum.
     var summaryDate = OpsFormatting.dateKey(Date()) {
@@ -126,6 +150,19 @@ final class OpsModel {
     private var sourcesGeneration = 0
     private var systemGeneration = 0
     private var resolveGeneration = 0
+    /// Erőforrásonkénti in-flight deduplikáció: az azonos erőforrásra
+    /// párhuzamosan induló második kérés nem nyit új hálózati hívást.
+    private var statusInFlight = false
+    private var issuesInFlight = false
+    private var summaryInFlight = false
+    private var auditInFlight = false
+    private var sourcesInFlight = false
+    private var systemInFlight = false
+    /// Ha a paraméterezett erőforrás (lista, összefoglaló, audit) egy futó
+    /// kérés alatt változik, a futó kör a végén az új paraméterrel újrakér.
+    private var issuesReloadPending = false
+    private var summaryReloadPending = false
+    private var auditReloadPending = false
 
     init(
         loader: any RuntimeInfoLoading = RuntimeInfoLoader(),
@@ -136,6 +173,9 @@ final class OpsModel {
     }
 
     func load() async {
+        guard !statusInFlight else { return }
+        statusInFlight = true
+        defer { statusInFlight = false }
         generation &+= 1
         let currentGeneration = generation
         if case .loaded = state {} else { state = .loading }
@@ -144,35 +184,63 @@ final class OpsModel {
             let status = try await service.status()
             guard currentGeneration == generation else { return }
             state = .loaded(status)
+            statusRefreshError = nil
         } catch is CancellationError {
             return
         } catch let error as APIError {
             guard currentGeneration == generation else { return }
-            state = .error(error)
+            if case .loaded = state {
+                // Az utolsó jó adat megmarad, csak elavultnak jelöljük.
+                statusRefreshError = error
+            } else {
+                state = .error(error)
+            }
         } catch {
             guard currentGeneration == generation else { return }
-            state = .error(.network)
+            if case .loaded = state {
+                statusRefreshError = .network
+            } else {
+                state = .error(.network)
+            }
         }
     }
 
     func loadIssues() async {
-        issuesGeneration &+= 1
-        let currentGeneration = issuesGeneration
-        if case .loaded = issuesState {} else { issuesState = .loading }
-        do {
-            let service = try makeServiceFromRuntime()
-            let response = try await service.issues(query: query)
-            guard currentGeneration == issuesGeneration else { return }
-            issuesState = .loaded(response)
-        } catch is CancellationError {
+        if issuesInFlight {
+            issuesReloadPending = true
             return
-        } catch let error as APIError {
-            guard currentGeneration == issuesGeneration else { return }
-            issuesState = .error(error)
-        } catch {
-            guard currentGeneration == issuesGeneration else { return }
-            issuesState = .error(.network)
         }
+        issuesInFlight = true
+        defer { issuesInFlight = false }
+        repeat {
+            issuesReloadPending = false
+            issuesGeneration &+= 1
+            let currentGeneration = issuesGeneration
+            if case .loaded = issuesState {} else { issuesState = .loading }
+            do {
+                let service = try makeServiceFromRuntime()
+                let response = try await service.issues(query: query)
+                guard currentGeneration == issuesGeneration else { continue }
+                issuesState = .loaded(response)
+                issuesRefreshError = nil
+            } catch is CancellationError {
+                return
+            } catch let error as APIError {
+                guard currentGeneration == issuesGeneration else { continue }
+                if case .loaded = issuesState {
+                    issuesRefreshError = error
+                } else {
+                    issuesState = .error(error)
+                }
+            } catch {
+                guard currentGeneration == issuesGeneration else { continue }
+                if case .loaded = issuesState {
+                    issuesRefreshError = .network
+                } else {
+                    issuesState = .error(.network)
+                }
+            }
+        } while issuesReloadPending && !Task.isCancelled
     }
 
     /// A következő lap hozzáfűzése a már betöltött hiánylistához.
@@ -205,14 +273,16 @@ final class OpsModel {
                 facets: more.facets ?? latest.facets
             )
             issuesState = .loaded(merged)
+            issuesRefreshError = nil
         } catch is CancellationError {
             return
         } catch let error as APIError {
             guard generationAtStart == issuesGeneration else { return }
-            issuesState = .error(error)
+            // A már betöltött lista hiba esetén is megmarad.
+            issuesRefreshError = error
         } catch {
             guard generationAtStart == issuesGeneration else { return }
-            issuesState = .error(.network)
+            issuesRefreshError = .network
         }
     }
 
@@ -256,23 +326,41 @@ final class OpsModel {
     }
 
     func loadSummary() async {
-        summaryGeneration &+= 1
-        let current = summaryGeneration
-        if case .loaded = summaryState {} else { summaryState = .loading }
-        do {
-            let service = try makeServiceFromRuntime()
-            let summary = try await service.summary(date: summaryDate)
-            guard current == summaryGeneration else { return }
-            summaryState = .loaded(summary)
-        } catch is CancellationError {
+        if summaryInFlight {
+            summaryReloadPending = true
             return
-        } catch let error as APIError {
-            guard current == summaryGeneration else { return }
-            summaryState = .error(error)
-        } catch {
-            guard current == summaryGeneration else { return }
-            summaryState = .error(.network)
         }
+        summaryInFlight = true
+        defer { summaryInFlight = false }
+        repeat {
+            summaryReloadPending = false
+            summaryGeneration &+= 1
+            let current = summaryGeneration
+            if case .loaded = summaryState {} else { summaryState = .loading }
+            do {
+                let service = try makeServiceFromRuntime()
+                let summary = try await service.summary(date: summaryDate)
+                guard current == summaryGeneration else { continue }
+                summaryState = .loaded(summary)
+                summaryRefreshError = nil
+            } catch is CancellationError {
+                return
+            } catch let error as APIError {
+                guard current == summaryGeneration else { continue }
+                if case .loaded = summaryState {
+                    summaryRefreshError = error
+                } else {
+                    summaryState = .error(error)
+                }
+            } catch {
+                guard current == summaryGeneration else { continue }
+                if case .loaded = summaryState {
+                    summaryRefreshError = .network
+                } else {
+                    summaryState = .error(.network)
+                }
+            }
+        } while summaryReloadPending && !Task.isCancelled
     }
 
     /// Bármely audit-szűrő módosítása: a cursor nullázódik (új pillanatkép) és
@@ -294,23 +382,41 @@ final class OpsModel {
     }
 
     func loadAudit() async {
-        auditGeneration &+= 1
-        let current = auditGeneration
-        if case .loaded = auditState {} else { auditState = .loading }
-        do {
-            let service = try makeServiceFromRuntime()
-            let response = try await service.audit(query: auditQuery)
-            guard current == auditGeneration else { return }
-            auditState = .loaded(response)
-        } catch is CancellationError {
+        if auditInFlight {
+            auditReloadPending = true
             return
-        } catch let error as APIError {
-            guard current == auditGeneration else { return }
-            auditState = .error(error)
-        } catch {
-            guard current == auditGeneration else { return }
-            auditState = .error(.network)
         }
+        auditInFlight = true
+        defer { auditInFlight = false }
+        repeat {
+            auditReloadPending = false
+            auditGeneration &+= 1
+            let current = auditGeneration
+            if case .loaded = auditState {} else { auditState = .loading }
+            do {
+                let service = try makeServiceFromRuntime()
+                let response = try await service.audit(query: auditQuery)
+                guard current == auditGeneration else { continue }
+                auditState = .loaded(response)
+                auditRefreshError = nil
+            } catch is CancellationError {
+                return
+            } catch let error as APIError {
+                guard current == auditGeneration else { continue }
+                if case .loaded = auditState {
+                    auditRefreshError = error
+                } else {
+                    auditState = .error(error)
+                }
+            } catch {
+                guard current == auditGeneration else { continue }
+                if case .loaded = auditState {
+                    auditRefreshError = .network
+                } else {
+                    auditState = .error(.network)
+                }
+            }
+        } while auditReloadPending && !Task.isCancelled
     }
 
     /// A következő audit-oldal hozzáfűzése cursorral; hiba nem törli a listát.
@@ -336,18 +442,22 @@ final class OpsModel {
                 asOf: more.asOf ?? latest.asOf
             )
             auditState = .loaded(merged)
+            auditRefreshError = nil
         } catch is CancellationError {
             return
         } catch let error as APIError {
             guard generationAtStart == auditGeneration else { return }
-            auditState = .error(error)
+            auditRefreshError = error
         } catch {
             guard generationAtStart == auditGeneration else { return }
-            auditState = .error(.network)
+            auditRefreshError = .network
         }
     }
 
     func loadSources() async {
+        guard !sourcesInFlight else { return }
+        sourcesInFlight = true
+        defer { sourcesInFlight = false }
         sourcesGeneration &+= 1
         let current = sourcesGeneration
         if case .loaded = sourcesState {} else { sourcesState = .loading }
@@ -356,18 +466,30 @@ final class OpsModel {
             let response = try await service.sources()
             guard current == sourcesGeneration else { return }
             sourcesState = .loaded(response)
+            sourcesRefreshError = nil
         } catch is CancellationError {
             return
         } catch let error as APIError {
             guard current == sourcesGeneration else { return }
-            sourcesState = .error(error)
+            if case .loaded = sourcesState {
+                sourcesRefreshError = error
+            } else {
+                sourcesState = .error(error)
+            }
         } catch {
             guard current == sourcesGeneration else { return }
-            sourcesState = .error(.network)
+            if case .loaded = sourcesState {
+                sourcesRefreshError = .network
+            } else {
+                sourcesState = .error(.network)
+            }
         }
     }
 
     func loadSystem() async {
+        guard !systemInFlight else { return }
+        systemInFlight = true
+        defer { systemInFlight = false }
         systemGeneration &+= 1
         let current = systemGeneration
         if case .loaded = systemState {} else { systemState = .loading }
@@ -376,14 +498,23 @@ final class OpsModel {
             let response = try await service.system()
             guard current == systemGeneration else { return }
             systemState = .loaded(response)
+            systemRefreshError = nil
         } catch is CancellationError {
             return
         } catch let error as APIError {
             guard current == systemGeneration else { return }
-            systemState = .error(error)
+            if case .loaded = systemState {
+                systemRefreshError = error
+            } else {
+                systemState = .error(error)
+            }
         } catch {
             guard current == systemGeneration else { return }
-            systemState = .error(.network)
+            if case .loaded = systemState {
+                systemRefreshError = .network
+            } else {
+                systemState = .error(.network)
+            }
         }
     }
 
@@ -463,16 +594,55 @@ final class OpsModel {
         return response.issues.first { $0.id == id }
     }
 
-    /// 60 mp-enkénti automatikus frissítés, amíg a nézet látható.
-    func refreshLoop() async {
-        while !Task.isCancelled {
-            await load()
+    /// Aktív, látható nézet frissítése: csak a látott erőforrások újra kérnek.
+    /// Háttérben és inaktív állapotban nem indul hálózati hívás.
+    func refreshActive() async {
+        let resources = OpsPollingPolicy.resources(
+            forTab: activeTab.rawValue,
+            phase: lifecyclePhase
+        )
+        for resource in resources {
+            switch resource {
+            case .status: await load()
+            case .summary: await loadSummary()
+            case .issues: await loadIssues()
+            case .sources: await loadSources()
+            case .system: await loadSystem()
+            case .audit: await loadAudit()
+            }
+        }
+    }
+
+    /// Fülváltáskor a kiválasztott fül saját erőforrása azonnal betöltődik,
+    /// ha még nincs betöltve vagy elavult; a már jó adat nem töltődik újra.
+    func refreshActiveTab() async {
+        guard lifecyclePhase == .active else { return }
+        switch activeTab {
+        case .issues:
+            if case .loaded = issuesState, !isIssuesStale { return }
             await loadIssues()
+        case .sources:
+            if case .loaded = sourcesState, !isSourcesStale { return }
             await loadSources()
+        case .quality, .system:
+            if case .loaded = systemState, !isSystemStale { return }
             await loadSystem()
-            await loadSummary()
+        case .audit:
+            if case .loaded = auditState, !isAuditStale { return }
             await loadAudit()
-            try? await Task.sleep(for: .seconds(60))
+        }
+    }
+
+    /// 60 mp-enkénti automatikus frissítés, amíg a nézet látható és az app
+    /// aktív. Háttérbe kerüléskor a kör leáll; aktiváláskor a nézet újraindítja.
+    func refreshLoop() async {
+        while !Task.isCancelled && lifecyclePhase == .active {
+            await refreshActive()
+            do {
+                try await Task.sleep(for: .seconds(OpsPollingPolicy.intervalSeconds))
+            } catch {
+                return
+            }
         }
     }
 
@@ -495,8 +665,11 @@ final class OpsModel {
         }
     }
 
-    /// Kézi frissítés: minden erőforrást újratölt.
+    /// Kézi frissítés: minden erőforrást újratölt, látható visszajelzéssel.
     func refreshAll() async {
+        guard !isRefreshing else { return }
+        isRefreshing = true
+        defer { isRefreshing = false }
         await load()
         await loadIssues()
         await loadSources()

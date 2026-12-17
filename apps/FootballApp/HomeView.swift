@@ -263,6 +263,15 @@ struct HomeView: View {
         }
         guard modifiers.isEmpty || modifiers == .shift else { return false }
 
+        // Az Üzemeltetés fülön a natív fókuszlánc adja a determinisztikus
+        // sorrendet a saját vezérlőkön (keresőmező, pickerek, kapcsoló, gombok).
+        // A fejléc saját Tab-köre a többi fülön marad.
+        if tab == .ops, routeStack.isEmpty,
+           keyCode == KeyCode.tab || keyCode == KeyCode.returnKey || keyCode == KeyCode.enter {
+            focus = nil
+            return false
+        }
+
         switch keyCode {
         case KeyCode.tab:
             let order = focusOrder
@@ -788,6 +797,7 @@ private struct TopNavigationBar: View {
                 .background(active ? AppTheme.surface : Color.clear, in: Capsule())
         }
         .buttonStyle(.plain)
+        .focusable(selected == .ops)
         .disabled(action == nil)
         .help(title)
         .accessibilityIdentifier(identifier.map { "nav.tab.\($0)" } ?? "nav.tab")

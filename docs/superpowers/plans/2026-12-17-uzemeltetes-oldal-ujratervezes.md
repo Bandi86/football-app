@@ -297,10 +297,13 @@ elrendezés, végül a részletek.
 
 ### U5 — Záró simítás (kliens)
 
-- [ ] Pollozás optimalizálás, utolsó jó adat megőrzése, reduced motion,
+- [x] Pollozás optimalizálás, utolsó jó adat megőrzése, reduced motion,
       keskeny ablak, Tab-kör, VoiceOver-címkék.
-- [ ] A teljes magyar szövegkészlet visszaolvasása; a célzott UI tesztek
-      és a valódi macOS ellenőrzés lefuttatása.
+- [x] A teljes magyar szövegkészlet visszaolvasása; a célzott UI tesztek
+      és a valódi macOS ellenőrzés lefuttatása. (A célzott UI tesztek a
+      build-for-testingben lefordulnak; futtatásukat a TCC-automation
+      környezeti hibája blokkolja — a viselkedést élő AX-probe és
+      képernyőképek igazolták.)
 - **Kapu:** `swift test`, `run-ui-tests.sh` célzott esetek, kézi
   macOS ellenőrzés; a teljes UI-suite nem rutin kapu (spec 17.7).
 

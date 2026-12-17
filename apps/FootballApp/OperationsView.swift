@@ -12,20 +12,51 @@ struct OperationsView: View {
     @State private var searchText = ""
     @State private var auditRange = "all"
 
+    @Environment(\.scenePhase) private var scenePhase
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
     var body: some View {
-        VStack(alignment: .leading, spacing: 0) {
-            header
-                .sheet(isPresented: resolveSheetPresented) { resolveSheet }
-            Rectangle().fill(AppTheme.hairline).frame(height: 2)
-            content
+        GeometryReader { geometry in
+            let compact = geometry.size.width < 900
+            VStack(alignment: .leading, spacing: 0) {
+                header(compact: compact)
+                    .sheet(isPresented: resolveSheetPresented) { resolveSheet }
+                Rectangle().fill(AppTheme.hairline).frame(height: 2)
+                content(compact: compact)
+            }
+            .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .topLeading)
         }
         .background(AppTheme.background)
-        .task { await model.refreshLoop() }
+        // Csak aktív, látható nézetben pollozunk; háttérben a kör leáll, és
+        // aktiváláskor azonnal újra kérünk. Fülváltáskor a modell követi a fület.
+        .task(id: scenePhase) {
+            model.lifecyclePhase = lifecyclePhase
+            guard scenePhase == .active else { return }
+            await model.refreshLoop()
+        }
+        .onChange(of: scenePhase) { _, _ in
+            model.lifecyclePhase = lifecyclePhase
+        }
+        .onChange(of: selectedTab) { oldTab, tab in
+            model.activeTab = tab
+            if oldTab != tab {
+                Task { await model.refreshActiveTab() }
+            }
+        }
         .sheet(isPresented: Binding(
             get: { model.selectedIssue != nil },
             set: { if !$0 { model.closeIssue() } }
         )) {
             issueDetailSheet
+        }
+    }
+
+    private var lifecyclePhase: AppLifecyclePhase {
+        switch scenePhase {
+        case .active: return .active
+        case .inactive: return .inactive
+        case .background: return .background
+        @unknown default: return .inactive
         }
     }
 
@@ -36,15 +67,67 @@ struct OperationsView: View {
         )
     }
 
-    private var header: some View {
-        PageHeader(title: "Üzemeltetés", subtitle: "verdikt · teendők · források") {
-            HStack(spacing: 10) {
-                scopePicker
-                RoundIconButton(systemName: "arrow.clockwise", help: "Frissítés") {
-                    Task { await model.refreshAll() }
-                }
+    private func header(compact: Bool) -> some View {
+        ViewThatFits(in: .horizontal) {
+            HStack(alignment: .bottom, spacing: 16) {
+                headerTitle(compact: compact)
+                Spacer(minLength: 8)
+                headerControls
+            }
+            VStack(alignment: .leading, spacing: 10) {
+                headerTitle(compact: compact)
+                headerControls
             }
         }
+        .padding(.horizontal, compact ? 20 : 48)
+        .padding(.top, compact ? 16 : 24)
+        .padding(.bottom, compact ? 12 : 16)
+    }
+
+    private func headerTitle(compact: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 4) {
+            Text("Üzemeltetés")
+                .font(.scoreboard(compact ? 32 : 40))
+                .tracking(-1.2)
+                .foregroundStyle(AppTheme.primaryText)
+            Text("verdikt · teendők · források")
+                .font(.appText(12.5))
+                .foregroundStyle(AppTheme.secondaryText)
+        }
+    }
+
+    private var headerControls: some View {
+        HStack(spacing: 10) {
+            scopePicker
+            refreshButton
+        }
+    }
+
+    /// Kézi frissítés: azonnal indul, és amíg fut, a gomb letiltott és
+    /// vizuálisan is jelzi (reduced motion esetén pörgő ikon nélkül).
+    private var refreshButton: some View {
+        Button {
+            Task { await model.refreshAll() }
+        } label: {
+            ZStack {
+                Image(systemName: "arrow.clockwise")
+                    .font(.system(size: 13, weight: .semibold))
+                    .foregroundStyle(AppTheme.primaryText)
+                    .opacity(model.isRefreshing ? 0.35 : 1)
+                if model.isRefreshing && !reduceMotion {
+                    ProgressView().controlSize(.mini)
+                }
+            }
+            .frame(width: 32, height: 32)
+            .background(AppTheme.surface, in: Circle())
+            .overlay(Circle().strokeBorder(AppTheme.hairline))
+        }
+        .buttonStyle(.plain)
+        .focusable()
+        .disabled(model.isRefreshing)
+        .help(model.isRefreshing ? "Frissítés folyamatban" : "Frissítés")
+        .accessibilityLabel(model.isRefreshing ? "Frissítés folyamatban" : "Frissítés")
+        .accessibilityIdentifier("ops.refresh")
     }
 
     private var scopePicker: some View {
@@ -58,13 +141,14 @@ struct OperationsView: View {
         }
         .pickerStyle(.segmented)
         .labelsHidden()
+        .focusable()
         .frame(width: 190)
         .accessibilityLabel("Nézet hatóköre")
         .accessibilityIdentifier("ops.scope")
     }
 
     @ViewBuilder
-    private var content: some View {
+    private func content(compact: Bool) -> some View {
         switch model.state {
         case .idle, .loading:
             ProgressView()
@@ -75,9 +159,16 @@ struct OperationsView: View {
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let status):
             VStack(alignment: .leading, spacing: 12) {
+                if let refreshError = model.statusRefreshError {
+                    staleStrip(
+                        "Az állapot",
+                        error: refreshError,
+                        identifier: "ops.stale.status"
+                    ) { Task { await model.load() } }
+                }
                 verdictHero(status)
                 todoCards(status)
-                metricStrip(status)
+                metricStrip(status, compact: compact)
                 tabBar
                 ScrollView {
                     VStack(alignment: .leading, spacing: 14) {
@@ -88,9 +179,42 @@ struct OperationsView: View {
                     .padding(.bottom, 20)
                 }
             }
-            .padding(.horizontal, 48)
-            .padding(.top, 14)
+            .padding(.horizontal, compact ? 20 : 48)
+            .padding(.top, compact ? 12 : 14)
+            .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isStatusStale)
         }
+    }
+
+    /// Diszkrét, semleges sáv a megőrzött utolsó jó adat fölött: nem tűnik el
+    /// a hiba, de a képernyő nem ürül ki és nem képződik hamis nulla.
+    private func staleStrip(
+        _ what: String,
+        error: APIError,
+        identifier: String,
+        retry: @escaping () -> Void
+    ) -> some View {
+        HStack(spacing: 10) {
+            Image(systemName: "clock.badge.exclamationmark.fill")
+                .foregroundStyle(.orange)
+            Text("\(what) frissítése nem sikerült: \(error.userMessage) Az utolsó ismert adat látható.")
+                .font(.appLabel())
+                .foregroundStyle(AppTheme.primaryText)
+                .fixedSize(horizontal: false, vertical: true)
+            Spacer(minLength: 8)
+            Button("Újrapróbálás", action: retry)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("\(identifier).retry")
+        }
+        .padding(.horizontal, 12)
+        .padding(.vertical, 8)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 10, style: .continuous))
+        .overlay(
+            RoundedRectangle(cornerRadius: 10, style: .continuous)
+                .strokeBorder(AppTheme.hairline)
+        )
+        .accessibilityElement(children: .contain)
+        .accessibilityIdentifier(identifier)
     }
 
     // MARK: - Verdikt-hero
@@ -238,7 +362,11 @@ struct OperationsView: View {
             .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
             .accessibilityIdentifier("ops.todo.none")
         } else {
-            HStack(alignment: .top, spacing: 12) {
+            LazyVGrid(
+                columns: [GridItem(.adaptive(minimum: 230), spacing: 12)],
+                alignment: .leading,
+                spacing: 12
+            ) {
                 ForEach(Array(items.enumerated()), id: \.element.id) { index, item in
                     Button(action: item.action) {
                         VStack(alignment: .leading, spacing: 6) {
@@ -264,6 +392,7 @@ struct OperationsView: View {
                         )
                     }
                     .buttonStyle(.plain)
+                    .focusable()
                     .accessibilityLabel("\(item.title). \(item.detail)")
                     .accessibilityIdentifier("ops.todo.\(index)")
                 }
@@ -278,9 +407,9 @@ struct OperationsView: View {
         return 0
     }
 
-    private func metricStrip(_ status: OpsStatus) -> some View {
+    private func metricStrip(_ status: OpsStatus, compact: Bool) -> some View {
         LazyVGrid(
-            columns: [GridItem(.adaptive(minimum: 140), spacing: 12)],
+            columns: [GridItem(.adaptive(minimum: compact ? 110 : 140), spacing: 12)],
             alignment: .leading,
             spacing: 12
         ) {
@@ -360,6 +489,7 @@ struct OperationsView: View {
             .frame(maxWidth: .infinity, alignment: .leading)
         }
         .buttonStyle(.plain)
+        .focusable()
         .accessibilityLabel("\(title): \(value). \(subtitle).")
         .accessibilityIdentifier(identifier)
         .padding(14)
@@ -387,6 +517,15 @@ struct OperationsView: View {
     // MARK: - Fül választó
 
     private var tabBar: some View {
+        ViewThatFits(in: .horizontal) {
+            tabBarRow
+            ScrollView(.horizontal, showsIndicators: false) {
+                tabBarRow.fixedSize(horizontal: true, vertical: false)
+            }
+        }
+    }
+
+    private var tabBarRow: some View {
         HStack(spacing: 8) {
             ForEach(OpsTab.allCases, id: \.self) { tab in
                 Button {
@@ -404,6 +543,7 @@ struct OperationsView: View {
                         )
                 }
                 .buttonStyle(.plain)
+                .focusable()
                 .accessibilityLabel(tab.label)
                 .accessibilityAddTraits(selectedTab == tab ? .isSelected : [])
                 .accessibilityIdentifier(tab.identifier)
@@ -460,6 +600,11 @@ struct OperationsView: View {
                 }
                 systemStatusFallback(status)
             case .loaded(let system):
+                if let error = model.systemRefreshError {
+                    staleStrip("A rendszer-egészség", error: error, identifier: "ops.stale.system") {
+                        Task { await model.loadSystem() }
+                    }
+                }
                 systemDaemonSection(system.daemon)
                 systemWorkerSection(system.worker)
                 systemDatabaseSection(system.database)
@@ -668,6 +813,13 @@ struct OperationsView: View {
         case .loaded(let system):
             if system.publishGates.withheld > 0 || !system.withheldReasons.isEmpty {
                 VStack(alignment: .leading, spacing: 6) {
+                    if let error = model.systemRefreshError {
+                        Text("A bontás frissítése nem sikerült: \(error.userMessage) Az utolsó ismert adat látható.")
+                            .font(.appLabel())
+                            .foregroundStyle(.orange)
+                            .fixedSize(horizontal: false, vertical: true)
+                            .accessibilityIdentifier("ops.stale.quality")
+                    }
                     Text("WITHHELD OKOK SZERINT")
                         .font(.appLabel(9))
                         .foregroundStyle(AppTheme.secondaryText)
@@ -738,15 +890,28 @@ struct OperationsView: View {
     // MARK: - Összefoglaló
 
     private var summaryBanner: some View {
-        HStack(spacing: 12) {
-            Text("ÖSSZEFOGLALÓ")
-                .font(.appLabel())
-                .tracking(1.4)
-                .foregroundStyle(AppTheme.secondaryText)
-                .accessibilityIdentifier(AccessibilityLabels.opsSummaryIdentifier)
-            summaryContent
-            Spacer(minLength: 8)
-            summaryDatePicker
+        VStack(alignment: .leading, spacing: 8) {
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    summaryTitle
+                    summaryContent
+                    Spacer(minLength: 8)
+                    summaryDatePicker
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        summaryTitle
+                        Spacer(minLength: 8)
+                        summaryDatePicker
+                    }
+                    summaryContent
+                }
+            }
+            if let error = model.summaryRefreshError, case .loaded = model.summaryState {
+                staleStrip("Az összefoglaló", error: error, identifier: "ops.stale.summary") {
+                    Task { await model.loadSummary() }
+                }
+            }
         }
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(.horizontal, 14)
@@ -756,6 +921,14 @@ struct OperationsView: View {
             RoundedRectangle(cornerRadius: 14, style: .continuous)
                 .strokeBorder(AppTheme.hairlineStrong)
         )
+    }
+
+    private var summaryTitle: some View {
+        Text("ÖSSZEFOGLALÓ")
+            .font(.appLabel())
+            .tracking(1.4)
+            .foregroundStyle(AppTheme.secondaryText)
+            .accessibilityIdentifier(AccessibilityLabels.opsSummaryIdentifier)
     }
 
     private var summaryDatePicker: some View {
@@ -768,6 +941,7 @@ struct OperationsView: View {
             }
         }
         .pickerStyle(.menu)
+        .focusable()
         .frame(width: 170)
         .accessibilityLabel(AccessibilityLabels.opsSummaryDateLabel)
         .accessibilityIdentifier(AccessibilityLabels.opsSummaryDateIdentifier)
@@ -783,25 +957,41 @@ struct OperationsView: View {
                 .font(.appLabel())
                 .foregroundStyle(AppTheme.secondaryText)
         case .loaded(let summary):
-            HStack(spacing: 10) {
-                Text(summary.headlineHu)
-                    .font(.appText(14, weight: .medium))
-                    .foregroundStyle(AppTheme.primaryText)
-                    .lineLimit(1)
-                Text("Előző nap: \(summary.previousDayTotal)")
-                    .font(.appLabel())
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .lineLimit(1)
-                ForEach(summary.topActions.prefix(2)) { action in
-                    Button(action.labelHu) {
-                        if let issue = model.issue(withID: action.issueId) {
-                            model.selectIssue(issue)
-                        }
-                    }
-                    .buttonStyle(.bordered)
-                    .controlSize(.small)
-                    .accessibilityIdentifier("ops.summary.action.\(action.issueId.uuidString)")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 10) {
+                    summaryHeadline(summary)
+                    summaryActions(summary)
                 }
+                VStack(alignment: .leading, spacing: 6) {
+                    summaryHeadline(summary)
+                    summaryActions(summary)
+                }
+            }
+        }
+    }
+
+    private func summaryHeadline(_ summary: OpsSummaryDTO) -> some View {
+        HStack(spacing: 10) {
+            Text(summary.headlineHu)
+                .font(.appText(14, weight: .medium))
+                .foregroundStyle(AppTheme.primaryText)
+            Text("Előző nap: \(summary.previousDayTotal)")
+                .font(.appLabel())
+                .foregroundStyle(AppTheme.secondaryText)
+        }
+    }
+
+    private func summaryActions(_ summary: OpsSummaryDTO) -> some View {
+        HStack(spacing: 8) {
+            ForEach(summary.topActions.prefix(2)) { action in
+                Button(action.labelHu) {
+                    if let issue = model.issue(withID: action.issueId) {
+                        model.selectIssue(issue)
+                    }
+                }
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+                .accessibilityIdentifier("ops.summary.action.\(action.issueId.uuidString)")
             }
         }
     }
@@ -859,6 +1049,7 @@ struct OperationsView: View {
                             .foregroundStyle(AppTheme.secondaryText)
                     }
                     .buttonStyle(.plain)
+                    .focusable()
                     .help("Keresés törlése")
                     .accessibilityLabel("Keresés törlése")
                 }
@@ -887,44 +1078,67 @@ struct OperationsView: View {
             }
             .accessibilityIdentifier(AccessibilityLabels.issuesFilterIdentifier)
 
-            HStack(spacing: 12) {
-                Picker("Súlyosság", selection: Binding(
-                    get: { model.query.severity ?? "" },
-                    set: { model.query.severity = $0.isEmpty ? nil : $0 }
-                )) {
-                    Text("Minden súlyosság").tag("")
-                    ForEach(["info", "warning", "hard"], id: \.self) { value in
-                        Text(severityText(value)).tag(value)
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 12) {
+                    issueSeverityPicker
+                    issueSortPicker
+                    issueOpenOnlyToggle
+                    Spacer()
+                }
+                VStack(alignment: .leading, spacing: 8) {
+                    HStack(spacing: 12) {
+                        issueSeverityPicker
+                        issueSortPicker
                     }
+                    issueOpenOnlyToggle
                 }
-                .pickerStyle(.menu)
-                .frame(width: 180)
-
-                Picker("Rendezés", selection: Binding(
-                    get: { model.query.sort ?? "" },
-                    set: { model.query.sort = $0.isEmpty ? nil : $0 }
-                )) {
-                    Text("Legutóbbi elöl").tag("")
-                    Text("Legrégebbi elöl").tag("oldest")
-                    Text("Súlyosság szerint").tag("severity")
-                }
-                .pickerStyle(.menu)
-                .frame(width: 180)
-                .accessibilityLabel(AccessibilityLabels.issuesSortLabel)
-                .accessibilityIdentifier(AccessibilityLabels.issuesSortIdentifier)
-
-                Toggle("Csak megoldatlan", isOn: Binding(
-                    get: { model.query.openOnly },
-                    set: { model.query.openOnly = $0 }
-                ))
-                .toggleStyle(.switch)
-                .accessibilityIdentifier(AccessibilityLabels.issuesOpenOnlyIdentifier)
-
-                Spacer()
             }
         }
         .padding(.horizontal, 18)
         .padding(.vertical, 10)
+    }
+
+    private var issueSeverityPicker: some View {
+        Picker("Súlyosság", selection: Binding(
+            get: { model.query.severity ?? "" },
+            set: { model.query.severity = $0.isEmpty ? nil : $0 }
+        )) {
+            Text("Minden súlyosság").tag("")
+            ForEach(["info", "warning", "hard"], id: \.self) { value in
+                Text(severityText(value)).tag(value)
+            }
+        }
+        .pickerStyle(.menu)
+        .focusable()
+        .frame(width: 180)
+        .accessibilityLabel("Súlyosság")
+        .accessibilityIdentifier("ops.issues.severity")
+    }
+
+    private var issueSortPicker: some View {
+        Picker("Rendezés", selection: Binding(
+            get: { model.query.sort ?? "" },
+            set: { model.query.sort = $0.isEmpty ? nil : $0 }
+        )) {
+            Text("Legutóbbi elöl").tag("")
+            Text("Legrégebbi elöl").tag("oldest")
+            Text("Súlyosság szerint").tag("severity")
+        }
+        .pickerStyle(.menu)
+        .focusable()
+        .frame(width: 180)
+        .accessibilityLabel(AccessibilityLabels.issuesSortLabel)
+        .accessibilityIdentifier(AccessibilityLabels.issuesSortIdentifier)
+    }
+
+    private var issueOpenOnlyToggle: some View {
+        Toggle("Csak megoldatlan", isOn: Binding(
+            get: { model.query.openOnly },
+            set: { model.query.openOnly = $0 }
+        ))
+        .toggleStyle(.switch)
+        .focusable()
+        .accessibilityIdentifier(AccessibilityLabels.issuesOpenOnlyIdentifier)
     }
 
     private func applySearch() {
@@ -972,6 +1186,7 @@ struct OperationsView: View {
             .background(selected ? AppTheme.accent : AppTheme.surface, in: Capsule())
         }
         .buttonStyle(.plain)
+        .focusable()
         .accessibilityLabel("\(title), \(count) jel")
         .accessibilityAddTraits(selected ? .isSelected : [])
         .accessibilityIdentifier(AccessibilityLabels.issuesChipIdentifier(code ?? "all"))
@@ -985,6 +1200,14 @@ struct OperationsView: View {
         case .error(let error):
             ErrorStateView(message: error.userMessage, retry: { Task { await model.loadIssues() } })
         case .loaded(let response):
+            VStack(spacing: 0) {
+                if let error = model.issuesRefreshError {
+                    staleStrip("A hiánylista", error: error, identifier: "ops.stale.issues") {
+                        Task { await model.loadIssues() }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
             if response.issues.isEmpty {
                 VStack(spacing: AppTheme.Spacing.s) {
                     Image(systemName: "checkmark.circle").foregroundStyle(AppTheme.tertiaryText)
@@ -1032,6 +1255,7 @@ struct OperationsView: View {
                     .padding(14)
                     .accessibilityIdentifier(AccessibilityLabels.issuesLoadMoreIdentifier)
                 }
+            }
             }
         }
     }
@@ -1103,6 +1327,7 @@ struct OperationsView: View {
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
+            .focusable()
             .accessibilityLabel(AccessibilityLabels.issueLabel(
                 code: code, severity: severity, subject: subject,
                 firstSeen: first, lastSeen: last, source: source,
@@ -1119,6 +1344,7 @@ struct OperationsView: View {
                         .frame(width: 44, height: 44)
                 }
                 .buttonStyle(.plain)
+                .focusable()
                 .help(AccessibilityLabels.issueResolveLabel)
                 .accessibilityLabel(AccessibilityLabels.issueResolveLabel)
                 .accessibilityIdentifier(AccessibilityLabels.issueResolveIdentifier(for: issue.id))
@@ -1262,7 +1488,7 @@ struct OperationsView: View {
                 }
             }
             .padding(24)
-            .frame(minWidth: 560, minHeight: 320)
+            .frame(minWidth: 420, minHeight: 320)
             .background(AppTheme.background)
         }
     }
@@ -1355,7 +1581,7 @@ struct OperationsView: View {
                 }
             }
             .padding(24)
-            .frame(minWidth: 460)
+            .frame(minWidth: 380)
             .background(AppTheme.background)
         }
     }
@@ -1483,7 +1709,11 @@ struct OperationsView: View {
 
                 withheldBreakdown(integrity)
 
-                HStack(spacing: 12) {
+                LazyVGrid(
+                    columns: [GridItem(.adaptive(minimum: 110), spacing: 12)],
+                    alignment: .leading,
+                    spacing: 12
+                ) {
                     qualityCounter("Duplikátum-csoport", (integrity.duplicateKickoffGroups + integrity.duplicateFixtureGroups + (integrity.unresolvedDuplicateFixtureGroups ?? 0)))
                     qualityCounter("Árva bizonyíték", integrity.orphanProvenance)
                     qualityCounter("Árva match-ref", integrity.activeMatchRefsWithoutMatch)
@@ -1575,16 +1805,25 @@ struct OperationsView: View {
         case .error(let error):
             ErrorStateView(message: error.userMessage, retry: { Task { await model.loadSources() } })
         case .loaded(let response):
-            if response.sources.isEmpty {
-                Text(AccessibilityLabels.sourcesEmptyTitle)
-                    .font(.appText(13))
-                    .foregroundStyle(AppTheme.secondaryText)
-                    .padding(20)
-            } else {
-                ForEach(Array(response.sources.enumerated()), id: \.element.id) { index, source in
-                    sourceHealthRow(source)
-                    if index < response.sources.count - 1 {
-                        Rectangle().fill(AppTheme.hairline).frame(height: 1).padding(.leading, 18)
+            VStack(spacing: 0) {
+                if let error = model.sourcesRefreshError {
+                    staleStrip("A forrás-egészség", error: error, identifier: "ops.stale.sources") {
+                        Task { await model.loadSources() }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
+                if response.sources.isEmpty {
+                    Text(AccessibilityLabels.sourcesEmptyTitle)
+                        .font(.appText(13))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .padding(20)
+                } else {
+                    ForEach(Array(response.sources.enumerated()), id: \.element.id) { index, source in
+                        sourceHealthRow(source)
+                        if index < response.sources.count - 1 {
+                            Rectangle().fill(AppTheme.hairline).frame(height: 1).padding(.leading, 18)
+                        }
                     }
                 }
             }
@@ -1670,13 +1909,18 @@ struct OperationsView: View {
                     .font(.appLabel())
                     .foregroundStyle(.red)
             }
-            HStack(spacing: 14) {
-                Text("Utolsó siker: \(lastSuccessText)")
-                Text("· Utolsó hiba: \(lastErrorText)")
+            ViewThatFits(in: .horizontal) {
+                HStack(spacing: 14) {
+                    Text("Utolsó siker: \(lastSuccessText)")
+                    Text("· Utolsó hiba: \(lastErrorText)")
+                }
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("Utolsó siker: \(lastSuccessText)")
+                    Text("Utolsó hiba: \(lastErrorText)")
+                }
             }
             .font(.appLabel())
             .foregroundStyle(AppTheme.secondaryText)
-            .lineLimit(1)
             Text("Lefedettség: \(coverageText)")
                 .font(.appLabel())
                 .foregroundStyle(AppTheme.secondaryText)
@@ -1756,6 +2000,7 @@ struct OperationsView: View {
                     }
                 }
                 .buttonStyle(.plain)
+                .focusable()
                 .font(.appLabel())
                 .foregroundStyle(AppTheme.accent)
                 .accessibilityIdentifier(AccessibilityLabels.auditResetIdentifier)
@@ -1781,86 +2026,114 @@ struct OperationsView: View {
     }
 
     private var auditFilters: some View {
-        HStack(spacing: 10) {
-            Picker("Tárgy", selection: Binding(
-                get: { model.auditQuery.subjectKind ?? "" },
-                set: { value in
-                    model.updateAuditQuery { $0.subjectKind = value.isEmpty ? nil : value }
+        ViewThatFits(in: .horizontal) {
+            HStack(spacing: 10) {
+                auditSubjectPicker
+                auditActorPicker
+                auditActionPicker
+                auditRangePicker
+                Spacer()
+            }
+            VStack(alignment: .leading, spacing: 8) {
+                HStack(spacing: 10) {
+                    auditSubjectPicker
+                    auditActorPicker
                 }
-            )) {
-                Text("Minden tárgy").tag("")
-                ForEach(["match", "team", "competition", "day"], id: \.self) { kind in
-                    Text(OpsFormatting.subjectKindLabel(kind)).tag(kind)
+                HStack(spacing: 10) {
+                    auditActionPicker
+                    auditRangePicker
                 }
             }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: 140)
-            .accessibilityLabel("Tárgy szűrő")
-            .accessibilityIdentifier("ops.audit.filter")
-
-            Picker(AccessibilityLabels.auditActorLabel, selection: Binding(
-                get: { model.auditQuery.actor ?? "" },
-                set: { value in
-                    model.updateAuditQuery { $0.actor = value.isEmpty ? nil : value }
-                }
-            )) {
-                Text("Minden actor").tag("")
-                ForEach(["ops", "ui", "detect", "cli"], id: \.self) { actor in
-                    Text(actor).tag(actor)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: 130)
-            .accessibilityLabel(AccessibilityLabels.auditActorLabel)
-            .accessibilityIdentifier(AccessibilityLabels.auditActorIdentifier)
-
-            Picker(AccessibilityLabels.auditActionLabel, selection: Binding(
-                get: { model.auditQuery.action ?? "" },
-                set: { value in
-                    model.updateAuditQuery { $0.action = value.isEmpty ? nil : value }
-                }
-            )) {
-                Text("Minden művelet").tag("")
-                ForEach(auditActionOptions, id: \.self) { action in
-                    Text(OpsFormatting.auditActionLabel(action)).tag(action)
-                }
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(maxWidth: 190)
-            .accessibilityLabel(AccessibilityLabels.auditActionLabel)
-            .accessibilityIdentifier(AccessibilityLabels.auditActionIdentifier)
-
-            Picker(AccessibilityLabels.auditRangeLabel, selection: $auditRange) {
-                Text("Minden idő").tag("all")
-                Text("24 óra").tag("24h")
-                Text("7 nap").tag("7d")
-            }
-            .labelsHidden()
-            .pickerStyle(.menu)
-            .frame(width: 120)
-            .onChange(of: auditRange) { _, value in
-                model.updateAuditQuery { query in
-                    switch value {
-                    case "24h":
-                        query.from = Date().addingTimeInterval(-86_400)
-                        query.to = nil
-                    case "7d":
-                        query.from = Date().addingTimeInterval(-7 * 86_400)
-                        query.to = nil
-                    default:
-                        query.from = nil
-                        query.to = nil
-                    }
-                }
-            }
-            .accessibilityLabel(AccessibilityLabels.auditRangeLabel)
-            .accessibilityIdentifier(AccessibilityLabels.auditRangeIdentifier)
-
-            Spacer()
         }
+    }
+
+    private var auditSubjectPicker: some View {
+        Picker("Tárgy", selection: Binding(
+            get: { model.auditQuery.subjectKind ?? "" },
+            set: { value in
+                model.updateAuditQuery { $0.subjectKind = value.isEmpty ? nil : value }
+            }
+        )) {
+            Text("Minden tárgy").tag("")
+            ForEach(["match", "team", "competition", "day"], id: \.self) { kind in
+                Text(OpsFormatting.subjectKindLabel(kind)).tag(kind)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .focusable()
+        .frame(width: 140)
+        .accessibilityLabel("Tárgy szűrő")
+        .accessibilityIdentifier("ops.audit.filter")
+    }
+
+    private var auditActorPicker: some View {
+        Picker(AccessibilityLabels.auditActorLabel, selection: Binding(
+            get: { model.auditQuery.actor ?? "" },
+            set: { value in
+                model.updateAuditQuery { $0.actor = value.isEmpty ? nil : value }
+            }
+        )) {
+            Text("Minden actor").tag("")
+            ForEach(["ops", "ui", "detect", "cli"], id: \.self) { actor in
+                Text(actor).tag(actor)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .focusable()
+        .frame(width: 130)
+        .accessibilityLabel(AccessibilityLabels.auditActorLabel)
+        .accessibilityIdentifier(AccessibilityLabels.auditActorIdentifier)
+    }
+
+    private var auditActionPicker: some View {
+        Picker(AccessibilityLabels.auditActionLabel, selection: Binding(
+            get: { model.auditQuery.action ?? "" },
+            set: { value in
+                model.updateAuditQuery { $0.action = value.isEmpty ? nil : value }
+            }
+        )) {
+            Text("Minden művelet").tag("")
+            ForEach(auditActionOptions, id: \.self) { action in
+                Text(OpsFormatting.auditActionLabel(action)).tag(action)
+            }
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .focusable()
+        .frame(maxWidth: 190)
+        .accessibilityLabel(AccessibilityLabels.auditActionLabel)
+        .accessibilityIdentifier(AccessibilityLabels.auditActionIdentifier)
+    }
+
+    private var auditRangePicker: some View {
+        Picker(AccessibilityLabels.auditRangeLabel, selection: $auditRange) {
+            Text("Minden idő").tag("all")
+            Text("24 óra").tag("24h")
+            Text("7 nap").tag("7d")
+        }
+        .labelsHidden()
+        .pickerStyle(.menu)
+        .focusable()
+        .frame(width: 120)
+        .onChange(of: auditRange) { _, value in
+            model.updateAuditQuery { query in
+                switch value {
+                case "24h":
+                    query.from = Date().addingTimeInterval(-86_400)
+                    query.to = nil
+                case "7d":
+                    query.from = Date().addingTimeInterval(-7 * 86_400)
+                    query.to = nil
+                default:
+                    query.from = nil
+                    query.to = nil
+                }
+            }
+        }
+        .accessibilityLabel(AccessibilityLabels.auditRangeLabel)
+        .accessibilityIdentifier(AccessibilityLabels.auditRangeIdentifier)
     }
 
     private let auditActionOptions = [
@@ -1876,6 +2149,14 @@ struct OperationsView: View {
         case .error(let error):
             ErrorStateView(message: error.userMessage, retry: { Task { await model.loadAudit() } })
         case .loaded(let response):
+            VStack(spacing: 0) {
+                if let error = model.auditRefreshError {
+                    staleStrip("Az audit", error: error, identifier: "ops.stale.audit") {
+                        Task { await model.loadAudit() }
+                    }
+                    .padding(.horizontal, 14)
+                    .padding(.vertical, 8)
+                }
             if response.entries.isEmpty {
                 let filtered = model.auditQuery.actor != nil || model.auditQuery.action != nil
                     || model.auditQuery.subjectKind != nil || model.auditQuery.from != nil
@@ -1895,6 +2176,7 @@ struct OperationsView: View {
                         Task { await model.loadMoreAudit() }
                     }
                     .buttonStyle(.plain)
+                    .focusable()
                     .font(.appLabel(11))
                     .foregroundStyle(AppTheme.accent)
                     .padding(.horizontal, 18)
@@ -1909,6 +2191,7 @@ struct OperationsView: View {
                         .padding(.vertical, 10)
                         .frame(maxWidth: .infinity, alignment: .leading)
                 }
+            }
             }
         }
     }

@@ -419,3 +419,115 @@
   reduced motion, keskeny ablak, Tab-kör, VoiceOver-címkék; a teljes
   magyar szövegkészlet visszaolvasása; célzott UI tesztek + valódi macOS
   ellenőrzés; teljes kapu-sor.
+
+## 9. Üzemeltetés oldal újratervezése — U5 záró simítás (önálló folytatás)
+
+### Induló állapot
+
+- Git: `main` @ `df48f48` (ahead 9); U1–U4 zárva, a dev DB érintetlen,
+  a futó `footballd` a régi bináris (pid 18171). Ez a szelet kizárólag
+  kliensoldali (Rust és DB nem változott).
+
+### Pollozás, életciklus és utolsó jó adat
+
+- [x] Core `OpsPollingPolicy`: aktív nézetben a statusz és az összefoglaló
+  mindig, a részletes panelek közül csak a kiválasztott fül erőforrása
+  (Adatminőség → rendszer-aggregátum); háttérben/inaktívban üres lista;
+  60 s alapköz. Tesztek: `OpsPollingPolicyTests` (5 új).
+- [x] `OpsModel`: erőforrásonkénti in-flight deduplikáció
+  (`*InFlight` + `*ReloadPending` a paraméterezett listákhoz, a futó kör
+  az új szűrővel/dátummal újrakér); `refreshActive()`, `refreshActiveTab()`
+  (fülváltáskor azonnal betölt, ha még nincs vagy elavult),
+  `refreshLoop()` csak aktív életciklusban fut; `refreshAll()` látható
+  `isRefreshing` visszajelzéssel; hiba esetén az utolsó jó adat megmarad
+  (`state == .loaded`), az erőforrás `*RefreshError`-ja és `is*Stale`
+  jelzi az elavultságot; `loadMore` hiba nem dobja el a listát.
+- [x] `OperationsView`: `scenePhase`-vezérelt `.task(id:)` (háttérben
+  leáll, aktiváláskor újraindul), fülváltási azonnali betöltés, kézi
+  frissítés gomb (`ops.refresh`) letiltva futás közben (reduced motion
+  esetén pörgő ikon nélkül), diszkrét elavult-sávok
+  (`ops.stale.status|summary|issues|sources|system|audit|quality`,
+  `.retry` gombbal) az utolsó jó adat fölött; a statusz-sáv megjelenése
+  csak reduced motion nélkül animált.
+
+### Elrendezés, akadálymentesség, fókusz
+
+- [x] Keskeny ablak (< 900 pt): `GeometryReader` + kompakt 20 pt
+  margó, összecsukható fejléc (`ViewThatFits`), adaptív rácsok a
+  teendő-kártyáknak, számlálóknak, adatminőség-számlálóknak, `ViewThatFits`
+  a szűrő- és auditszűrő-sorokra és az összefoglaló sávra, forrás-sorok
+  tördelése, inspector/resolve sheet minWidth 420/380.
+- [x] Determinisztikus natív Tab-kör az Üzemeltetés fülön: a `HomeView`
+  nem fogyasztja el a Tab/Return/Enter billentyűt ezen a fülön, a
+  navigációs fülök `focusable(selected == .ops)`, az Ops-vezérlők
+  explicit `.focusable()`-ek (scope, refresh, kártyák, fülek, chipek,
+  pickerek, kapcsoló, sorok, gombok). Escape zárja az inspectort.
+- [x] Magyar szövegkészlet visszaolvasása AX-dumpból minden fülön: a
+  korábban jóváhagyott domain-kifejezések (identity review, withheld,
+  breaker, coverage slot, Blocker nélküli withheld) maradtak; az új
+  frissítés/elavultság szövegek helyesek.
+
+### Valódi macOS ellenőrzés (fixture-szerver + Debug app, AX-probe + képernyőkép)
+
+- Szűk ablak (`FOOTBALL_UI_WINDOW_WIDTH=820`, 820×680): az AX-fában
+  megvan és kattintható az `ops.scope`, `ops.refresh`, verdikt, mind az
+  öt fül; a kereső, rendezés, „csak megoldatlan" látható; a 6 számláló
+  egy sorba rendeződik. Képernyőkép: `/tmp/opencode-u5-narrow3.png`.
+- Tab-kör élő mérés (820 pt): 1–6 navigációs fül → 7 `ops.scope` →
+  8 `ops.refresh` → 9 teendő-kártya → 10–15 számlálók → 16–20 fülek →
+  21 `ops.summary.date` → 22 kereső → 23–25 chipek → 26 súlyosság →
+  27 rendezés → 28 „csak megoldatlan" → 29–31 issuesorok + resolve gomb →
+  vissza a navigációra; a ciklus determinisztikus és teljes.
+- Escape: inspector megnyílt (`ops.issue.detail`), Escape után eltűnt.
+- Fülváltási azonnali betöltés (1400 pt): Források fül előtt
+  `ops.source.research` 0 találat, kattintás után 1.5 s-on belül 1;
+  Rendszer („Daemon fut, PID 4242… uptime 3 óra"), Adatminőség (withheld
+  2 516) és Audit (szűrők + sorok) azonnal betöltöttek.
+  Képernyőkép: `/tmp/opencode-u5-system-wide.png`.
+- Elavult adat: fixture-szerver leállítása + `ops.refresh` → a verdikt
+  (DEGRADED) és az adatok megmaradtak, fölöttük
+  „Az állapot frissítése nem sikerült: Nem érhető el a helyi API. Fut a
+  daemon? Az utolsó ismert adat látható." + `Újrapróbálás`
+  (`ops.stale.status|summary|issues`); szerver újraindítása + retry
+  után a sávok eltűntek. Képernyőkép: `/tmp/opencode-u5-stale.png`.
+
+### Ellenőrzés (futtatott parancsok)
+
+- `cargo fmt --all --check`: OK.
+- `cargo clippy --workspace --all-targets -- -D warnings`: OK.
+- `cargo test --workspace -- --test-threads=1`: **960 passed / 0 failed**
+  (Rust-kód nem változott ebben a szeletben, regressziós futás).
+- `./scripts/db-reset.sh` + `./scripts/check-foundation.sh`: **OK**
+  (dev 67 tábla / 55 931 579 üzleti sor / 173 441 worker sor; test
+  67 tábla / 0 sor; 356 passed / 0 failed).
+- `swift test` (`apps/FootballAppCore`): **226 teszt / 36 suite passed**
+  (5 új `OpsPollingPolicyTests`).
+- `xcodebuild build-for-testing`: **TEST BUILD SUCCEEDED** (a
+  `FootballAppUITests` új keskenyablak-tesztje is lefordult).
+- `xcodebuild test-without-building -only-testing:FootballAppTests`:
+  **160 passed / 0 failed** (2026-12-17 11:42:23; 10 új
+  `OpsModelTests` eset). Egy korábbi, párhuzamos terhelés alatti futás
+  a meglévő `testAuditFilterChangeResetsCursorAndReloads` teszten
+  időzítési verseny miatt bukott (50 `Task.yield` nem volt elég), ezért
+  a teszt `waitUntil` segédet kapott (5 ms-os lépések, 2 s timeout);
+  az ismételt teljes futás zöld.
+
+### Nem ellenőrzött / kockázat
+
+- A célzott XCUITest-futtatás továbbra sem fut le az ismert környezeti
+  hiba (`Timed out while enabling automation mode`) miatt; a 3 új UI
+  teszt (U4 2 + U5 keskeny ablak) a build-for-testingben lefordul, a
+  viselkedést AX-probe + képernyőkép igazolta.
+- A Reduce Motion tényleges rendszerbeállítással nem lett kipróbálva
+  (a rendszerbeállítás módosítása nélkül); a kód `accessibilityReduceMotion`
+  esetén kihagyja a pörgő ikont és a saját animációt.
+- A VoiceOver tényleges hangja továbbra is emberi ellenőrzés (spec 17.8).
+- A futó `footballd` régi bináris; a launchd-vel történő telepítés külön
+  döntés. A 25 GB-os dev DB érintetlen.
+
+### Következő döntési pont
+
+- U1–U5 lezárva. Nyitva maradt, külön döntést igénylő pontok: a napi
+  hiányjel-detektor futtatása, a napló-rész (log tail), a launchd
+  telepítés, valamint a teljes UI-suite futtatása a TCC-automation
+  helyreállása után.
