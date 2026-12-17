@@ -926,7 +926,7 @@ impl From<&FixtureSource> for NormalizedDay {
                     away_source_entity_id: m.away_source_entity_id.clone(),
                     round_label: m.round_label.clone(),
                     kickoff_at: m.kickoff_at,
-                    kickoff_precision: "exact".into(),
+                    kickoff_precision: m.kickoff_precision.clone(),
                     competition_timezone: m.competition_timezone.clone(),
                     status: m.status.clone(),
                     result: m.result.as_ref().map(|r| NormalizedResult {

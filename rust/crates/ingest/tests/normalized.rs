@@ -45,6 +45,10 @@ fn observations_build_the_same_day_as_the_fixture() {
     assert_eq!(from_obs.teams.len(), direct.teams.len());
     assert_eq!(from_obs.matches[0].id, direct.matches[0].id);
     assert_eq!(from_obs.matches[0].kickoff_at, direct.matches[0].kickoff_at);
+    assert_eq!(
+        from_obs.matches[0].kickoff_precision,
+        direct.matches[0].kickoff_precision
+    );
     assert_eq!(from_obs.competition.name, direct.competition.name);
     assert_eq!(from_obs.season.id, direct.season.id);
     assert_eq!(from_obs.source_code, direct.source_code);
@@ -57,6 +61,20 @@ fn observations_build_the_same_day_as_the_fixture() {
             .sum()
     };
     assert_eq!(quote_count(&from_obs), quote_count(&direct));
+}
+
+#[test]
+fn fixture_source_preserves_date_only_precision() {
+    let path = std::path::Path::new(env!("CARGO_MANIFEST_DIR"))
+        .join("../../../tests/fixtures/fixture_a_day.json");
+    let mut fixture: FixtureSource =
+        serde_json::from_slice(&std::fs::read(&path).unwrap()).unwrap();
+    fixture.matches[0].kickoff_precision = "date_only".into();
+    let direct = NormalizedDay::from(&fixture);
+    assert_eq!(direct.matches[0].kickoff_precision, "date_only");
+    let observations = football_ingest::fixture::build_observations(&fixture).unwrap();
+    let from_obs = NormalizedDay::from_observations(&observations).unwrap();
+    assert_eq!(from_obs.matches[0].kickoff_precision, "date_only");
 }
 
 fn match_core(comp: &str, country: &str, key: &str, home: &str, away: &str) -> Observation {

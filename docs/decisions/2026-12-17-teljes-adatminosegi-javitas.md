@@ -258,3 +258,56 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
 - Az OpenFoot `/v1/matches/{id}/xg` és `/lineups` végpontjai a `starter`
   csomagon 403-at adnak; a 2026-12-i xG és a Primera Federación
   team_statistics továbbra is forrás-korlátos.
+
+## 18. Kiegészítés — FlashScore renderelt oldalakból eredmény-pótlás (2026-12-17)
+
+- Fizetős/trial API nélkül a FlashScore renderelt eredményoldalait
+  (Obscura `--obey-robots fetch --dump html`) dolgoztam fel; a
+  megjelenített időpont Europe/Budapest (decemberben UTC+1), ezért a
+  rögzített kickoff a megjelenített idő mínusz 1 óra UTC-ben.
+- Összesen **89** további eredmény-pótlás történt ugyanazzal a
+  `PUT /v1/match/{id}/edit` + `footballctl dedupe pair` auditált úton:
+  - első körben 62 stale találat (`stale-result-flashscore-20261217`);
+    stale 131 → 69;
+  - második körben 18 találat (`stale-result-flashscore2-20261217`);
+    stale 69 → 51;
+  - kézi, egyenként ellenőrzött 9 találat
+    (`stale-result-flashscore-manual-20261217`); stale 51 → 42.
+- Audit: `ops.audit_20261217_stale_result_backfill` most **153**
+  `result_backfill` + **15** `dedupe_into_existing` sor (a 89 FlashScore
+  eseményből 88 distinct match a táblában; egy Andorra-duplikátumot a napi
+  automatikus dedupe később a már lejátszott CF Esperanca–Penya 3–0 sorba
+  olvasztott). `ops.audit_event` összesítő: összesen **154**
+  eredmény-pótlás + **15** dedupe merge.
+- Eredmény: stale scheduled **131 → 42**; integritás **OK**;
+  duplikált kickoff/fixture/cross-source 0.
+
+## 19. Kiegészítés — Primera Federación hiányzó fixture-ök és precízióhiba (2026-12-17)
+
+- A FlashScore renderelt Primera RFEF Group 1/2 fixtures oldaláról
+  ("Show more matches" klikkelve, a 2027-04-18-ig látható ablakból)
+  **40 hiányzó fixture** került be `footballctl ingest-fixture` úton
+  (`source_code=research`, research source ID-k). Ebből 3 exact időpont,
+  37 `date_only`.
+- **Kódhiba és javítás:** a `From<&FixtureSource> for NormalizedDay`
+  eddig minden meccset `kickoff_precision: "exact"` értékkel adott át,
+  ezért a `date_only` fixture-ök is hamis 12:00Z exact sorrá váltak.
+  A `normalized.rs` most `m.kickoff_precision`-t másol, és új regressziós
+  teszt (`fixture_source_preserves_date_only_precision`) ellenőrzi a
+  közvetlen és az observation-alapú utat.
+- A már bekerült 40 sorból **37-et** `date_only`-ra javítottam
+  (`ops.audit_20261217_primera_fixture_import`, 3 exact + 37 date_only).
+- Primera Federación 2026/27 állapot: **747 meccs / 40 csapat**; csapatonként
+  25 csapat 38 meccs, 11 csapat 37, 1 csapat 36, 2 csapat 34, 1 csapat 33
+  → még **13 fixture** hiányzik a szezon későbbi (2027-04-18 utáni)
+  fordulóiból (főleg Villarreal B, RC Deportivo Fabril, Real Madrid Castilla).
+- Audit: `ops.audit_20261217_primera_fixture_import` (40 sor),
+  `ops.audit_event` (`missing_fixture_import`, policy
+  `flashscore-fixture-fill-primera-20261217`).
+- Visszaállás:
+  `scripts/archive/2026-12/rollback-2026-12-17-primera-fixture-import.sql`.
+- Futott ellenőrzés: `cargo fmt --all --check` OK;
+  `cargo test -p football-ingest --test normalized` **5 passed / 0 failed**;
+  `cargo clippy -p football-ingest --all-targets -- -D warnings` OK;
+  `footballctl integrity` **OK** (stale 42, withheld 2516, failed job 0,
+  breaker 0).

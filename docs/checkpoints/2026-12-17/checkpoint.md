@@ -275,3 +275,41 @@
 - U4 indítása: read-only rendszer-egészség aggregátum és az Adatminőség /
   Rendszer-egészség panelek. A hiányjel-detektor futtatása továbbra is
   külön döntés; a napló-rész csak külön jóváhagyással kerülhet be.
+
+## 7. Adatminőségi javítás — FlashScore eredmények és Primera fixture-ök (2026-12-17)
+
+### Változások
+
+- **FlashScore renderelt oldalak (Obscura, robots-tisztelő fetch):**
+  89 további stale eredmény-pótlás auditált `PUT /v1/match/{id}/edit`
+  úton (62 + 18 + 9), stale scheduled **131 → 69 → 51 → 42**.
+  Az audit táblában 153 `result_backfill` + 15 `dedupe_into_existing` sor;
+  az egyik Andorra-duplikátumot a napi automatikus dedupe később a lejátszott
+  CF Esperanca–Penya 3–0 sorba olvasztotta.
+- **Primera Federación fixture-pótlás:** a FlashScore Primera RFEF Group 1/2
+  fixtures oldaláról 40 hiányzó fixture bekerült (`ingest-fixture`,
+  research source ID-k); a 2026/27 szezon így **747 meccs / 40 csapat**.
+  Csapatonként 25 csapat 38 meccs, 11 csapat 37, 1 csapat 36, 2 csapat 34,
+  1 csapat 33 → még 13 későbbi (2027-04-18 utáni) fixture hiányzik.
+- **Precízióhiba javítása:** `From<&FixtureSource>` eddig minden
+  `kickoff_precision`-t `exact`-ra írt; most `m.kickoff_precision`-t
+  másol. A 40 új sorból 37-et `date_only`-ra javítottam.
+  `ops.audit_20261217_primera_fixture_import` (40 sor: 3 exact, 37 date_only).
+- Visszaállás:
+  `scripts/archive/2026-12/rollback-2026-12-17-primera-fixture-import.sql`.
+
+### Ellenőrzés
+
+- `cargo fmt --all --check`: OK.
+- `cargo test -p football-ingest --test normalized`: **5 passed / 0 failed**.
+- `cargo clippy -p football-ingest --all-targets -- -D warnings`: OK.
+- `footballctl integrity`: **OK — de ADATHIÁNY**; stale scheduled **42**;
+  withheld gate 2516; failed job 0; nyitott breaker 0; duplikált
+  kickoff/fixture/cross-source 0.
+
+### Következő döntési pont
+
+- A maradék 42 stale eredmény további FlashScore "Show more matches"
+  klikkeléssel / hiányzó liga-slugokkal pótolható; a Primera Federación
+  13 hiányzó későbbi fixture-je a fixtures oldal további görgetésével
+  szerezhető be.
