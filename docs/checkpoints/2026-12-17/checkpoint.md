@@ -342,10 +342,27 @@
 - Visszaállás:
   `scripts/archive/2026-12/rollback-2026-12-17-primera-fixture-import-final.sql`.
 
+### FlashScore xG és csapatstatisztika — Primera Federación
+
+- Ingyenes, renderelt FlashScore statisztika aloldal (`/summary/stats/?mid=...`)
+  használható a Primera Federación meccseihez is; új importer:
+  `scripts/import-flashscore-stats.py` (dry-run/apply, manifest + HTML mappa).
+- Eredmény: **319/319** lezárt Primera Federación 2026/27 meccs importálva;
+  `fact.match_stats` 319 sor (xG 319/319), `fact.match_team_stats`
+  **21 690 sor**. A liga korábban 0% xG/statisztika volt, most 100%.
+- API-ellenőrzés mintameccsen: Racing de Ferrol–Cacereno 1–1 →
+  `home_xg=2.06`, `away_xg=0.93`, 20/8 lövés, 3/2 kaput talált;
+  `/v1/match/{id}/team-stats` `flashscore` forrás, 68 sor.
+- Audit: `ops.audit_20261217_flashscore_primera_stats` (319);
+  `ops.audit_event` `flashscore_stats_import`.
+- Visszaállás:
+  `scripts/archive/2026-12/rollback-2026-12-17-flashscore-primera-stats.sql`.
+
 ### Következő döntési pont
 
-- A hátralévő munka a hiányzó csapatstatisztikák/xG és a még logó nélküli
-  csapatok felmérése.
+- A napi research működés javítása (automatikus frissítés és hiánypótlás),
+  hogy a hiányzó eredmények/fixture-ök/statisztikák ne kézi utómunka legyen.
+  A maradék 2026-12-i xG és a logó nélküli csapatok külön követhetők.
 
 ## 8. Üzemeltetés oldal újratervezése — U4 (önálló folytatás)
 

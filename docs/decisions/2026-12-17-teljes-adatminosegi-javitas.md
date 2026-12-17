@@ -384,3 +384,38 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   `scripts/archive/2026-12/rollback-2026-12-17-primera-fixture-import-final.sql`.
 - Ellenőrzés: `footballctl integrity` **OK**; stale scheduled 0;
   duplikált kickoff/fixture/cross-source 0.
+
+## 22. Kiegészítés — ingyenes xG és csapatstatisztika FlashScore renderelt oldalakról (2026-12-17)
+
+- **Kutatási eredmény:** a FlashScore nyilvános, renderelt meccsoldalának
+  statisztika aloldala (`/match/football/<hazai>/<vendég>/summary/stats/?mid=...`,
+  Obscura `--obey-robots fetch --dump html`) a **Primera Federación**
+  meccseihez is ad részletes csapatstatisztikát és xG-t. Ez fizetős/trial
+  API nélkül, ingyenesen elérhető; a mintaoldalon 34 címke volt, köztük
+  `Expected goals (xG)`, `xG on target (xGOT)`, birtoklás, lövésmutatók,
+  szögletek, passzok, szerelések, nagy helyzetek.
+- **Import eszköz:** új, újrafelhasználható
+  `scripts/import-flashscore-stats.py` (manifest + letöltött HTML mappa;
+  alapból dry-run, `--apply` ír). Új `ops.source` sor:
+  `flashscore` ("FlashScore (renderelt oldal)"). A meccs-statisztikák a
+  `fact.match_stats`-ba (`home_xg`/`away_xg`, lövések, kaput talált
+  lövések, szögletek), a teljes statisztika-blokk pedig a
+  `fact.match_team_stats`-ba kerül (`side`, `period=all`, stat_key/value).
+- **Primera Federación 2026/27 lefedettség:** 319/319 lezárt meccs
+  importálva (a teljes szezonból); `fact.match_stats` 319 sor,
+  `fact.match_team_stats` **21 690 sor**. A szezon korábban 0% xG és 0%
+  csapatstatisztika volt, most 100%.
+- **Ellenőrzés:** az API `/v1/match/{id}` mintameccsen (Racing de Ferrol –
+  Cacereno, 1–1) `home_xg=2.06`, `away_xg=0.93`, 20/8 lövés, 3/2 kaput
+  talált lövés; a `/v1/match/{id}/team-stats` a `flashscore` forrást és
+  68 stat sort adja vissza. Az első, 3 másodperces várakozású letöltésből
+  2 oldal még skeleton volt; 8 másodperces újrapróba után mindkettő
+  betöltött, így 319/319 lett.
+- **Audit:** `ops.audit_20261217_flashscore_primera_stats` (319 sor),
+  `ops.audit_event` `flashscore_stats_import`. Visszaállás:
+  `scripts/archive/2026-12/rollback-2026-12-17-flashscore-primera-stats.sql`.
+- **Nyitott:** a 2026-12-i xG egyelőre csak a Primera Federaciónra készült
+  el; a többi ligára (a 2026-12-i hiányzó xG összesen 3 858 lezárt meccs)
+  ugyanez a renderelt FlashScore-módszer használható, ütemezetten/backfill
+  scripttel. A következő szelet a **napi research működés** javítása, hogy
+  a hiánypótlás ne kézi utómunka legyen.
