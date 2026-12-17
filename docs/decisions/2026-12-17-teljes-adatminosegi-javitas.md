@@ -208,3 +208,23 @@ tranzakciós, auditált (`ops.audit_event`, illetve dedikált
   száma változatlan maradt (82). Megerősítette, hogy a 211 stale scheduled
   alsóbb ligás/v1-import meccs eredménye nincs a research forrásokban sem;
   további hálózati backfill nem hozott javulást.
+
+
+## 16. Kiegészítés — hiányzó LaLiga 2 és League One fixture-ök pótlása (2026-12-17)
+
+- Az ESPN scoreboard/summary API-ból pótoltam a hiányzó jövőbeli fixture-öket
+  (`ingest-fixture`, research source, ESPN match/team ID-kkel, `provisional_publish`):
+  - LaLiga 2: **24** Celta Fortuna meccs (2026-12-21..2027-06-06), az ESPN
+    esemény-ID-kkel és a 22 csapat ESPN team-ID source-reffel; a LaLiga 2
+    2026/27 így **462 meccs / 22 csapat** (teljes).
+  - League One: **AFC Wimbledon–Stevenage 2027-01-26** (1 meccs) pótolva; a
+    2027-04-27-i Stevenage–AFC Wimbledon exact ESPN sor összeolvasztva a
+    korábbi `date_only` placeholderrel. League One így **552 meccs / 24 csapat**.
+- Audit: `ops.audit_20261217_missing_fixture_import` (26 sor, ebből 25 nettó új
+  meccs + 1 placeholder-csere), `ops.audit_event` (`missing_fixture_import`).
+- Ellenőrzés: integritás **OK**; duplikált fixture-csoport 0; cross-source
+  duplikátum 0.
+- Visszaállás: `scripts/archive/2026-12/rollback-2026-12-17-missing-fixture-import.sql`
+  (a 2027-04-27-i placeholder visszaállítása a dedupe_archive payloadból történik).
+- Maradék: Primera Federación 53 hiányzó fixture (főleg RC Deportivo Fabril,
+  Real Madrid Castilla, Villarreal B), forrás-API nélkül nem pótolható.

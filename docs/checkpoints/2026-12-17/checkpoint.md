@@ -43,8 +43,11 @@
   assets-manifestekből; 2026/27 logó nélküli csapatok 4 641 → 3 919.
 - [x] P1-6 backfill próba: 2026-12-13 hálózati backfill lefutott, a 82 stale
   meccs változatlan; a források ezekre nem szolgáltatnak eredményt.
-- [ ] P1-6 211 stale scheduled, P1-7 hiányzó fixture-ök és a Primera
-  Federación team_statistics továbbra is forrásadat-hiány.
+- [x] P1-7 LaLiga 2 (24 Celta Fortuna meccs) és League One (1 meccs)
+  hiányzó fixture pótolva ESPN fixture-fill-lel: LaLiga 2 462/22, League One
+  552/24; audit `ops.audit_20261217_missing_fixture_import`.
+- [ ] P1-6 211 stale scheduled, a Primera Federación 53 hiányzó fixture-je és
+  a Primera Federación team_statistics továbbra is forrásadat-hiány.
 
 ## 3. Ellenőrzés
 
