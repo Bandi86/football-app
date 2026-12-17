@@ -1,0 +1,553 @@
+//! statsinfo enrichment import: statsinfo passt a MÁR LÉTEZŐ kanonikus
+//! meccsekhez, és `fact.match_stats` / `fact.match_team_stats` sorokat ír.
+//!
+//! Nem hoz létre kanonikus entitást (meccset, csapatot, versenyt): a link
+//! fail-closed, csak pontosan egy kanonikus meccsre. Alapból dry-run;
+//! `--apply`-val ír, `ops.audit_event`-tel.
+//!
+//! A névfeloldás: `identity.fold_name(név)` → `identity.alias` (reviewed)
+//! és `core.team.name` (fold) → nem- és ország-kontextus szűrés → pontosan
+//! 1 csapat-entitás. Többes/0 → kihagyás (nincs fuzzy).
+
+use std::collections::HashSet;
+use std::path::{Path, PathBuf};
+use std::time::Duration;
+
+use anyhow::{Context, Result};
+use chrono::{DateTime, NaiveDate, Utc};
+use football_domain::identity::fold_name;
+use football_ingest::fetch::{FetchLimits, FetchRequest, Fetcher};
+use football_ingest::http::RustHttpFetcher;
+use football_ingest::statsinfo::{self, CanonicalStats, FeedDoc, GameDoc, SOURCE_SLUG};
+use sqlx::PgPool;
+use uuid::Uuid;
+
+#[derive(Debug, Default)]
+pub struct ImportReport {
+    pub days: usize,
+    pub feed_games: usize,
+    pub finished: usize,
+    pub game_docs: usize,
+    pub linked: usize,
+    pub no_team: Vec<String>,
+    pub no_match: Vec<String>,
+    pub written_stats: usize,
+    pub written_rows: usize,
+    pub applied: bool,
+}
+
+/// Letöltés egyszerű HTTP-vel (a CDN néha 502-t ad: retry).
+async fn fetch_bytes(fetcher: &RustHttpFetcher, url: &str) -> Result<Vec<u8>> {
+    let mut last_err: Option<String> = None;
+    for attempt in 0..4 {
+        let req = FetchRequest {
+            url: url.to_string(),
+            request_key: url.to_string(),
+            endpoint_key: "statsinfo".to_string(),
+            ready_marker: None,
+            bearer_token: None,
+        };
+        let limits = FetchLimits {
+            max_bytes: 8 * 1024 * 1024,
+            timeout: Duration::from_secs(30),
+        };
+        match fetcher.fetch(&req, &limits).await {
+            Ok(raw) if raw.http_status == 200 => return Ok(raw.bytes),
+            Ok(raw) => last_err = Some(format!("HTTP {}", raw.http_status)),
+            Err(err) => last_err = Some(err.to_string()),
+        }
+        tokio::time::sleep(Duration::from_millis(500 * (1u64 << attempt))).await;
+    }
+    anyhow::bail!(
+        "statsinfo letöltés sikertelen: {url} ({})",
+        last_err.unwrap_or_else(|| "ismeretlen hiba".into())
+    )
+}
+
+fn cache_path(root: &Path, date: NaiveDate, name: &str) -> PathBuf {
+    root.join(format!("{:04}", date.format("%Y")))
+        .join(format!("{}", date.format("%m")))
+        .join(format!("{}", date.format("%d")))
+        .join(name)
+}
+
+async fn read_or_fetch(
+    root: &Path,
+    date: NaiveDate,
+    name: &str,
+    url: &str,
+    fetcher: &RustHttpFetcher,
+    force_refresh: bool,
+) -> Result<Vec<u8>> {
+    let path = cache_path(root, date, name);
+    if !force_refresh && path.is_file() {
+        return std::fs::read(&path).with_context(|| format!("cache olvasás: {}", path.display()));
+    }
+    let bytes = fetch_bytes(fetcher, url).await?;
+    if let Some(parent) = path.parent() {
+        std::fs::create_dir_all(parent)?;
+    }
+    std::fs::write(&path, &bytes).with_context(|| format!("cache írás: {}", path.display()))?;
+    Ok(bytes)
+}
+
+/// Egy név → pontosan 1 kanonikus csapat (fail-closed).
+///
+/// Az ország-kontextus kötelező szűrő, ha több jelölt van: az „Everton”
+/// névhez tartozik egy chilei csapat is, a név önmagában nem elég.
+async fn resolve_team(
+    pool: &PgPool,
+    feed_name: &str,
+    gender: &str,
+    country_code: Option<&str>,
+) -> Result<Option<Uuid>> {
+    let folded = fold_name(feed_name);
+    if folded.is_empty() {
+        return Ok(None);
+    }
+    // alias + kanonikus név együtt (a csapat neve önmaga is kulcs).
+    let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
+        "SELECT a.entity_id, coalesce(a.gender,''), coalesce(a.country_code,'')
+           FROM identity.alias a
+          WHERE a.status='reviewed' AND identity.fold_name(a.alias)=$1
+         UNION
+         SELECT t.entity_id, coalesce(t.gender,''), coalesce(c.code,'')
+           FROM core.team t LEFT JOIN core.country c ON c.id=t.country_id
+          WHERE identity.fold_name(t.name)=$1",
+    )
+    .bind(&folded)
+    .fetch_all(pool)
+    .await
+    .context("csapatnév-jelöltek lekérése")?;
+
+    let mut entities: HashSet<Uuid> = rows
+        .iter()
+        .filter(|(_, g, _)| g.is_empty() || g == gender)
+        .map(|(id, _, _)| *id)
+        .collect();
+    if entities.len() > 1
+        && let Some(cc) = country_code.map(str::trim).filter(|s| !s.is_empty())
+    {
+        let wanted = football_domain::identity::canonical_country_code(cc);
+        let base = wanted.split('-').next().unwrap_or(&wanted);
+        let filtered: HashSet<Uuid> = rows
+            .iter()
+            .filter(|(_, g, c)| {
+                (g.is_empty() || g == gender) && {
+                    let canon = football_domain::identity::canonical_country_code(c);
+                    canon == wanted || canon == base || canon.is_empty() || canon == "XX"
+                }
+            })
+            .map(|(id, _, _)| *id)
+            .collect();
+        if !filtered.is_empty() {
+            entities = filtered;
+        }
+    }
+    if entities.len() != 1 {
+        // 0 vagy több jelölt: fail-closed (nincs fuzzy)
+        return Ok(None);
+    }
+    let entity_id = *entities.iter().next().unwrap();
+    // A tényleges core.team.id (az invariáns S119 óta sérülhet: entity_id != id).
+    let team_id: Option<Uuid> =
+        sqlx::query_scalar("SELECT id FROM core.team WHERE entity_id=$1 LIMIT 1")
+            .bind(entity_id)
+            .fetch_optional(pool)
+            .await
+            .context("core.team.id lekérése")?;
+    Ok(team_id)
+}
+
+/// A statsinfo `compCountryName` („England”) → v2 országkód.
+fn country_code_of_name(name: &str) -> Option<String> {
+    let pairs = football_ingest::countries::by_english_name(&name.trim().to_ascii_lowercase())?;
+    Some(football_domain::identity::canonical_country_code(pairs.0))
+}
+
+/// A nem a csapatnevek jelölőiből (W / Women / női) — a feed nem hoz
+/// verseny-nevet, a `game/` `compName`-je viszont megvan.
+fn gender_of_names(home: &str, away: &str, comp_name: &str) -> &'static str {
+    let female = |s: &str| {
+        let s = s.to_ascii_lowercase();
+        s.ends_with(" w")
+            || s.contains(" women")
+            || s.contains(" (w)")
+            || s.contains("női")
+            || s.contains(" - women")
+    };
+    if female(home) || female(away) || female(comp_name) {
+        "female"
+    } else {
+        "male"
+    }
+}
+
+/// A meccs-id keresése a kanonikus meccsek között (exact kickoff + csapatpár).
+async fn find_match(
+    pool: &PgPool,
+    kickoff: DateTime<Utc>,
+    home: Uuid,
+    away: Uuid,
+) -> Result<Option<(Uuid, bool)>> {
+    // exact
+    let row: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT m.id, (m.home_team_id = $3)
+           FROM core.match m
+          WHERE m.kickoff_at = $1
+            AND ((m.home_team_id=$2 AND m.away_team_id=$3)
+              OR (m.home_team_id=$3 AND m.away_team_id=$2))
+          LIMIT 1",
+    )
+    .bind(kickoff)
+    .bind(home)
+    .bind(away)
+    .fetch_optional(pool)
+    .await
+    .context("kanonikus meccs keresése (exact)")?;
+    if row.is_some() {
+        return Ok(row);
+    }
+    // date_only / ±1 nap (a v2-ben a puttól eltérő kezdés miatt)
+    let row: Option<(Uuid, bool)> = sqlx::query_as(
+        "SELECT m.id, (m.home_team_id = $3)
+           FROM core.match m
+          WHERE ((m.home_team_id=$2 AND m.away_team_id=$3)
+              OR (m.home_team_id=$3 AND m.away_team_id=$2))
+            AND m.kickoff_at BETWEEN $1 - interval '1 day' AND $1 + interval '1 day'
+          LIMIT 1",
+    )
+    .bind(kickoff)
+    .bind(home)
+    .bind(away)
+    .fetch_optional(pool)
+    .await
+    .context("kanonikus meccs keresése (near)")?;
+    Ok(row)
+}
+
+async fn ensure_source(pool: &PgPool, apply: bool) -> Result<Uuid> {
+    if let Some(id) = sqlx::query_scalar::<_, Uuid>("SELECT id FROM ops.source WHERE code=$1")
+        .bind(SOURCE_SLUG)
+        .fetch_optional(pool)
+        .await?
+    {
+        return Ok(id);
+    }
+    if !apply {
+        return Ok(Uuid::nil());
+    }
+    let id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO ops.source (id, code, display_name, identity_mode)
+         VALUES ($1,$2,'statsinfo.co (statisztika-forrás)','fail_closed')
+         ON CONFLICT (code) DO NOTHING",
+    )
+    .bind(id)
+    .bind(SOURCE_SLUG)
+    .execute(pool)
+    .await
+    .context("statsinfo forrás létrehozása")?;
+    let id: Uuid = sqlx::query_scalar("SELECT id FROM ops.source WHERE code=$1")
+        .bind(SOURCE_SLUG)
+        .fetch_one(pool)
+        .await?;
+    Ok(id)
+}
+
+async fn write_stats(
+    pool: &PgPool,
+    match_id: Uuid,
+    source_id: Uuid,
+    captured_at: DateTime<Utc>,
+    stats: &CanonicalStats,
+) -> Result<bool> {
+    let exists: Option<Uuid> = sqlx::query_scalar(
+        "SELECT match_id FROM fact.match_stats WHERE match_id=$1 AND source_id=$2",
+    )
+    .bind(match_id)
+    .bind(source_id)
+    .fetch_optional(pool)
+    .await?;
+    if exists.is_some() {
+        return Ok(false); // idempotens: már megvan
+    }
+    sqlx::query(
+        "INSERT INTO fact.match_stats
+         (match_id, source_id, captured_at, home_shots, away_shots,
+          home_shots_on_target, away_shots_on_target, home_corners, away_corners,
+          home_yellow, away_yellow, home_red, away_red, home_fouls, away_fouls,
+          home_xg, away_xg)
+         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15,$16,$17)
+         ON CONFLICT (match_id, source_id) DO NOTHING",
+    )
+    .bind(match_id)
+    .bind(source_id)
+    .bind(captured_at)
+    .bind(stats.home_shots)
+    .bind(stats.away_shots)
+    .bind(stats.home_shots_on_target)
+    .bind(stats.away_shots_on_target)
+    .bind(stats.home_corners)
+    .bind(stats.away_corners)
+    .bind(stats.home_yellow)
+    .bind(stats.away_yellow)
+    .bind(stats.home_red)
+    .bind(stats.away_red)
+    .bind(stats.home_fouls)
+    .bind(stats.away_fouls)
+    .bind(stats.home_xg)
+    .bind(stats.away_xg)
+    .execute(pool)
+    .await
+    .context("fact.match_stats írás")?;
+    Ok(true)
+}
+
+async fn write_team_stats(
+    pool: &PgPool,
+    match_id: Uuid,
+    source_id: Uuid,
+    captured_at: DateTime<Utc>,
+    rows: &[(String, String, f64)],
+) -> Result<usize> {
+    let mut written = 0;
+    for (side, key, value) in rows {
+        let affected = sqlx::query(
+            "INSERT INTO fact.match_team_stats
+             (match_id, source_id, captured_at, side, period, stat_key, value)
+             VALUES ($1,$2,$3,$4,'all',$5,$6)
+             ON CONFLICT (match_id, source_id, side, period, stat_key)
+             DO UPDATE SET captured_at = EXCLUDED.captured_at, value = EXCLUDED.value",
+        )
+        .bind(match_id)
+        .bind(source_id)
+        .bind(captured_at)
+        .bind(side)
+        .bind(key)
+        .bind(*value)
+        .execute(pool)
+        .await
+        .with_context(|| format!("fact.match_team_stats írás: {side}/{key}"))?;
+        written += affected.rows_affected() as usize;
+    }
+    Ok(written)
+}
+
+/// A `--from/--to` napokra fut.
+pub async fn run(
+    pool: &PgPool,
+    data_dir: &Path,
+    from: NaiveDate,
+    to: NaiveDate,
+    apply: bool,
+    limit: Option<usize>,
+) -> Result<ImportReport> {
+    let fetcher = RustHttpFetcher::new("football-app-v2")?;
+    let root = data_dir.join("statsinfo");
+    let source_id = ensure_source(pool, apply).await?;
+
+    let mut report = ImportReport {
+        applied: apply,
+        ..Default::default()
+    };
+    let mut date = from;
+    loop {
+        report.days += 1;
+        let feed_url = format!("{}/feed/1/{date}/?o=dt", statsinfo::BASE);
+        let feed_bytes = read_or_fetch(&root, date, "feed.json", &feed_url, &fetcher, true).await?;
+        let feed = FeedDoc::parse(&feed_bytes).with_context(|| format!("feed parse: {date}"))?;
+        let games = feed.games();
+        report.feed_games += games.len();
+
+        let mut processed = 0usize;
+        for g in games {
+            if let Some(max) = limit
+                && processed >= max
+            {
+                break;
+            }
+            let Some(status) = g.status.as_deref() else {
+                continue;
+            };
+            if !statsinfo::is_finished_status(status) {
+                continue;
+            }
+            if g.side1.is_none() || g.side2.is_none() {
+                continue;
+            }
+            report.finished += 1;
+            processed += 1;
+
+            let gid = g.id;
+            let game_url = format!("{}/game/1/{gid}/?o=dt", statsinfo::BASE);
+            // A befejezett meccs részlete már nem változik: a puszta cache
+            // elég, így az óránkénti futás nem pazarolja a kvótát (1 feed/kör).
+            let game_bytes = match read_or_fetch(
+                &root,
+                date,
+                &format!("game-{gid}.json"),
+                &game_url,
+                &fetcher,
+                false,
+            )
+            .await
+            {
+                Ok(bytes) => bytes,
+                Err(err) => {
+                    report.no_match.push(format!("{gid}: letöltés: {err}"));
+                    continue;
+                }
+            };
+            let Ok(game) = GameDoc::parse(&game_bytes) else {
+                report.no_match.push(format!("{gid}: parse hiba"));
+                continue;
+            };
+            report.game_docs += 1;
+
+            let gender = gender_of_names(
+                game.side1.as_deref().unwrap_or(""),
+                game.side2.as_deref().unwrap_or(""),
+                &game.comp_name,
+            );
+            let country = country_code_of_name(&game.comp_country_name);
+
+            let Some(home_name) = game.side1.as_deref().or(g.side1.as_deref()) else {
+                continue;
+            };
+            let Some(away_name) = game.side2.as_deref().or(g.side2.as_deref()) else {
+                continue;
+            };
+            let Some(home) = resolve_team(pool, home_name, gender, country.as_deref()).await?
+            else {
+                report.no_team.push(format!("{home_name} ({gid})"));
+                continue;
+            };
+            let Some(away) = resolve_team(pool, away_name, gender, country.as_deref()).await?
+            else {
+                report.no_team.push(format!("{away_name} ({gid})"));
+                continue;
+            };
+            if home == away {
+                continue;
+            }
+            let Some(kickoff) = DateTime::<Utc>::from_timestamp_millis(game.date_t as i64) else {
+                continue;
+            };
+            let Some((match_id, reversed)) = find_match(pool, kickoff, home, away).await? else {
+                report
+                    .no_match
+                    .push(format!("{home_name} - {away_name} ({kickoff})"));
+                continue;
+            };
+            if reversed {
+                // az ilyen meccset nem írjuk: a kanonikus oldalak nem cserélhetők,
+                // és a forrás ilyenkor többnyire hibás sorrendet közöl
+                report
+                    .no_match
+                    .push(format!("{home_name} - {away_name}: fordított"));
+                continue;
+            }
+            let mut stats = game.canonical_stats();
+            // sárga lap: a stats-ban nincs, számoljuk az events-ből
+            let mut home_yellow = 0i32;
+            let mut away_yellow = 0i32;
+            for ev in &game.events {
+                match (ev.kind.as_str(), ev.side) {
+                    ("yc", Some(1)) => home_yellow += 1,
+                    ("yc", Some(2)) => away_yellow += 1,
+                    ("2yc", Some(1)) => home_yellow += 1,
+                    ("2yc", Some(2)) => away_yellow += 1,
+                    _ => {}
+                }
+            }
+            if stats.home_yellow.is_none() && (home_yellow > 0 || away_yellow > 0) {
+                stats.home_yellow = Some(home_yellow);
+                stats.away_yellow = Some(away_yellow);
+            }
+            if stats.home_yellow == Some(0) && home_yellow == 0 && away_yellow == 0 {
+                stats.home_yellow = None;
+                stats.away_yellow = None;
+            }
+
+            if apply {
+                if !stats.is_empty() {
+                    let inserted =
+                        write_stats(pool, match_id, source_id, Utc::now(), &stats).await?;
+                    if inserted {
+                        report.written_stats += 1;
+                    }
+                }
+                let rows = game.team_stat_rows();
+                if !rows.is_empty() {
+                    report.written_rows +=
+                        write_team_stats(pool, match_id, source_id, Utc::now(), &rows).await?;
+                }
+                // a forrás-ref rögzítése (statsinfo:<game_id> → core.match.id)
+                sqlx::query(
+                    "INSERT INTO identity.source_entity_ref
+                     (id, source_id, entity_kind, source_entity_id, entity_id, method,
+                      confidence, status, reviewed_by)
+                     VALUES ($1,$2,'match',$3,$4,'exact_external_id',1.0,'active','statsinfo-import')
+                     ON CONFLICT DO NOTHING",
+                )
+                .bind(Uuid::now_v7())
+                .bind(source_id)
+                .bind(format!("statsinfo:{gid}"))
+                .bind(match_id)
+                .execute(pool)
+                .await
+                .context("statsinfo source_entity_ref írás")?;
+                sqlx::query(
+                    "INSERT INTO ops.audit_event (id, actor, action, subject_kind, subject_id, detail)
+                     VALUES ($1,'cli','statsinfo_import','match',$2,$3)",
+                )
+                .bind(Uuid::now_v7())
+                .bind(match_id)
+                .bind(serde_json::json!({
+                    "game_id": gid,
+                    "statsinfo_kickoff": kickoff.to_rfc3339(),
+                    "home": home_name,
+                    "away": away_name,
+                    "has_xg": stats.home_xg.is_some(),
+                    "team_stat_rows": rows.len(),
+                }))
+                .execute(pool)
+                .await
+                .context("audit_event írás")?;
+            }
+            if match_id != Uuid::nil() {
+                report.linked += 1;
+            }
+        }
+        if date == to {
+            break;
+        }
+        let Some(next) = date.succ_opt() else { break };
+        date = next;
+    }
+    Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn gender_marker_from_names() {
+        assert_eq!(gender_of_names("Arsenal", "Chelsea", ""), "male");
+        assert_eq!(gender_of_names("Arsenal W", "Chelsea W", ""), "female");
+        assert_eq!(gender_of_names("Club Brugge W", "Omonia", ""), "female");
+        assert_eq!(
+            gender_of_names("Inter (W)", "Arsenal", "Women's Champions League"),
+            "female"
+        );
+    }
+
+    #[test]
+    fn country_name_resolves_to_canonical_code() {
+        assert_eq!(country_code_of_name("England").as_deref(), Some("GB"));
+        assert_eq!(country_code_of_name("Spain").as_deref(), Some("ES"));
+        assert_eq!(country_code_of_name("Narnia"), None);
+    }
+}

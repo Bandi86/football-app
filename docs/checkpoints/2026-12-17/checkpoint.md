@@ -641,3 +641,72 @@
   hiányjel-detektor futtatása, a napló-rész (log tail), a launchd
   telepítés, valamint a teljes UI-suite futtatása a TCC-automation
   helyreállása után.
+
+## 10. statsinfo.co forrás beépítése — statisztika-enrichment (2026-12-17)
+
+### Induló állapot
+
+- A user talált egy oldalt (`https://statsinfo.co/stats/all/1/?guid=…`):
+  felmérni, beépíteni a v2-be, kezelni a csapatneveket, megtervezni a
+  mentést (hova, mikor, milyen sűrűn).
+
+### API-leltár (mért)
+
+- `https://d3skketn98dcjt.cloudfront.net/apiv3/` — nyílt JSON API,
+  **nincs auth, nincs Cloudflare** (a `statsinfo.co` SPA mögötte van
+  Cloudflare-en, a CDN nem); `robots.txt` → 404.
+- Végpontok: `feed/1/{YYYY-MM-DD}/` (napi meccslista, 97–1472 meccs),
+  `game/1/{id}/` (stats 24–33 kulcs, `events`, `periods`, `pstats`,
+  `lu1/lu2`, `sub1/sub2`), `competition/1/` (909 liga, 174 ország,
+  157 női), `competition/1/{id}/`, `team/1/{id}/`, `player/1/{id}/`,
+  `standings/1/{id}/`, `h2h/1/{a}/{b}/` — mind `?o=dt`.
+- Visszamenőleg: 2025-05-10 ✓ (1472 meccs), 2023-12-15 ✓, 2021 = 0.
+- `feed` `compId` ≠ `competition` `listId` (PL 15 vs 26) — a liga nevét
+  a `game` `compName` / `compCountryName` adja.
+- A `pstats` fix 22-oszlopos tömbből áll (játékosonként); az oszlopok
+  teljes jelentése nem bizonyított → Fázis 2.
+
+### Csapatnév-kezelés
+
+- `fold_name` → `identity.alias` (reviewed) + `core.team.name` →
+  nem- és **ország-kontextus** (`compCountryName` → `countries::
+  by_english_name`) → pontosan 1 entitás; 0/többes = fail-closed.
+  (Az „Everton” névhez chilei csapat is tartozik; ország nélkül 2 jelölt.)
+
+### Beépítés
+
+- Új modul: `rust/crates/ingest/src/statsinfo.rs` — parser + 8 egységteszt.
+- Új CLI: `footballctl statsinfo-import --from --to [--apply] [--limit]`
+  (`bins/footballctl/src/statsinfo_import.rs`, 2 teszt): letölt, cache-el
+  (`data/statsinfo/YYYY/MM/DD/`), linkel, `fact.match_stats`-ba xG-t és
+  24 kanonikus csapatstatot ír, `fact.match_team_stats`-ba a teljes
+  `stats` listát, `identity.source_entity_ref` (`statsinfo:<game_id>`) +
+  `ops.audit_event`; alapból dry-run, `ON CONFLICT DO NOTHING` idempotens.
+- `match_detail.rs`: forrás-preferencia `research` → **statsinfo** →
+  understat (a statsinfo adja az xG-t is, a `research` mögött marad).
+- Ütemezés: `scripts/v2-imports.sh` (óránkénti `v2-data-guardian.sh`)
+  hívja `--apply`-val; a feed a helyi CET-napot fedi (UTC 08:30→02:00),
+  a befejezett meccs game-doc-ja cache-elt (nem változik).
+- Telepített bináris cseréje (`agent/bin/footballctl`) staging + xattr +
+  codesign mintával.
+
+### Ellenőrzés
+
+- `cargo fmt --all --check` OK; `cargo clippy --workspace --all-targets
+  -- -D warnings` OK (exit 0); `cargo test --workspace -- --test-threads=1`
+  **969 passed / 0 failed**; `footballctl integrity` exit 0 (verdict OK —
+  de ADATHIÁNY, hard hiba 0).
+- Éles verifikáció: 4 nap (12-13..12-16) → 285 `statsinfo:*` ref,
+  **189 `fact.match_stats` (89 xG-vel)**, 5134 `fact.match_team_stats`
+  sor. PL 12-13: 5/5 linkelt, 4/5 xG-vel.
+- `/v1/match/{id}`: `stats_source: statsinfo`, `home_xg 1.65` /
+  `away_xg 1.42`, `home_shots 12` / `away_shots 17`.
+
+### Nyitva / Fázis 2
+
+- `pstats` oszlopok teljes jelentése; `lu1/lu2/sub1/sub2` →
+  `fact.match_lineups`; `events` → `fact.match_incidents`
+  (`statsinfo::map_event` készen); licenc/ToS tisztázás (whitelabel
+  termék, nincs ToS link az API-n) — user döntése; visszamenőleges
+  backfill 2025-05-10..2023 (`--from/--to`, `--limit`-tel).
+

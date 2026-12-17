@@ -368,7 +368,10 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
              -- és statisztika-forrás) előbb, azon belül a legfrissebb rögzítés.
              -- S322: az understat csak xG-t hoz, ezért a teljes statisztikát
              -- adó sorok mögé kerül; a hiányzó xG-t a fenti COALESCE pótolja.
+             -- 2026-12-17: a statsinfo enrichment (xG + 24-33 stat) a research
+             -- mögé kerül, de az understat elé (az xG-t is adja, nem csak azt).
              ORDER BY (src.code = 'research') DESC,
+                      (src.code = 'statsinfo') DESC,
                       (src.code = 'understat') ASC,
                       ms.captured_at DESC
              LIMIT 1

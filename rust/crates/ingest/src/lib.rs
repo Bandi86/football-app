@@ -22,5 +22,6 @@ pub mod research_events;
 pub mod research_insight;
 pub mod research_players;
 pub mod soccerway;
+pub mod statsinfo;
 pub mod tipplap;
 pub mod weather;

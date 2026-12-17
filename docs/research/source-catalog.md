@@ -2733,3 +2733,69 @@ történeti előkészítés marad (nem szerkesztett). Az S2 spec bemenete:
 jóváhagyott mátrix + adoptációs sorrend + 18 tételes séma-rés lista
 (a 18. tétel a 6. pont szerint módosul: saját Elo-feature, nem
 tükör-pillanatkép).
+
+### statsinfo — statsinfo.co (whitelabel statisztika-termék API)
+
+- **slug / név / base URL / típus:** `statsinfo` / statsinfo.co statisztika /
+  `https://d3skketn98dcjt.cloudfront.net/apiv3/` (CloudFront CDN, a
+  `statsinfo.co` SPA `stats2` termékének adat-API-ja) / JSON API, nyílt
+  (kulcs nélkül).
+- **Hozzáférés:** none — nincs kulcs, nincs auth, nincs cookie. A
+  `statsinfo.co` maga Cloudflare-mögött van, de a **CDN API nem**:
+  sima `curl` + `curl_cffi` is 200 (2026-12-17 mérés).
+- **Szállítás:** `rust_http` — `RustHttpFetcher` (a `footballctl
+  statsinfo-import` hívja). A CDN néha 502-t ad (~3%) → 3 próbás retry
+  exponenciális szünettel; HTTP/1.1.
+- **Domainek + mezőtérkép:** `feed/1/{YYYY-MM-DD}/` (napi meccslista),
+  `game/1/{id}/` (részletes meccs: `stats` 24–33 kulcs, `events`,
+  `pstats`, `lu1/lu2`, `sub1/sub2`, `periods`).
+  - `stats.xG` → `fact.match_stats.home_xg/away_xg` (**a fő hiány**).
+  - `stats.Shots` / `Shots on Goal` / `Corner Kicks` / `Fouls` →
+    `fact.match_stats` kanonikus mezők; `rc1/rc2` → `home_red/away_red`;
+    a sárga lap az `events` `yc`/`2yc` számlálásából.
+  - `stats` teljes lista → `fact.match_team_stats` (`side`, `period='all'`,
+    `stat_key` = a forrás kulcsneve, pl. `Ball Possession (%)`, `Big Chances`).
+  - `events` (`goal`/`og`/`pen`/`yc`/`rc`/`2yc`) → `fact.match_incidents`
+    (Fázis 2, mapping kész: `map_event`).
+  - `pstats` (fix 22-oszlopos tömb, játékosonként) → `fact.match_player_stats`
+    **Fázis 2** — az oszlopok teljes jelentése nem bizonyított.
+  - **Amit NEM ad:** venue, referee, odds, tabella (a `standings` csak
+    egyes ligákra, a `comps[].id` a működő kulcs).
+- **Lefedettség (mérés, 2026-12-17):** 909 liga, 174 ország, 157 női;
+  napi feed 97–1472 meccs. Top-5 liga: 20/20/20/18/18 csapat, majdnem
+  teljes alias-lefedés. Visszamenőleg: 2025-05-10 ✓ (1472 meccs, stats 27,
+  xG ✓), 2023-12-15 ✓, 2021 = 0.
+  - **Mért linkelés** (`statsinfo-import`, 2026-12-13..16, 4 nap):
+    1126 befejezett / 278 linkelt (25%) — a többi kis/nemzetközi liga,
+    ahol a v2-nek vagy nincs meccse, vagy nincs aliasa.
+    PL 12-13: 5/5 meccs linkelt, 4/5 xG-vel.
+- **Identitás:** `statsinfo:<game_id>` → `core.match.id` (a
+  `identity.source_entity_ref`), `method='exact_external_id'`,
+  `reviewed_by='statsinfo-import'`. A csapatnév: `fold_name` →
+  `identity.alias` (reviewed) + `core.team.name` + **ország- és
+  nem-kontextus** (a `game` `compCountryName`-je → `countries::
+  by_english_name`) → pontosan 1 entitás; 0/többes = fail-closed.
+- **Kvóta/robots:** a CDN-en `robots.txt` **404** (nincs fájl) → a worker
+  robots-kapuja `NoRobots`-t ad (nem `Blocked`). Nincs dokumentált rate
+  limit; a saját policy: 1 feed/kör + a befejezett meccsek game-doc-ja
+  (cache-elt, `data/statsinfo/YYYY/MM/DD/`), `--limit` opció.
+- **Frissesség-javaslat:** napi 1 feed a tegnapi napra + a mai napra a
+  befejezett meccsek (a feed a helyi CET-napot fedi: UTC 08:30 → 02:00,
+  0 átfedés a szomszédos napokkal).
+- **Bizalom domainenként:** statisztika (xG, lövések, birtoklás) —
+  meccsenkénti forrás, a `fact.match_stats`-ban a `research` mögé,
+  az `understat` elé kerül (`match_detail.rs` rendezés).
+- **v1-érettség + kötelező őrök:** v1-ben nincs; kötelező: fail-closed
+  link, nincs kanonikus entitás-létrehozás, `ON CONFLICT DO NOTHING`
+  idempotencia, audit event.
+- **Kockázatok + mitigáció:** licenc/ToS tisztázatlan (whitelabel termék,
+  nincs ToS link az API-n) → csak enrichment, nem kanonikus forrás;
+  a user döntése az élesítésről. 502 (~3%) → retry. Névhasonlóság
+  (Everton CL, Arsenal több országban) → ország+nem kontextus.
+- **Licenc:** nem deklarált — **jogi tisztázás szükséges** az éles
+  használat előtt (a v2 csak enrichmentként használja).
+- **Státusz + bizonyíték:** `igazolt` (mérés 2026-12-17, `footballctl
+  statsinfo-import` dry-run + apply; 285 `statsinfo:*` ref, 189
+  `fact.match_stats` sor, 5134 `fact.match_team_stats` sor a dev DB-ben).
+- **Adoptációs rang:** 2 (enrichment; a kanonikus forrás-szerep külön
+  döntés).

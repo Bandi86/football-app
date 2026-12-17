@@ -53,6 +53,7 @@ mod result_fill;
 mod round_label;
 mod rounds;
 mod season_stats_import;
+mod statsinfo_import;
 mod team_stats_import;
 mod tipplap_replay;
 mod v1_import_runner;
@@ -504,6 +505,21 @@ enum Command {
         to: NaiveDate,
         #[arg(long, default_value_t = false)]
         apply: bool,
+    },
+    /// statsinfo.co statisztika-enrichment a meglévő kanonikus meccsekhez:
+    /// letölti a napi feedet és a befejezett meccsek részleteit, majd a
+    /// `fact.match_stats` / `fact.match_team_stats` táblákba ír. Alapból
+    /// dry-run (nem ír); a link fail-closed, csak 1 kanonikus meccsre.
+    StatsinfoImport {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+        /// Egy napon belül legfeljebb ennyi befejezett meccs feldolgozása.
+        #[arg(long)]
+        limit: Option<usize>,
     },
     /// Tipplap replay: a már tárolt nyers HTML újrafeldolgozása a jelenlegi
     /// parserrel, hálózati kérés nélkül. Alapból dry-run.
@@ -1309,6 +1325,46 @@ async fn main() -> Result<()> {
             for skip in report.skipped.iter().take(10) {
                 println!("  kihagyva: {skip}");
             }
+        }
+        Command::StatsinfoImport {
+            from,
+            to,
+            apply,
+            limit,
+        } => {
+            let data_dir =
+                PathBuf::from(std::env::var("DATA_DIR").unwrap_or_else(|_| "data".into()));
+            let report = statsinfo_import::run(&pool, &data_dir, from, to, apply, limit).await?;
+            println!(
+                "statsinfo-import {from}..{to}: {} nap / {} feed-meccs / {} befejezett / {} game-doc / {} linkelt / {} match_stats / {} team-stat-sor{}",
+                report.days,
+                report.feed_games,
+                report.finished,
+                report.game_docs,
+                report.linked,
+                report.written_stats,
+                report.written_rows,
+                if report.applied { "" } else { " (dry-run)" }
+            );
+            println!(
+                "  kihagyva: nincs csapat {} ({}) | nincs meccs {} ({})",
+                report.no_team.len(),
+                report
+                    .no_team
+                    .iter()
+                    .take(5)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", "),
+                report.no_match.len(),
+                report
+                    .no_match
+                    .iter()
+                    .take(5)
+                    .cloned()
+                    .collect::<Vec<_>>()
+                    .join(", ")
+            );
         }
         Command::ResearchMatchLink { from, to, apply } => {
             let api_dir = PathBuf::from(std::env::var("FOOTBALL_RESEARCH_API_DIR").unwrap_or_else(

@@ -61,6 +61,11 @@ for DATE in "$@"; do
   out_p="$("$CTL" player-import --from "$DATE" --to "$DATE" --apply 2>&1)" \
     || { log "  ! player-import hiba ($DATE): $out_p"; events+="HIBA: player-import ($DATE)"$'\n'; rc=1; }
   log "  $out_p"
+  # statsinfo enrichment (xG + 24-33 csapatstat, a meglévő kanonikus meccsekhez).
+  # A feed a helyi (CET) napot fedi, ezért a tegnap Fedi a teljes napot reggel.
+  out_s="$("$CTL" statsinfo-import --from "$DATE" --to "$DATE" --apply 2>&1)" \
+    || { log "  ! statsinfo-import hiba ($DATE): $out_s"; events+="HIBA: statsinfo-import ($DATE)"$'\n'; rc=1; }
+  log "  $out_s"
   after="$(counts "$DATE" 2>/dev/null || echo '0|0')"
   if [[ "$before" != "$after" ]]; then
     events+="uj sor $DATE: insight+player $before -> $after"$'\n'
