@@ -102,6 +102,32 @@ pub struct AssistRef {
 }
 
 #[derive(Debug, Clone, Deserialize)]
+pub struct LineupPlayer {
+    #[serde(rename = "plId")]
+    pub pl_id: Option<i64>,
+    pub pl: Option<String>,
+    /// A forrás „besorolása” (152/197…); nem használjuk, csak a sor jelenlétéhez.
+    #[serde(default)]
+    pub cnt: Option<String>,
+    pub num: Option<String>,
+    pub pos: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Substitution {
+    pub min: Option<String>,
+    pub side: Option<i64>,
+    #[serde(rename = "outPl")]
+    pub out_pl: Option<String>,
+    #[serde(rename = "outPlId")]
+    pub out_pl_id: Option<i64>,
+    #[serde(rename = "inPl")]
+    pub in_pl: Option<String>,
+    #[serde(rename = "inPlId")]
+    pub in_pl_id: Option<i64>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
 pub struct GameDoc {
     pub id: i64,
     #[serde(rename = "dateT")]
@@ -131,6 +157,16 @@ pub struct GameDoc {
     pub stats: Vec<StatItem>,
     #[serde(default)]
     pub events: Vec<GameEvent>,
+    /// Kezdőcsapat (oldal szerint); a forrás csak a kezdő 11-et hozza.
+    #[serde(default)]
+    pub lu1: Vec<LineupPlayer>,
+    #[serde(default)]
+    pub lu2: Vec<LineupPlayer>,
+    /// Cserék oldal szerint.
+    #[serde(default)]
+    pub sub1: Vec<Substitution>,
+    #[serde(default)]
+    pub sub2: Vec<Substitution>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -298,7 +334,7 @@ pub fn parse_minute(raw: Option<&str>) -> Option<i32> {
 pub fn normalized_events(doc: &GameDoc) -> Vec<NormalizedEvent> {
     let mut out = Vec::new();
     for ev in &doc.events {
-        let Some((kind, detail)) = map_event(&ev.kind) else {
+        let Some((mapped_kind, detail)) = map_event(&ev.kind) else {
             continue;
         };
         let side = match ev.side {
@@ -315,7 +351,7 @@ pub fn normalized_events(doc: &GameDoc) -> Vec<NormalizedEvent> {
             detail = Some("penalty".to_string());
         }
         out.push(NormalizedEvent {
-            incident_type: kind.to_string(),
+            incident_type: mapped_kind.to_string(),
             detail,
             side,
             minute: parse_minute(ev.min.as_deref()),

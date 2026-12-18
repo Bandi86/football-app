@@ -33,6 +33,8 @@ pub struct ImportReport {
     pub no_match: Vec<String>,
     pub written_stats: usize,
     pub written_rows: usize,
+    pub written_incidents: usize,
+    pub written_lineups: usize,
     pub applied: bool,
 }
 
@@ -273,6 +275,150 @@ async fn ensure_source(pool: &PgPool, apply: bool) -> Result<Uuid> {
     Ok(id)
 }
 
+/// Meccs-események írása, CSAK ha a meccsnek még nincs eseménye (bármely
+/// forrástól): a `fact.match_incidents` a meccs egyetlen idővonala, a
+/// research soraival keverni nem szabad (kettős gólok/kártyák). Vagyis ez a
+/// forrás kiegészíti a hiányt, nem versenyzik a research-csel.
+async fn write_incidents_if_absent(
+    pool: &PgPool,
+    match_id: Uuid,
+    source_id: Uuid,
+    captured_at: DateTime<Utc>,
+    game: &GameDoc,
+) -> Result<usize> {
+    let existing: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM fact.match_incidents WHERE match_id=$1")
+            .bind(match_id)
+            .fetch_one(pool)
+            .await?;
+    if existing > 0 {
+        return Ok(0);
+    }
+    let events = statsinfo::normalized_events(game);
+    if events.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await?;
+    for (index, ev) in events.iter().enumerate() {
+        let Ok(incident_no) = i32::try_from(index + 1) else {
+            break;
+        };
+        sqlx::query(
+            "INSERT INTO fact.match_incidents
+             (match_id, source_id, captured_at, incident_no, side, incident_type,
+              minute, detail, player_name, related_player_name,
+              player_source_id, related_player_source_id)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12)",
+        )
+        .bind(match_id)
+        .bind(source_id)
+        .bind(captured_at)
+        .bind(incident_no)
+        .bind(&ev.side)
+        .bind(&ev.incident_type)
+        .bind(ev.minute)
+        .bind(&ev.detail)
+        .bind(&ev.player_name)
+        .bind(&ev.related_player_name)
+        .bind(&ev.player_source_id)
+        .bind(&ev.related_player_source_id)
+        .execute(&mut *tx)
+        .await
+        .with_context(|| format!("match_incidents írás: {match_id} #{incident_no}"))?;
+    }
+    tx.commit().await?;
+    Ok(events.len())
+}
+
+/// Felállás írása, CSAK ha a meccsnek még nincs felállása (bármely forrástól).
+/// A `lu1/lu2` a kezdőcsapat; a `bn1/bn2` a kispad (a v2 csak `starter`/`sub`
+/// szerepet ismer, a kispadot nem tároljuk). A bejött cserék a `sub1/sub2`-ből
+/// `sub` szereppel, a csere percét a position mező hordozza, hogy a kliens ne
+/// tippeljen.
+async fn write_lineups_if_absent(
+    pool: &PgPool,
+    match_id: Uuid,
+    source_id: Uuid,
+    captured_at: DateTime<Utc>,
+    game: &GameDoc,
+) -> Result<usize> {
+    let existing: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM fact.match_lineups WHERE match_id=$1")
+            .bind(match_id)
+            .fetch_one(pool)
+            .await?;
+    if existing > 0 {
+        return Ok(0);
+    }
+    struct LineupRow {
+        side: String,
+        source_player_id: String,
+        role: String,
+        position: Option<String>,
+        shirt_number: Option<i32>,
+    }
+    let mut rows: Vec<LineupRow> = Vec::new();
+    for (side, list) in [("home", &game.lu1), ("away", &game.lu2)] {
+        for p in list {
+            let pid = p.pl_id.map(|v| v.to_string());
+            let Some(pid) = pid else { continue };
+            rows.push(LineupRow {
+                side: side.to_string(),
+                source_player_id: pid,
+                role: "starter".to_string(),
+                position: p.pos.clone().filter(|s| !s.is_empty()),
+                shirt_number: p.num.as_deref().and_then(|s| s.parse::<i32>().ok()),
+            });
+        }
+    }
+    for (side, list) in [("home", &game.sub1), ("away", &game.sub2)] {
+        for s in list {
+            let pid = s.in_pl_id.map(|v| v.to_string());
+            let Some(pid) = pid else { continue };
+            // A csere perce az eseményekben van (`Substitution`), nem a
+            // felállás-sorban: a `position` mező pozíció, nem percesíti a séma.
+            rows.push(LineupRow {
+                side: side.to_string(),
+                source_player_id: pid,
+                role: "sub".to_string(),
+                position: None,
+                shirt_number: None,
+            });
+        }
+    }
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await?;
+    for row in &rows {
+        sqlx::query(
+            "INSERT INTO fact.match_lineups
+             (match_id, source_id, captured_at, side, source_player_id,
+              role, position, shirt_number)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8)
+             ON CONFLICT (match_id, source_id, side, source_player_id) DO NOTHING",
+        )
+        .bind(match_id)
+        .bind(source_id)
+        .bind(captured_at)
+        .bind(&row.side)
+        .bind(&row.source_player_id)
+        .bind(&row.role)
+        .bind(&row.position)
+        .bind(row.shirt_number)
+        .execute(&mut *tx)
+        .await
+        .with_context(|| {
+            format!(
+                "match_lineups írás: {match_id} {}/{}",
+                row.side, row.source_player_id
+            )
+        })?;
+    }
+    tx.commit().await?;
+    Ok(rows.len())
+}
+
 async fn write_stats(
     pool: &PgPool,
     match_id: Uuid,
@@ -507,6 +653,14 @@ pub async fn run(
                     report.written_rows +=
                         write_team_stats(pool, match_id, source_id, Utc::now(), &rows).await?;
                 }
+                // Fázis 2: események és felállás, de CSAK a hiány pótlására.
+                // A v2-ben a research az elsődleges forrás; ahol az már írt
+                // idővonalat/felállást, ott a statsinfo nem keveredik bele
+                // (kettős gólok/kártyák keletkeznének).
+                report.written_incidents +=
+                    write_incidents_if_absent(pool, match_id, source_id, Utc::now(), &game).await?;
+                report.written_lineups +=
+                    write_lineups_if_absent(pool, match_id, source_id, Utc::now(), &game).await?;
                 // a forrás-ref rögzítése (statsinfo:<game_id> → core.match.id)
                 sqlx::query(
                     "INSERT INTO identity.source_entity_ref
