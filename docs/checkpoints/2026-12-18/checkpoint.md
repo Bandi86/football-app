@@ -991,3 +991,131 @@ Northern/USL Super League, WE League és kupák duplikátumait.
     worker_id=01a288be-57cd-74cf-aec6-885886382e41 tick_secs=60`.
 - Visszaállítás: a `*.bak-20261218-1142` visszamásolása `agent/bin/`
   alá, majd `launchctl kickstart -k gui/$UID/hu.bandi86.football.v2`.
+
+## 14. Utolsó 2 nyitott pont (2026-12-18, felhasználói kérésre)
+
+### 14.1 Serie A Women 2026-11-07 — Como duplikátum-pár eldöntése
+
+- [x] Döntés: a két sor ugyanannak a fordulónak a duplikátuma, de a két
+  Como-entitás **nem** ugyanaz a csapat. A 2026/27-es Serie A Women
+  forrásában 12 csapat van, és a `Calcio Como 1907 (W)` (research
+  `fm:1802179`) és a `Como Women` (`fm:584394`) külön csapatként szerepel
+  a tabellában és a fordulókban is (2026-11-15-én egymás ellen játszottak
+  3:0-ra; mindkettő más ellenféllel is felváltva szerepel). Ezért csak a
+  fixture-duplikátumot zártam, entitás-merge nincs.
+- [x] `footballctl dedupe pair --survivor 01a20c90-5e94-7077-8465-4fb75ee13ea5
+  --duplicate 01a25070-719b-7462-95d0-f65dc8e81052`:
+  `merge kész: 01a288c0-b72c-76ef-ae29-08a895a0e1d3 | túlélő
+  01a20c90-5e94-7077-8465-4fb75ee13ea5 | áldozat
+  01a25070-719b-7462-95d0-f65dc8e81052`. A túlélő a research
+  `fm:5977797` sor (`Calcio Como 1907 (W)–Roma (női)`, 0:4,
+  `finished`); az áldozat a v1-import `v1-2747831` sor.
+  `ops.dedupe_archive` sor: `duplicate_id=01a25070-719b-7462-95d0-f65dc8e81052`,
+  `survivor_id=01a20c90-5e94-7077-8465-4fb75ee13ea5`,
+  `merged_at=2026-12-18 11:44:20+01`, payload a visszaállításhoz.
+- [x] Ellenőrzés: a `Serie A Women` 2026-11-07-i fordulójában már csak
+  3 meccs van (`Calcio Como 1907 (W)–Roma 0:4`, `Milan (női)–Internazionale
+  (női)`, `Juventus (női)–Sassuolo (női)`); a `v1-2747831` sor eltűnt a
+  `core.match`-ből.
+- [ ] Megjegyzés / következő döntési pont (nem nyúltam hozzá): a 2026/27-es
+  Serie A Women adatban továbbra is névváltozat-duplikált entitások
+  látszanak: `Parma Calcio 1913 (W)` / `Parma Calcio W`, `S.S.D. Napoli
+  Femminile (W)` / `Napoli Women`, valamint a `Como 1907` férfi entitás
+  egy női tabella-sorban. Ezek külön szeletet érdemelnek.
+
+### 14.2 Nyolc téves same-day jelzés hosszú távú kezelése
+
+- [x] `rust/crates/domain/src/identity.rs`:
+  - új `NameKey::likely_same_prefixed`: a `likely_same` szigorúbb változata;
+    részhalmaz-egyezésnél megköveteli, hogy a rövidebb tokenlista a
+    hosszabb **előtagja** legyen (kivéve a rezervált jelölők egyenértékűségét),
+    így a `Western Kentucky`/`Kentucky`, `Rkav Volendam`/`FC Volendam`,
+    `Jong Almere City`/`Almere City` típusú külön klubok nem jelölnek;
+  - új `NameKey::same_after_lead` + rövid, konzervatív `exonym_token_pair`
+    lista (pl. `praha`/`prague`), hogy a csak közös város/állam-prefixet
+    megosztó külön klubok (Gimnasia Concepción / Gimnasia Mendoza,
+    Utah Tech / Utah State) gyenge jelzést se adjanak; a Slavia
+    Praha/Prague eset továbbra is jelölt.
+- [x] `rust/crates/storage/src/repositories/dedupe.rs`: a same-day
+  detektor `likely_same_prefixed`-et és a `shares_distinctive_lead`-nél
+  `same_after_lead`-et használ; új regressziós teszt a 2026-08..11-es
+  8 téves találatra (`same_day_pair_ignores_distinct_clubs_with_similar_place_names`).
+- [x] Ellenőrzés:
+  - `cargo test -p football-storage --lib same_day`: 4 passed / 0 failed;
+  - `cargo test -p football-domain`: 3 doc-test passed / 0 failed;
+  - `cargo test --workspace -- --test-threads=1`: **147 teszt-bináris,
+    989 passed, 0 failed** (a párhuzamos `3c4f0f8` élő pontszám változásával
+    együtt);
+  - `cargo fmt --all --check` → EXIT=0; `cargo clippy --workspace
+    --all-targets -- -D warnings` → EXIT=0;
+  - `./scripts/db-reset.sh && ./scripts/check-foundation.sh` → zöld
+    (a teszt-DB a korábbi futások után 14 üzleti sort tartalmazott, ezért
+    reset után újrafuttatva);
+  - `footballctl dedupe same-day --date 2026-08-01 --to 2026-11-30`:
+    „nincs verseny-független azonos-napos csapatpár-jelölt”;
+    `--date 2026-07-01 --to 2026-12-18`: szintén nincs;
+  - `footballctl integrity --from 2026-07-01 --to 2026-12-18`:
+    **verdict OK**, azonos csapatpár azonos napon **0** (korábban 8),
+    azonos pillanatban 0, kickoff/fixture 0, cross-source 0, függő
+    review 0.
+
+### 14.3 131 történelmi WWC CONCACAF férfi sor rendezése
+
+- [x] `scripts/archive/2026-12/corrections-2026-12-18-wwc-concacaf-history-gender.sql`
+  (policy `wwc-concacaf-history-gender-relink-2026-12-18`):
+  dry-run `bad_team_count=27`, `existing_female=23`, `new_female_teams=4`;
+  apply: 4 új `core.entity` + `core.team` (`Antigua and Barbuda (női)`,
+  `Bahamas (női)`, `British Virgin Islands (női)`, `Guadeloupe (női)`),
+  4 `team_entity_create` audit, `target=131` meccs, `UPDATE 131`,
+  131 `match_team_relink` audit (`old_row` másolattal), POST-CHECK:
+  `Women's World Cup Qualification CONCACAF` férfi entitású sor maradt = **0**.
+- [x] Ellenőrzés: a verseny 1991–2022 közötti **131/131** meccsénél
+  mindkét csapat `female`; a 4 új entitás országa és női ágazata helyes
+  (`female/senior/women`, AG/BS/VG/GP); a férfi nemzeti entitások és
+  meccseik nem lettek módosítva (csak a 131 meccs relinkje és a 4 új
+  női entitás jött létre).
+- [x] Visszaállítás:
+  `scripts/archive/2026-12/rollback-2026-12-18-wwc-concacaf-history-gender.sql`
+  (old_row visszaállítás + a 4 új entitás törlése); futtatás után
+  `reverify` + `integrity`.
+- [x] A napi `reverify --from 2026-07-01 --to 2026-12-18`:
+  **51 080 meccs kész, 0 hiba** (provisional 28 171, verified 22 298,
+  withheld 426); az 1991–2022-es szezonokra nem futott teljes
+  újraellenőrzés (csak a célzott SQL-ellenőrzés).
+
+### 14.4 Kliens/UI ellenőrzés
+
+- [x] `./scripts/check-swift.sh` (FootballAppCore): **226 teszt, 0 bukás**.
+- [x] `xcodebuild test -only-testing:FootballAppTests`: **160 teszt,
+  0 bukás, TEST SUCCEEDED**.
+- [x] Valódi macOS viselkedésellenőrzés a DerivedData app binárison,
+  AX-lekérdezéssel (külön PID, a futó felhasználói app / daemon érintése
+  nélkül):
+  - élő daemon (`127.0.0.1:49372`) + valódi `runtime.json` másolat:
+    289 AX-elem, `136 mérkőzés`, `1 élő`, Bundesliga szekció,
+    `Bayern Munich – Werder Bremen` kártya, hibaállapot nélkül;
+  - `loaded-day.json` fixture: 3 meccs, NB I (2) / Premier League (1)
+    szekció, dashboard KPI-k és kártya;
+  - `empty-day.json` fixture: új üres állapot
+    (`Nincs meccs ezen a napon. Próbálj másik napot, vagy frissítsd az
+    adatot.`, `empty.state.matchesForDay`).
+- [ ] **Nyitott / elavult tesztek:** a teljes XCUITest-futtatás
+  (`run-ui-tests.sh`) az ismert automatizálási környezetben most elindult,
+  de a megfigyelt részben **7 passed / 9 failed** volt, majd 420 s-nél
+  megszakadt. A bukások a dashboard-átalakítás utáni elavult UI-teszt
+  elvárásokból jönnek (a kártyák a dashboard alá kerültek, az üres állapot
+  szövege megváltozott), nem a mai adat-/detektor-változásból. A UI
+  tesztek frissítése nyitott következő szelet; a teljes suite nem futott
+  végig. Vizuális képernyőkép nem készült, csak AX-lekérdezés.
+
+### 14.5 Változott fájlok és visszaállítás
+
+- Rust: `rust/crates/domain/src/identity.rs`,
+  `rust/crates/storage/src/repositories/dedupe.rs`.
+- SQL: `scripts/archive/2026-12/corrections-2026-12-18-wwc-concacaf-history-gender.sql`,
+  `scripts/archive/2026-12/rollback-2026-12-18-wwc-concacaf-history-gender.sql`.
+- DB: Como fixture-merge (archívumból visszaállítható), WWC relink
+  (rollback script).
+- Nem történt commit/push ebben a szeletben; a `main` a párhuzamos
+  `3c4f0f8` committal 1-gyel előrébb van az origin/main-nél, a fenti
+  változások a munkakönyvtárban várnak.

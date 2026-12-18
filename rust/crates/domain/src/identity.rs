@@ -977,6 +977,29 @@ fn expand_abbreviation(token: &str) -> &str {
     }
 }
 
+/// Ismert városnév-exonymák a same-day detektor gyenge jelzéséhez: csak
+/// ezeknél tekintjük a vezető token utáni eltérést fordításnak. A lista
+/// szándékosan rövid és konzervatív (nem általános fuzzy egyezés).
+fn exonym_token_pair(a: &str, b: &str) -> bool {
+    const PAIRS: [(&str, &str); 12] = [
+        ("praha", "prague"),
+        ("munich", "munchen"),
+        ("vienna", "wien"),
+        ("rome", "roma"),
+        ("lisbon", "lisboa"),
+        ("copenhagen", "kobenhavn"),
+        ("warsaw", "warszawa"),
+        ("brussels", "bruxelles"),
+        ("moscow", "moskva"),
+        ("belgrade", "beograd"),
+        ("bucharest", "bucuresti"),
+        ("athens", "athina"),
+    ];
+    PAIRS
+        .iter()
+        .any(|(x, y)| (a == *x && b == *y) || (a == *y && b == *x))
+}
+
 fn token_equal(a: &str, b: &str) -> bool {
     let (a, b) = (expand_abbreviation(a), expand_abbreviation(b));
     if a == b {
@@ -1254,6 +1277,63 @@ impl NameKey {
         // „TNS" ↔ „The New Saints" mintájú monogram.
         (ta.len() == 1 && ta[0].len() >= 3 && other.initials == ta[0])
             || (tb.len() == 1 && tb[0].len() >= 3 && self.initials == tb[0])
+    }
+
+    /// A same-day review detektor szigorúbb név-egyezése: a `likely_same`-nel
+    /// azonos, kivéve hogy a részhalmaz-egyezésnél a rövidebb tokenlista a
+    /// hosszabb **előtagja** kell legyen, nem elég tetszőleges részhalmaz.
+    /// Így a „Western Kentucky” / „Kentucky”, „Rkav Volendam” / „FC Volendam”,
+    /// „Jong Almere City” / „Almere City” típusú, külön klubot jelölő
+    /// vezető/kilógó tokenek nem okoznak téves same-day találatot.
+    pub fn likely_same_prefixed(&self, other: &Self) -> bool {
+        if self.fold == other.fold {
+            return true;
+        }
+        let (ta, tb) = (&self.tokens, &other.tokens);
+        if ta.is_empty() || tb.is_empty() {
+            return false;
+        }
+        if ta.len() == tb.len() && ta.iter().zip(tb.iter()).all(|(x, y)| token_equal(x, y)) {
+            return true;
+        }
+        if reserve_markers_equivalent(ta, tb) {
+            return true;
+        }
+        let (short, long) = if ta.len() <= tb.len() {
+            (ta, tb)
+        } else {
+            (tb, ta)
+        };
+        if !short.is_empty()
+            && short.len() < long.len()
+            && short
+                .iter()
+                .zip(long.iter())
+                .all(|(x, y)| token_equal(x, y))
+        {
+            let extra = &long[short.len()..];
+            if !extra.iter().any(|token| is_identity_marker(token)) {
+                return true;
+            }
+        }
+        // „TNS" ↔ „The New Saints" mintájú monogram.
+        (ta.len() == 1 && ta[0].len() >= 3 && other.initials == ta[0])
+            || (tb.len() == 1 && tb[0].len() >= 3 && self.initials == tb[0])
+    }
+
+    /// A `shares_distinctive_lead` kiegészítője: a vezető token egyezésén
+    /// túl a többi token is kompatibilis (token_equal vagy ismert exonym
+    /// pár, pl. Praha/Prague). A csak azonos város/állam-prefixet megosztó,
+    /// de más klubot jelölő nevek (Gimnasia Concepción / Gimnasia Mendoza,
+    /// Utah Tech / Utah State) így nem adnak gyenge találatot sem.
+    pub fn same_after_lead(&self, other: &Self) -> bool {
+        if self.tokens.len() != other.tokens.len() || self.tokens.is_empty() {
+            return false;
+        }
+        self.tokens
+            .iter()
+            .zip(other.tokens.iter())
+            .all(|(x, y)| x == y || token_equal(x, y) || exonym_token_pair(x, y))
     }
 
     /// Blokkoló kulcsok a névpár-jelöltek előszűréséhez (S328).

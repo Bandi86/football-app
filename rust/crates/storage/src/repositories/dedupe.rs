@@ -483,8 +483,8 @@ fn same_day_pair_confidence_keys(
         } else {
             (keys_b.0, keys_b.1)
         };
-        let home_same = keys_a.0.likely_same(b_home);
-        let away_same = keys_a.1.likely_same(b_away);
+        let home_same = keys_a.0.likely_same_prefixed(b_home);
+        let away_same = keys_a.1.likely_same_prefixed(b_away);
         let found = if home_same && away_same {
             Some(PairConfidence::Strong)
         } else if (home_same && shares_distinctive_lead(keys_a.1, b_away))
@@ -560,7 +560,9 @@ fn shares_distinctive_lead(a: &NameKey, b: &NameKey) -> bool {
         return false;
     }
     match (a.lead(), b.lead()) {
-        (Some(x), Some(y)) => x == y && x.len() >= 4 && !GENERIC.contains(&x),
+        (Some(x), Some(y)) => {
+            x == y && x.len() >= 4 && !GENERIC.contains(&x) && a.same_after_lead(b)
+        }
         _ => false,
     }
 }
@@ -2991,6 +2993,91 @@ mod tests {
             same_day_pair_confidence(&bayern, &flipped),
             Some(PairConfidence::Weak)
         );
+    }
+
+    /// A detektor ne jelölje a külön klubokat csak azért, mert közös
+    /// város/állam-prefixet vagy egy kilógó szót (Western/Jong/Rkav) osztanak.
+    /// A 2026-08..11-es futás 8 téves same-day jelzése regresszióként.
+    #[test]
+    fn same_day_pair_ignores_distinct_clubs_with_similar_place_names() {
+        fn mk(
+            id: u128,
+            comp: u128,
+            home: &str,
+            away: &str,
+            hid: u128,
+            aid: u128,
+        ) -> DuplicateMatchRow {
+            let mut r = row(id);
+            r.competition_id = Uuid::from_u128(comp);
+            r.home_team_id = Uuid::from_u128(hid);
+            r.away_team_id = Uuid::from_u128(aid);
+            r.home_name = home.to_string();
+            r.away_name = away.to_string();
+            r.home_gender = "male".to_string();
+            r.away_gender = "male".to_string();
+            r.home_age_group = "senior".to_string();
+            r.away_age_group = "senior".to_string();
+            r.home_branch = "senior".to_string();
+            r.away_branch = "senior".to_string();
+            r.kickoff_at = at(8, 20);
+            r
+        }
+        let cases: [(&str, &str, &str, &str); 8] = [
+            (
+                "Florida",
+                "Florida State",
+                "Florida International",
+                "North Florida",
+            ),
+            (
+                "Gimnasia Concepción",
+                "Independiente Chivilcoy",
+                "Independiente",
+                "Gimnasia Mendoza",
+            ),
+            ("Utah Tech", "Colorado State", "Colorado", "Utah State"),
+            (
+                "Chiangmai FC",
+                "Nakhon Mae Sot United",
+                "Nakhon Ratchasima FC",
+                "Chiangmai United",
+            ),
+            (
+                "Western Kentucky",
+                "Southeast Missouri State",
+                "Missouri",
+                "Kentucky",
+            ),
+            (
+                "Rkav Volendam",
+                "Jong Almere City FC",
+                "Almere City FC",
+                "FC Volendam",
+            ),
+            (
+                "Wellington Olympic",
+                "Auckland United FC",
+                "Auckland FC",
+                "Wellington Phoenix",
+            ),
+            (
+                "Botev Vratsa",
+                "CSKA 1948 Sofia",
+                "Botev Plovdiv",
+                "CSKA Sofia",
+            ),
+        ];
+        for (i, (h1, a1, h2, a2)) in cases.iter().enumerate() {
+            let base = (i as u128 + 1) * 100;
+            let a = mk(base + 1, 100, h1, a1, base + 11, base + 12);
+            let b = mk(base + 2, 200, h2, a2, base + 21, base + 22);
+            assert_eq!(
+                same_day_pair_confidence(&a, &b),
+                None,
+                "téves same-day találat: {h1}–{a1} vs {h2}–{a2}"
+            );
+        }
     }
 
     /// A detektor nem jelöl: más nap, más korosztály, vagy semmi név-kapcsolat.
