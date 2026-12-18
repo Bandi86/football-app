@@ -1119,3 +1119,133 @@ Northern/USL Super League, WE League és kupák duplikátumait.
 - Nem történt commit/push ebben a szeletben; a `main` a párhuzamos
   `3c4f0f8` committal 1-gyel előrébb van az origin/main-nél, a fenti
   változások a munkakönyvtárban várnak.
+
+## 15. Hárompontos szelet (2026-12-18, felhasználói jóváhagyással)
+
+### 15.1 Az előző szelet commit/push
+
+- [x] `8e8fd90 fix(identity,storage,data): same-day szigoritas, WWC CONCACAF
+  relink, Como duplikatum (2026-12-18)` létrehozva és pusholva
+  (`origin/main`, `f42ba3a..8e8fd90`); a push a helyi `3c4f0f8` commitot is
+  felvitte. A szelet 5 fájlt tartalmazott (identity/dedupe + 2 SQL +
+  checkpoint).
+
+### 15.2 Serie A Women 2026/27 — Parma/Napoli névvariáns-merge + férfi Como tabella-sor
+
+- [x] Parma: `identity merge-team --from 01a1fd96-15cf-71f5-8886-1c690b81cf27
+  --to 01a1fa06-1557-71ba-a112-a5706de0dc5a --via-alias ... --apply`
+  (`Parma Calcio W ← Parma Calcio 1913 (W)`): **7 meccs, 1 alias, 1 ref,
+  1 tabella-sor eldobva (a frissebb 2026-11-21-i maradt), 135 játékos-spell
+  átmozgatva, 0 eldobva, 0 merge utáni duplikált meccs**. Archív:
+  `ops.entity_merge_archive` `01a288e5-4997-722a-9eb0-bfc39ae8497c`.
+- [x] Napoli: `identity merge-team --from 01a1fd96-162f-7170-86d0-ca69e7744f78
+  --to 01a2506e-6ace-7624-8688-dba5fde0fc75 --via-alias ... --apply`
+  (`Napoli Women ← S.S.D. Napoli Femminile (W)`): **6 meccs, 1 alias, 1 ref,
+  1 tabella-sor eldobva (a frissebb 2026-11-21-i maradt), 133 játékos-spell
+  átmozgatva, 0 eldobva, 0 merge utáni duplikált meccs**. Archív:
+  `01a288e5-4ac5-734c-bacd-33df1f827116`.
+- [x] A két áldozat entitásnak nem maradt `core.team` sora, aliasa, refje
+  vagy játékos-spellje; a túlélőknél a forrás-nevek reviewed aliasként
+  szerepelnek (Parma Calcio 1913 (W), S.S.D. Napoli Femminile (W)).
+- [x] `corrections-2026-12-18-serie-a-women-standings-fix.sql` (policy
+  `serie-a-women-standings-fix-2026-12-18`): a 2026-11-15-i férfi
+  `Como 1907` tabella-sor (`position=5`, `captured_at=2026-11-15 15:00+01`)
+  törlése audit `old_row`-nal; a helyes női `Calcio Como 1907 (W)` sor
+  (2026-11-22 15:00, 5. hely) érintetlen. Dry-run `PRE-CHECK: torlendo
+  ferfi sor = 1, helyes noi sor = 1` → apply `DELETE 1` + audit
+  `standing_team_cleanup`, `POST-CHECK: ferfi Como 1907 sor a noi Serie A
+  tabellaban = 0`. Rollback:
+  `rollback-2026-12-18-serie-a-women-standings-fix.sql`.
+- [x] A Serie A Women 2026/27 tabella végállapota: **12 sor, 12 csapat,
+  12 különböző helyezés (1..12), 0 nem női csapat**; a két Como-entitás
+  továbbra is külön csapat (`Calcio Como 1907 (W)` 5., `Como Women` 8.).
+  A férfi Como 1907 entitás és meccsei érintetlenek.
+- [x] Ellenőrzés: `dedupe fixtures --from 2026-08-01 --to 2026-12-31
+  --competition "Serie A Women"` → `fixture-csoportok: 0, biztonságos pár: 0,
+  kockázatos: 0`; `dedupe same-day 2026-09-01..2026-12-18` → nincs jelölt;
+  `reverify 2026-07-01..2026-12-18` → **51 080 meccs, 0 hiba**
+  (provisional 28 171, verified 22 298, withheld 426);
+  `integrity 2026-07-01..2026-12-18` → **verdict OK**, minden duplikátum-
+  ellenőrzés 0 (same-pair same-instant 0, same-day 0, kickoff/fixture 0,
+  cross-source 0), árva provenance 0, aktív ref összevont entitásra 0,
+  függő review 0, failed job 0, nyitott breaker 0.
+- [ ] Visszaállítás: a két merge az `ops.entity_merge_archive` payloadból
+  (entitás, team, aliasok, refek, match_ids, standing, spells) állítható
+  vissza; a törölt standing sor a rollback SQL-lel; utána `reverify` +
+  `integrity`. A rollback SQL visszajátszással nem lett tesztelve.
+
+### 15.3 Kliens/UI — valódi layout-bugok és elavult XCUITestek
+
+- [x] **Gyökér-ok 1 (dashboard elnyeli a listát):** a 6 widgetes dashboard
+  fix 2×3-as rácsban 172 pt magas kártyákkal ~400 pt-ot foglalt; a 1400×680-as
+  alapablakban az AX-mérés szerint a `match.list.scroll` csak **32 pt** magas
+  volt (`frame=0,679 1400x32`), ezért a kártyák nem voltak kattinthatók, és
+  a 30 s-os UI-teszt várakozások elbuktak. Javítás:
+  `ReformHomeDashboard` `compactHeight` módban (HomeView `height < 860`)
+  egy vízszintesen görgethető widget-sort (`dashboard.widgets.scroll`,
+  egyenként 300 pt széles kártyák) rajzol. Mérés utána: `match.list.scroll`
+  **214 pt** (`0,497 1400x214`), élő daemonnal **215 pt** (`0,496 1400x215`,
+  148 meccs).
+- [x] **Gyökér-ok 2 (Üzemeltetés tartalma gyakorlatilag láthatatlan):** az
+  `OperationsView` fix fejléc-verdict-todo-metrika-fülsáv blokkja után a
+  belső `ScrollView` csak ~109 pt magas maradt; a kereső/chip sor a 680 pt-os
+  ablakban a `y=747`-nél volt (nem kattintható). Javítás: a betöltött tartalom
+  egyetlen külső vertikális `ScrollView`-ban (`ops.scroll`, mért magasság
+  **485 pt**) görög; a felső oldal-header fix marad.
+- [x] **Gyökér-ok 3 (SwiftUI identifier-propagáció):** a külső konténerre tett
+  `.accessibilityIdentifier` felülírta a gyermekek azonosítóit:
+  `ops.system.*` (daemon/worker/database/gates/withheld/nextRun) mind
+  `ops.system`, a `ops.quality.withheld.*` mind `ops.quality` lett; a
+  `home.route.team` / `home.route.competition` wrapper pedig a beágyazott
+  TeamSheet/CompetitionSheet kontrolljait takarta el. Javítás: az
+  `ops.system` / `ops.quality` azonosító a panel fejléc-szövegére került, a
+  route wrapper azonosítók törölve; a gyermek-azonosítók ismét elérhetők
+  (kézi AX-probe igazolta: `ops.system.daemon`, `ops.system.worker`,
+  `ops.system.database`, `ops.system.gates`, `ops.system.withheld.*`,
+  `ops.system.nextRun.0`, `ops.quality.withheld.*`).
+- [x] **Elavult tesztek frissítése:** (a) a scheduled `date_only` 1111 kártya
+  S317 óta szándékosan nem jelenik meg a napi listában → a teszt ezt
+  ellenőrzi, a látható kártyák 4444/2222; (b) az üres állapot új kombinált
+  AX-eleme és szövege (`empty.state.matchesForDay`); (c) a látható sorrend
+  PL → NB I, a kártyák a dashboard alatt görgetéssel érhetők el
+  (`revealMatchCard` segéd, `match.list.scroll` azonosító); (d) a
+  meccsrészletező teljes ablakos útvonal-stackje miatt nincs beágyazott
+  `match.detail.<uuid>` prefix és nincs modális team/competition sheet:
+  `home.route.back`, `home.route.title`, `team.logo.upload` /
+  `competition.logo.upload`; a H2H/következő linkek a H2H fül
+  megnyitásával érhetők el; az intro kártya azonosítója
+  `match.detail.block.intro.card`, az odds/stats blokk a saját fülén;
+  (e) az AXStaticText szövege gyakran `value`-ban van: `elementText`
+  segéd; (f) `scripts/run-ui-tests.sh`: a duplikált `PORT_CLOCK` szerver
+  indítás törölve (felesleges `Address already in use` traceback);
+  `revealInScroll` segéd az Üzemeltetés görgetéséhez.
+- [x] **Futtatott ellenőrzések:**
+  - `./scripts/run-ui-tests.sh` (teljes suite, 51 teszt): első teljes futás
+    38 passed / 13 failed (a fenti gyökér-okok), javítások után **51 passed /
+    0 failed, TEST SUCCEEDED, EXIT=0** (537,967 s);
+  - `xcodebuild test -only-testing:FootballAppTests`: **160 passed / 0
+    failed, TEST SUCCEEDED**;
+  - `./scripts/check-swift.sh`: **226 teszt / 36 suite passed**;
+  - kézi AX-ellenőrzés: Home fixture 214 pt listamagasság, Üzemeltetés
+    485 pt `ops.scroll`, élő daemon 148 meccs / 2 látható kártya; a
+    rendszer/adatminőség gyermek-azonosítók és a forrás-egészség sorok
+    (value) helyesek.
+- [ ] **Nem ellenőrzött:** a magas ablak (>860 pt) rácsos dashboard-ág
+  külön UI-teszttel nem lett lefedve (a kompakt ág 680 pt-on tesztelt); a
+  telepített `~/Applications/FootballApp.app` nem lett frissítve (a
+  DerivedData buildet teszteltük, a futó felhasználói példány a régi
+  binárist futtatja); képernyőkép nem készült, csak AX-mérés.
+- [ ] **Rust:** ebben a szeletben nem változott Rust-kód (a párhuzamos
+  `5d57836` / `cc32922` commitok külön munkák); a korábbi teljes Rust kapu
+  eredménye (989 passed / 0 failed, fmt/clippy zöld) érvényes a mi
+  szeletünkre is, de a párhuzamos commitokra külön nem lett újrafuttatva.
+
+### 15.4 Változott fájlok
+
+- App: `apps/FootballApp/HomeView.swift`, `MatchDetailContent.swift`,
+  `MatchListView.swift`, `OperationsView.swift`, `ReformHomeDashboard.swift`.
+- Teszt/harness: `apps/FootballAppUITests/FootballAppUITests.swift`,
+  `scripts/run-ui-tests.sh`.
+- SQL: `scripts/archive/2026-12/corrections-2026-12-18-serie-a-women-standings-fix.sql`,
+  `scripts/archive/2026-12/rollback-2026-12-18-serie-a-women-standings-fix.sql`.
+- DB: Parma/Napoli entitás-merge + 1 férfi Como standing sor törlése.

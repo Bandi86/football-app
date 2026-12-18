@@ -158,19 +158,22 @@ struct OperationsView: View {
             ErrorStateView(message: error.userMessage, retry: { Task { await model.load() } })
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         case .loaded(let status):
-            VStack(alignment: .leading, spacing: 12) {
-                if let refreshError = model.statusRefreshError {
-                    staleStrip(
-                        "Az állapot",
-                        error: refreshError,
-                        identifier: "ops.stale.status"
-                    ) { Task { await model.load() } }
-                }
-                verdictHero(status)
-                todoCards(status)
-                metricStrip(status, compact: compact)
-                tabBar
-                ScrollView {
+            // Egyetlen vertikális scroll: a verdict/todo/metrika/fül-sáv és a
+            // fül tartalma együtt görög. Korábban a fix fejléc után a belső
+            // ScrollView csak ~109 pt magas maradt 680 pt-os ablakban.
+            ScrollView {
+                VStack(alignment: .leading, spacing: 12) {
+                    if let refreshError = model.statusRefreshError {
+                        staleStrip(
+                            "Az állapot",
+                            error: refreshError,
+                            identifier: "ops.stale.status"
+                        ) { Task { await model.load() } }
+                    }
+                    verdictHero(status)
+                    todoCards(status)
+                    metricStrip(status, compact: compact)
+                    tabBar
                     VStack(alignment: .leading, spacing: 14) {
                         summaryBanner
                         tabContent(status)
@@ -178,9 +181,10 @@ struct OperationsView: View {
                     .frame(maxWidth: .infinity, alignment: .leading)
                     .padding(.bottom, 20)
                 }
+                .padding(.horizontal, compact ? 20 : 48)
+                .padding(.top, compact ? 12 : 14)
             }
-            .padding(.horizontal, compact ? 20 : 48)
-            .padding(.top, compact ? 12 : 14)
+            .accessibilityIdentifier("ops.scroll")
             .animation(reduceMotion ? nil : .easeInOut(duration: 0.2), value: model.isStatusStale)
         }
     }
@@ -570,6 +574,7 @@ struct OperationsView: View {
                     .font(.appLabel())
                     .tracking(1.4)
                     .foregroundStyle(AppTheme.secondaryText)
+                    .accessibilityIdentifier("ops.system")
                 Spacer()
                 if case .loaded(let system) = model.systemState {
                     Text("pillanatkép: \(OpsFormatting.timestamp(system.asOf))")
@@ -618,7 +623,6 @@ struct OperationsView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(AppTheme.hairline)
         )
-        .accessibilityIdentifier("ops.system")
     }
 
     private func systemStatusFallback(_ status: OpsStatus) -> some View {
@@ -1662,6 +1666,7 @@ struct OperationsView: View {
                     .font(.appLabel())
                     .tracking(1.4)
                     .foregroundStyle(AppTheme.secondaryText)
+                    .accessibilityIdentifier("ops.quality")
                 Spacer()
                 Text("\(verdict.title) · számolva: \(computed)")
                     .font(.appLabel())
@@ -1733,7 +1738,6 @@ struct OperationsView: View {
             RoundedRectangle(cornerRadius: 16, style: .continuous)
                 .strokeBorder(AppTheme.hairline)
         )
-        .accessibilityIdentifier("ops.quality")
     }
 
     private func dataGapRow(_ title: String, _ value: Int?) -> some View {

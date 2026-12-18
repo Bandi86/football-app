@@ -12,6 +12,11 @@ struct ReformHomeDashboard: View {
     let onSelectMatch: (UUID) -> Void
     @Binding var valueOnly: Bool
     @Binding var compactMode: Bool
+    /// Alacsony ablakban (pl. a 680 pt-os alapméretben) a 2×3-as rács
+    /// 400 pt-ja majdnem teljesen elnyelné a meccslistát (32 pt maradt).
+    /// Ilyenkor egy vízszintesen görgethető sorba rendezzük a widgeteket,
+    /// hogy a lista legalább ~200 pt magas maradjon.
+    var compactHeight: Bool = false
 
     private var valueSignals: [DayValueMatchSignal] {
         DayValueSignalBuilder.topSignals(matches: matches, summaries: summaries, limit: 3)
@@ -59,22 +64,37 @@ struct ReformHomeDashboard: View {
         }
     }
 
+    @ViewBuilder
     private var widgetGrid: some View {
-        LazyVGrid(
-            columns: [
-                GridItem(.flexible(), spacing: 10),
-                GridItem(.flexible(), spacing: 10),
-                GridItem(.flexible(), spacing: 10),
-            ],
-            alignment: .leading,
-            spacing: 10
-        ) {
-            liveAndNextWidget
-            valueWidget
-            coverageWidget
-            marketDepthWidget
-            eloWidget
-            competitionsWidget
+        if compactHeight {
+            ScrollView(.horizontal, showsIndicators: true) {
+                HStack(alignment: .top, spacing: 10) {
+                    liveAndNextWidget.frame(width: 300)
+                    valueWidget.frame(width: 300)
+                    coverageWidget.frame(width: 300)
+                    marketDepthWidget.frame(width: 300)
+                    eloWidget.frame(width: 300)
+                    competitionsWidget.frame(width: 300)
+                }
+            }
+            .accessibilityIdentifier("dashboard.widgets.scroll")
+        } else {
+            LazyVGrid(
+                columns: [
+                    GridItem(.flexible(), spacing: 10),
+                    GridItem(.flexible(), spacing: 10),
+                    GridItem(.flexible(), spacing: 10),
+                ],
+                alignment: .leading,
+                spacing: 10
+            ) {
+                liveAndNextWidget
+                valueWidget
+                coverageWidget
+                marketDepthWidget
+                eloWidget
+                competitionsWidget
+            }
         }
     }
 

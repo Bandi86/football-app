@@ -131,7 +131,8 @@ struct HomeView: View {
                     case .teams:
                         TeamsView()
                     case .day:
-                        dayContent(model: model, width: geometry.size.width)
+                        dayContent(model: model, width: geometry.size.width,
+                                   height: geometry.size.height)
                     case .kittiBot:
                         KittiBotView()
                     case .model:
@@ -343,7 +344,7 @@ struct HomeView: View {
     }
 
     @ViewBuilder
-    private func dayContent(model: DayModel, width: CGFloat) -> some View {
+    private func dayContent(model: DayModel, width: CGFloat, height: CGFloat) -> some View {
         @Bindable var model = model
         VStack(spacing: 0) {
             HomeHeader(
@@ -373,7 +374,8 @@ struct HomeView: View {
                     onSelectCompetition: { id, name in routeStack.append(.competition(id, name)) },
                     onSelectMatch: { id in routeStack = [.match(id)] },
                     valueOnly: $valueOnly,
-                    compactMode: $compactList
+                    compactMode: $compactList,
+                    compactHeight: height < 860
                 )
             }
 
@@ -485,7 +487,6 @@ struct HomeView: View {
                     onOpenMatch: { id in routeStack.append(.match(id)) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("home.route.team")
             case .competition(let id, let name):
                 CompetitionSheet(
                     competitionId: id,
@@ -496,7 +497,6 @@ struct HomeView: View {
                     onOpenTeam: { id, name in routeStack.append(.team(id, name)) }
                 )
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
-                .accessibilityIdentifier("home.route.competition")
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)

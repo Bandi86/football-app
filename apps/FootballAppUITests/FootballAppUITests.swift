@@ -22,31 +22,20 @@ final class FootballAppUITests: XCTestCase {
     func testLoadedDaySpeaksTeamsStatusScoreAndPublishState() throws {
         let app = try launch(port: Self.loadedPort)
 
-        let scheduled = element("match.card.11111111-1111-1111-1111-111111111111", in: app)
-        XCTAssertTrue(scheduled.waitForExistence(timeout: 30), "a nap nem töltődött be")
-
-        XCTAssertTrue(scheduled.label.contains("Ferencváros – Újpest"), scheduled.label)
-        XCTAssertTrue(scheduled.label.contains("Ütemezett"), scheduled.label)
-        XCTAssertTrue(scheduled.label.contains("eredmény még nincs"), scheduled.label)
-        XCTAssertTrue(scheduled.label.contains("Ideiglenes publikáció"), scheduled.label)
-        // A `date_only` kezdésnél nincs hamis idő, hanem figyelmeztetés + forduló.
-        XCTAssertTrue(scheduled.label.contains("időpont egyeztetés alatt"), scheduled.label)
-        XCTAssertTrue(scheduled.label.contains("17. forduló"), scheduled.label)
+        // A dashboard miatt a lista tetején a Premier League szekció látszik;
+        // az NB I kártyák lejjebb, görgetés után jelennek meg a LazyVStackben.
+        let list = app.scrollViews["match.list.scroll"].firstMatch
+        XCTAssertTrue(list.waitForExistence(timeout: 30), "a napi lista nem töltődött be")
+        XCTAssertGreaterThanOrEqual(list.frame.height, 140,
+                                    "a dashboard nem hagy elég helyet a meccslistának: \(list.frame.height) pt")
+        XCTAssertTrue(element("dashboard.widgets.scroll", in: app).exists,
+                      "alacsony ablakban a dashboard widgetjei vízszintes sorban jelennek meg")
+        let exactCard = element("match.card.44444444-4444-4444-4444-444444444444", in: app)
+        XCTAssertTrue(exactCard.waitForExistence(timeout: 30), "a nap nem töltődött be")
 
         // S231: a pontos (exact) kezdési idő benne van a kártya AX-címkéjében,
         // nem csak a dátum — a date_only sor placeholder-szöveget mutat.
-        let exactCard = element("match.card.44444444-4444-4444-4444-444444444444", in: app)
-        XCTAssertTrue(exactCard.waitForExistence(timeout: 10), "az exact meccs kártyája hiányzik")
         XCTAssertTrue(exactCard.label.contains("20:00"), exactCard.label)
-
-        let finished = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(finished.waitForExistence(timeout: 10), "a lezárt meccs kártyája hiányzik")
-        XCTAssertTrue(finished.label.contains("Debrecen – Paks"), finished.label)
-        XCTAssertTrue(finished.label.contains("Lezárt"), finished.label)
-        XCTAssertTrue(finished.label.contains("2 – 1"), finished.label)
-
-        XCTAssertTrue(finished.label.contains("Ellenőrzött publikáció"), finished.label)
-        XCTAssertTrue(finished.label.contains("Döntő"), finished.label)
 
         // A forduló a szekciófejlécben jelenik meg, egyszer: a Premier League
         // egyetlen fordulós szekciójában „12. forduló", a vegyes fordulójú
@@ -56,11 +45,6 @@ final class FootballAppUITests: XCTestCase {
         // A SwiftUI Text saját AX-elem a szöveget a value attribútumban hordozza.
         XCTAssertTrue(textElement(valueContains: "12. forduló", in: app).exists,
                       "a Premier League 12. fordulós jelzése hiányzik")
-
-        let nbOne = element("league.section.HU|nb i", in: app)
-        XCTAssertTrue(nbOne.waitForExistence(timeout: 10), "az NB I szekciófejléc hiányzik")
-        let nbOneText = nbOne.value as? String ?? ""
-        XCTAssertFalse(nbOneText.contains("forduló"), nbOneText)
 
         XCTAssertTrue(element("home.stat.matches", in: app).waitForExistence(timeout: 10),
                       "a nap mérkőzésszáma hiányzik a fejlécből")
@@ -92,6 +76,24 @@ final class FootballAppUITests: XCTestCase {
                        "a Visszatartva üzemeltetési szűrő nem a főoldalon van")
         XCTAssertFalse(element("day.gaps", in: app).exists,
                         "a hiány-szűrők ne ismétlődjenek meg második sorban")
+
+        // A dátum nélküli, még nem játszott `date_only` sor (1111) a napi
+        // listában nem jelenhet meg hamis időponttal (S317).
+        XCTAssertFalse(element("match.card.11111111-1111-1111-1111-111111111111", in: app).exists,
+                       "a scheduled date_only placeholder látható a napi listában")
+
+        let finished = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(finished.exists, "a lezárt meccs kártyája hiányzik")
+        XCTAssertTrue(finished.label.contains("Debrecen – Paks"), finished.label)
+        XCTAssertTrue(finished.label.contains("Lezárt"), finished.label)
+        XCTAssertTrue(finished.label.contains("2 – 1"), finished.label)
+        XCTAssertTrue(finished.label.contains("Ellenőrzött publikáció"), finished.label)
+        XCTAssertTrue(finished.label.contains("Döntő"), finished.label)
+
+        let nbOne = element("league.section.HU|nb i", in: app)
+        XCTAssertTrue(nbOne.waitForExistence(timeout: 10), "az NB I szekciófejléc hiányzik")
+        let nbOneText = nbOne.value as? String ?? ""
+        XCTAssertFalse(nbOneText.contains("forduló"), nbOneText)
     }
 
     /// A forrás által még nem jelzett meccseknél a kártya becsült órát mutat
@@ -99,20 +101,20 @@ final class FootballAppUITests: XCTestCase {
     func testEstimatedClockReplacesKickoffAndSpeaksLiveHalftimeAndQuality() throws {
         let app = try launch(port: Self.clockPort)
 
-        let live = element("match.card.EEEEEEEE-EEEE-EEEE-EEEE-EEEEEEEEEEEE", in: app)
-        XCTAssertTrue(live.waitForExistence(timeout: 30), "a becsült órás nap nem töltődött be")
+        let live = revealMatchCard("EEEEEEEE-EEEE-EEEE-EEEE-EEEEEEEEEEEE", in: app)
+        XCTAssertTrue(live.exists, "a becsült órás nap nem töltődött be")
         XCTAssertNotNil(live.label.range(of: #"becsült \d{1,2}\. perc"#, options: .regularExpression), live.label)
         XCTAssertTrue(live.label.contains("Élő"), live.label)
         XCTAssertNil(live.label.range(of: #"\d{2}:\d{2}"#, options: .regularExpression), live.label)
         XCTAssertTrue(live.label.contains("Ellenőrzött publikáció"), live.label)
 
-        let halftime = element("match.card.FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", in: app)
-        XCTAssertTrue(halftime.waitForExistence(timeout: 10), "a félidős kártya hiányzik")
+        let halftime = revealMatchCard("FFFFFFFF-FFFF-FFFF-FFFF-FFFFFFFFFFFF", in: app)
+        XCTAssertTrue(halftime.exists, "a félidős kártya hiányzik")
         XCTAssertTrue(halftime.label.contains("becsült félidő"), halftime.label)
         XCTAssertTrue(halftime.label.contains("Félidő"), halftime.label)
 
-        let upcoming = element("match.card.99999999-9999-9999-9999-999999999999", in: app)
-        XCTAssertTrue(upcoming.waitForExistence(timeout: 10), "a jövőbeli kártya hiányzik")
+        let upcoming = revealMatchCard("99999999-9999-9999-9999-999999999999", in: app)
+        XCTAssertTrue(upcoming.exists, "a jövőbeli kártya hiányzik")
         XCTAssertTrue(upcoming.label.contains("Ütemezett"), upcoming.label)
         XCTAssertFalse(upcoming.label.contains("becsült"), upcoming.label)
     }
@@ -124,8 +126,8 @@ final class FootballAppUITests: XCTestCase {
     func testPartialDataSpeaksStatusScoreAndPublishState() throws {
         let app = try launch(port: Self.partialPort)
 
-        let live = element("match.card.AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", in: app)
-        XCTAssertTrue(live.waitForExistence(timeout: 30), "a részleges nap nem töltődött be")
+        let live = revealMatchCard("AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA", in: app)
+        XCTAssertTrue(live.exists, "a részleges nap nem töltődött be")
         XCTAssertTrue(live.label.contains("Győr – Fehérvár"), live.label)
         // A fixture dátuma 2026-11-20; a stale-live guard ezt két nappal
         // később úgy mondja, hogy az eredmény még várható (S130),
@@ -134,19 +136,19 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(live.label.contains("1 – 0"), live.label)
         XCTAssertTrue(live.label.contains("Ideiglenes publikáció"), live.label)
 
-        let postponed = element("match.card.BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB", in: app)
-        XCTAssertTrue(postponed.waitForExistence(timeout: 10))
+        let postponed = revealMatchCard("BBBBBBBB-BBBB-BBBB-BBBB-BBBBBBBBBBBB", in: app)
+        XCTAssertTrue(postponed.exists)
         XCTAssertTrue(postponed.label.contains("Elhalasztott"), postponed.label)
         XCTAssertTrue(postponed.label.contains("eredmény még nincs"), postponed.label)
         XCTAssertTrue(postponed.label.contains("Ismeretlen publikáció"), postponed.label)
 
-        let withheld = element("match.card.CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC", in: app)
-        XCTAssertTrue(withheld.waitForExistence(timeout: 10))
+        let withheld = revealMatchCard("CCCCCCCC-CCCC-CCCC-CCCC-CCCCCCCCCCCC", in: app)
+        XCTAssertTrue(withheld.exists)
         XCTAssertTrue(withheld.label.contains("3 – 3"), withheld.label)
         XCTAssertTrue(withheld.label.contains("Visszatartott publikáció"), withheld.label)
 
-        let quarantined = element("match.card.DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD", in: app)
-        XCTAssertTrue(quarantined.waitForExistence(timeout: 10))
+        let quarantined = revealMatchCard("DDDDDDDD-DDDD-DDDD-DDDD-DDDDDDDDDDDD", in: app)
+        XCTAssertTrue(quarantined.exists)
         XCTAssertTrue(quarantined.label.contains("Félbeszakadt"), quarantined.label)
         XCTAssertTrue(quarantined.label.contains("eredmény még nincs"), quarantined.label)
         XCTAssertTrue(quarantined.label.contains("Karanténban lévő publikáció"), quarantined.label)
@@ -157,8 +159,8 @@ final class FootballAppUITests: XCTestCase {
     /// S122: a rendezési mód választható, és a kiválasztott mód látható a menüben.
     func testSortModeMenuOffersThreeModesAndPersistsSelection() throws {
         let app = try launch(port: Self.loadedPort)
-        XCTAssertTrue(element("match.card.11111111-1111-1111-1111-111111111111", in: app)
-            .waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("44444444-4444-4444-4444-444444444444", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
 
         let sortMenu = element("filter.sort", in: app)
         XCTAssertTrue(sortMenu.waitForExistence(timeout: 10), "a rendezési menü hiányzik")
@@ -177,8 +179,11 @@ final class FootballAppUITests: XCTestCase {
     func testEmptyDayShowsEmptyState() throws {
         let app = try launch(port: Self.emptyPort)
 
-        let empty = app.staticTexts["Nincs meccs ezen a napon."].firstMatch
-        XCTAssertTrue(empty.waitForExistence(timeout: 30), "az üres állapot nem jelent meg")    }
+        let empty = element("empty.state.matchesForDay", in: app)
+        XCTAssertTrue(empty.waitForExistence(timeout: 30), "az üres állapot nem jelent meg")
+        let text = empty.label + (empty.value as? String ?? "")
+        XCTAssertTrue(text.contains("Nincs meccs ezen a napon."), text)
+    }
 
     // MARK: - Daemon-offline
 
@@ -220,12 +225,13 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let first = element("match.card.11111111-1111-1111-1111-111111111111", in: app)
-        XCTAssertTrue(first.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let scrolledCard = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(scrolledCard.exists, "a nap nem töltődött be")
 
         app.typeKey(XCUIKeyboardKey.home.rawValue, modifierFlags: [])
-        XCTAssertTrue(first.waitForExistence(timeout: 10), "Home után eltűnt a lista első kártyája")
-        XCTAssertTrue(first.isHittable, "Home után nem érhető el a lista teteje")
+        let topCard = element("match.card.44444444-4444-4444-4444-444444444444", in: app)
+        XCTAssertTrue(topCard.waitForExistence(timeout: 10), "Home után eltűnt a lista első kártyája")
+        XCTAssertTrue(waitForHittable(topCard, timeout: 5), "Home után nem érhető el a lista teteje")
         // A részletező megnyitását külön teszt fedi; az S220 óta az a
         // ismert 6 elavult teszt egyike, ezért itt nem ismételjük.
     }
@@ -382,7 +388,7 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let first = element("match.card.11111111-1111-1111-1111-111111111111", in: app)
+        let first = element("match.card.44444444-4444-4444-4444-444444444444", in: app)
         let second = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
         XCTAssertTrue(first.waitForExistence(timeout: 30), "a nap nem töltődött be")
 
@@ -418,7 +424,7 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let first = element("match.card.11111111-1111-1111-1111-111111111111", in: app)
+        let first = element("match.card.44444444-4444-4444-4444-444444444444", in: app)
         XCTAssertTrue(first.waitForExistence(timeout: 30), "a nap nem töltődött be")
 
         app.typeKey("\t", modifierFlags: [])
@@ -461,11 +467,9 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(waitForNotSelected(first, timeout: 10), "Escape nem törölte a fókuszt")
 
         app.typeKey("\t", modifierFlags: .shift)
-        // A LazyVStack csak a látható kártyákat építi fel, ezért az utolsó
-        // fókuszálható kártya a viewporttól függ: a 2222-es vagy a 4444-es.
-        let lastVisible = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        let lastNew = element("match.card.44444444-4444-4444-4444-444444444444", in: app)
-        XCTAssertTrue(waitForSelected(lastVisible, timeout: 10) || waitForSelected(lastNew, timeout: 1),
+        // A fókuszsorrend utolsó kártyája a lista utolsó eleme (2222).
+        let last = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(waitForSelected(last, timeout: 10),
                       "Shift+Tab üres fókuszból nem a lista utolsó kártyájára lépett")
     }
 
@@ -476,8 +480,8 @@ final class FootballAppUITests: XCTestCase {
     func testMatchDetailHeroComesBeforeIntroAndHasDedicatedSections() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
                       "a részletező nem nyílt meg")
@@ -487,7 +491,11 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(element("match.detail.hero.home", in: app).exists, "a hazai oldal hiányzik")
         XCTAssertTrue(element("match.detail.hero.away", in: app).exists, "a vendég oldal hiányzik")
         XCTAssertTrue(element("match.detail.hero.score", in: app).exists, "az eredmény hiányzik")
-        XCTAssertTrue(element("match.detail.block.intro", in: app).exists, "a bevezető hiányzik")
+        let intro = element("match.detail.block.intro.card", in: app)
+        if !intro.waitForExistence(timeout: 1) {
+            revealInScroll(intro, scrollID: "match.detail.scroll", in: app)
+        }
+        XCTAssertTrue(intro.exists, "a bevezető hiányzik")
         XCTAssertTrue(element("match.detail.section.h2h", in: app).exists, "a H2H szekció hiányzik")
         XCTAssertTrue(element("match.detail.section.prematch", in: app).exists, "a Pre-match fül hiányzik")
     }
@@ -496,8 +504,8 @@ final class FootballAppUITests: XCTestCase {
     func testPrematchMetricsAndHeroFormOddsStrip() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
                       "a részletező nem nyílt meg")
@@ -515,16 +523,26 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
 
         let sheet = element("match.detail.section.overview", in: app)
         XCTAssertTrue(sheet.waitForExistence(timeout: 20), "a részletező nem nyílt meg")
+
+        let oddsTab = element("match.detail.section.odds", in: app)
+        XCTAssertTrue(oddsTab.waitForExistence(timeout: 10), "az Odds fül hiányzik")
+        oddsTab.click()
         XCTAssertTrue(element("match.detail.odds", in: app).waitForExistence(timeout: 10),
                       "az odds-mátrix nem jelent meg")
+
+        let statsTab = element("match.detail.section.stats", in: app)
+        XCTAssertTrue(statsTab.waitForExistence(timeout: 10), "a Statisztika fül hiányzik")
+        statsTab.click()
         XCTAssertTrue(element("match.detail.stats", in: app).waitForExistence(timeout: 10),
                       "a statisztika-párbaj nem jelent meg")
+
+        sheet.click()
         XCTAssertTrue(element("match.detail.verification", in: app).waitForExistence(timeout: 10),
                       "az ellenőrzési sáv nem jelent meg")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
@@ -536,8 +554,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
 
         let lineupsButton = app.buttons.matching(identifier: "match.detail.section.lineups").firstMatch
@@ -561,8 +579,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         app.buttons.matching(identifier: "match.detail.section.odds").firstMatch.click()
 
@@ -587,8 +605,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         app.buttons.matching(identifier: "match.detail.section.odds").firstMatch.click()
 
@@ -611,8 +629,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         app.buttons.matching(identifier: "match.detail.section.research").firstMatch.click()
 
@@ -632,8 +650,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         app.buttons.matching(identifier: "match.detail.section.research").firstMatch.click()
 
@@ -655,25 +673,29 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
 
         let homeLink = element("match.detail.link.home.team", in: app)
         XCTAssertTrue(homeLink.waitForExistence(timeout: 10), "a hazai csapat link hiányzik")
         app.buttons.matching(identifier: "match.detail.link.home.team").firstMatch.click()
-        let team = element("team.detail", in: app)
-        XCTAssertTrue(team.waitForExistence(timeout: 10), "a csapat-adatlap nem nyílt meg")
-        XCTAssertTrue((team.value as? String ?? "").contains("DEBRECEN"), "a csapat-adatlap címe: \(team.value ?? "")")
+        let teamUpload = app.buttons.matching(identifier: "team.logo.upload").firstMatch
+        XCTAssertTrue(teamUpload.waitForExistence(timeout: 10),
+                      "a csapat-adatlap nem nyílt meg/töltődött be")
+        XCTAssertTrue(elementText(element("home.route.title", in: app)).contains("Debrecen"),
+                      "a csapat-útvonal címe nem frissült")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitForGone(team, timeout: 10), "a csapat-adatlap nem zárt be")
+        XCTAssertTrue(waitForGone(teamUpload, timeout: 10), "Escape nem zárta be a csapat-útvonalat")
 
         let competitionLink = element("match.detail.link.competition", in: app)
         XCTAssertTrue(competitionLink.waitForExistence(timeout: 10), "a verseny link hiányzik")
         app.buttons.matching(identifier: "match.detail.link.competition").firstMatch.click()
-        let competition = element("competition.detail", in: app)
-        XCTAssertTrue(competition.waitForExistence(timeout: 10), "a verseny-adatlap nem nyílt meg")
-        XCTAssertTrue((competition.value as? String ?? "").contains("NB I"), "a verseny-adatlap címe: \(competition.value ?? "")")
+        let competitionUpload = app.buttons.matching(identifier: "competition.logo.upload").firstMatch
+        XCTAssertTrue(competitionUpload.waitForExistence(timeout: 10),
+                      "a verseny-adatlap nem nyílt meg/töltődött be")
+        XCTAssertTrue(elementText(element("home.route.title", in: app)).contains("NB I"),
+                      "a verseny-útvonal címe nem frissült")
     }
 
     /// A research időbélyeg hónapot, nem percet ír ki (`MM` ≠ `mm`).
@@ -684,8 +706,8 @@ final class FootballAppUITests: XCTestCase {
     func testFinishedMatchHeaderComparisonAndH2HWidget() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
                       "a részletező nem nyílt meg")
@@ -719,8 +741,8 @@ final class FootballAppUITests: XCTestCase {
     func testResearchCardsAreVisibleWithoutExpanding() throws {
         let app = try launch(port: Self.loadedPort)
         app.activate()
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
                       "a részletező nem nyílt meg")
@@ -743,8 +765,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
 
         let insightButton = element("match.detail.section.research", in: app)
@@ -764,8 +786,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try launch(port: Self.loadedPort)
         app.activate()
 
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
 
         let overview = element("match.detail.section.overview", in: app)
@@ -864,6 +886,9 @@ final class FootballAppUITests: XCTestCase {
 
     func testMatchChainOpensHeadToHeadWithoutInventingScore() throws {
         let app = try openLoadedMatchDetail()
+        let h2hTab = element("match.detail.section.h2h", in: app)
+        XCTAssertTrue(h2hTab.waitForExistence(timeout: 10), "az Egymás ellen fül hiányzik")
+        h2hTab.click()
         let link = element("match.detail.h2h.10000000-0000-0000-0000-000000000005", in: app)
         XCTAssertTrue(link.waitForExistence(timeout: 10), "a H2H-meccs gombja hiányzik")
         XCTAssertTrue(link.label.contains("Meccs megnyitása"), link.label)
@@ -877,6 +902,9 @@ final class FootballAppUITests: XCTestCase {
 
     func testMatchChainOpensNextMatchAndPreservesScrollAndFocus() throws {
         let app = try openLoadedMatchDetail()
+        let h2hTab = element("match.detail.section.h2h", in: app)
+        XCTAssertTrue(h2hTab.waitForExistence(timeout: 10), "az Egymás ellen fül hiányzik")
+        h2hTab.click()
         let link = element("match.detail.next.10000000-0000-0000-0000-000000000006", in: app)
         XCTAssertTrue(link.waitForExistence(timeout: 10), "a következő meccs gombja hiányzik")
         XCTAssertTrue(link.label.contains("Meccs megnyitása"), link.label)
@@ -889,9 +917,14 @@ final class FootballAppUITests: XCTestCase {
         link.click()
         assertChainTarget(id: "10000000-0000-0000-0000-000000000006", marker: "Lánc próba 006", in: app)
 
-        XCTAssertTrue(link.waitForExistence(timeout: 10), "a szülő részletező eltűnt")
+        // A szülő részletező visszaállt; a H2H fület újra megnyitva a link
+        // ismét elérhető kell legyen.
+        let parentH2H = element("match.detail.section.h2h", in: app)
+        XCTAssertTrue(parentH2H.waitForExistence(timeout: 10), "a szülő részletező eltűnt")
+        parentH2H.click()
+        XCTAssertTrue(link.waitForExistence(timeout: 10), "a szülő h2h linkje eltűnt")
         XCTAssertTrue(element("match.detail.section.overview", in: app).exists,
-                      "a szülő tartalma újratöltődött")
+                      "a szülő tartalma nem töltődött vissza")
         _ = originalY // a görgetés megőrzése és a detail AX-fókusza nem része az új navigációs modellnek
     }
 
@@ -1043,6 +1076,8 @@ final class FootballAppUITests: XCTestCase {
         let app = try openOperations(Self.loadedPort)
         let resolve = element("ops.issue.resolve.AAAAAAAA-0000-0000-0000-000000000001", in: app)
         XCTAssertTrue(resolve.waitForExistence(timeout: 15), "a megoldás akció hiányzik")
+        XCTAssertTrue(revealInScroll(resolve, scrollID: "ops.scroll", in: app),
+                      "a megoldás akció nem görgethető láthatóra")
         resolve.click()
         let sheetTitle = element("ops.resolve.sheet", in: app)
         XCTAssertTrue(sheetTitle.waitForExistence(timeout: 10), "a megerősítő lap nem jelent meg")
@@ -1051,7 +1086,8 @@ final class FootballAppUITests: XCTestCase {
         confirm.click()
         let error = element("ops.resolve.error", in: app)
         XCTAssertTrue(error.waitForExistence(timeout: 10), "az üres indoklás hibája nem jelenik meg")
-        XCTAssertTrue(error.label.contains("kötelező"), error.label)
+        let errorText = elementText(error)
+        XCTAssertTrue(errorText.contains("kötelező"), errorText)
         XCTAssertTrue(sheetTitle.exists, "hiba után a lap nyitva marad")
 
         let reason = element("ops.resolve.reason", in: app)
@@ -1068,8 +1104,9 @@ final class FootballAppUITests: XCTestCase {
         issue.click()
         let detail = element("ops.issue.detail", in: app)
         XCTAssertTrue(detail.waitForExistence(timeout: 10), "a jel részletei nem jelennek meg")
-        XCTAssertTrue(detail.label.contains("Hiányzó odds"), detail.label)
-        XCTAssertTrue(detail.label.contains("megoldatlan"), detail.label)
+        let detailText = elementText(detail)
+        XCTAssertTrue(detailText.contains("Hiányzó odds"), detailText)
+        XCTAssertTrue(detailText.contains("megoldatlan"), detailText)
         let openMatch = element("ops.issue.openMatch", in: app)
         XCTAssertTrue(openMatch.waitForExistence(timeout: 10), "a meccs megnyitása gomb hiányzik")
         openMatch.click()
@@ -1136,6 +1173,8 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(chip.waitForExistence(timeout: 10), "a kód-csoport chip hiányzik")
         XCTAssertTrue(chip.label.contains("Identitás-review"), chip.label)
         XCTAssertTrue(chip.label.contains("1"), "a facet-számláló hiányzik: \(chip.label)")
+        XCTAssertTrue(revealInScroll(chip, scrollID: "ops.scroll", in: app),
+                      "a kód-csoport chip nem görgethető láthatóra")
         chip.click()
         XCTAssertTrue(waitForGone(first, timeout: 10), "a chip nem szűrt kódra")
         XCTAssertTrue(second.waitForExistence(timeout: 10), "a szűrt kód jele nem maradt meg")
@@ -1162,16 +1201,18 @@ final class FootballAppUITests: XCTestCase {
         sourcesTab.click()
         let research = element("ops.source.research", in: app)
         XCTAssertTrue(research.waitForExistence(timeout: 15), "a forrás-egészség sora hiányzik")
-        XCTAssertTrue(research.label.contains("nincs napi keret"), research.label)
-        XCTAssertTrue(research.label.contains("utolsó siker"), research.label)
-        XCTAssertTrue(research.label.contains("karantén 1"), research.label)
-        XCTAssertTrue(research.label.contains("következő futás"), research.label)
+        let researchText = elementText(research)
+        XCTAssertTrue(researchText.contains("nincs napi keret"), researchText)
+        XCTAssertTrue(researchText.contains("utolsó siker"), researchText)
+        XCTAssertTrue(researchText.contains("karantén 1"), researchText)
+        XCTAssertTrue(researchText.contains("következő futás"), researchText)
 
         let footballdata = element("ops.source.footballdata", in: app)
         XCTAssertTrue(footballdata.exists, "a második forrás sora hiányzik")
-        XCTAssertTrue(footballdata.label.contains("10/25 ma · maradék 15"), footballdata.label)
-        XCTAssertTrue(footballdata.label.contains("breaker nyitva"), footballdata.label)
-        XCTAssertTrue(footballdata.label.contains("HTTP 503"), footballdata.label)
+        let footballdataText = elementText(footballdata)
+        XCTAssertTrue(footballdataText.contains("10/25 ma · maradék 15"), footballdataText)
+        XCTAssertTrue(footballdataText.contains("breaker nyitva"), footballdataText)
+        XCTAssertTrue(footballdataText.contains("HTTP 503"), footballdataText)
     }
 
     func testOperationsSystemHealthPanelShowsDaemonWorkerDatabaseAndGates() throws {
@@ -1184,35 +1225,39 @@ final class FootballAppUITests: XCTestCase {
 
         let daemon = element("ops.system.daemon", in: app)
         XCTAssertTrue(daemon.waitForExistence(timeout: 15), "a daemon szekció nem jelent meg")
-        XCTAssertTrue(daemon.label.contains("PID 4242"), daemon.label)
-        XCTAssertTrue(daemon.label.contains("uptime 3 óra"), daemon.label)
+        let daemonText = elementText(daemon)
+        XCTAssertTrue(daemonText.contains("PID 4242"), daemonText)
+        XCTAssertTrue(daemonText.contains("uptime 3 óra"), daemonText)
 
         let worker = element("ops.system.worker", in: app)
         XCTAssertTrue(worker.waitForExistence(timeout: 10), "a worker szekció nem jelent meg")
-        XCTAssertTrue(worker.label.contains("függő job 1"), worker.label)
-        XCTAssertTrue(worker.label.contains("utolsó tick"), worker.label)
+        let workerText = elementText(worker)
+        XCTAssertTrue(workerText.contains("függő job 1"), workerText)
+        XCTAssertTrue(workerText.contains("utolsó tick"), workerText)
 
         let database = element("ops.system.database", in: app)
         XCTAssertTrue(database.waitForExistence(timeout: 10), "az adatbázis szekció nem jelent meg")
-        XCTAssertTrue(database.label.contains("25,0 GB"), database.label)
-        XCTAssertTrue(database.label.contains("1 235 657"), database.label)
+        let databaseText = elementText(database)
+        XCTAssertTrue(databaseText.contains("25,0 GB"), databaseText)
+        XCTAssertTrue(databaseText.contains("1 235 657"), databaseText)
 
         let gates = element("ops.system.gates", in: app)
         XCTAssertTrue(gates.waitForExistence(timeout: 10), "a publikálási kapu szekció nem jelent meg")
-        XCTAssertTrue(gates.label.contains("visszatartva 2 540"), gates.label)
+        XCTAssertTrue(elementText(gates).contains("visszatartva 2 540"), elementText(gates))
 
         let reason = element("ops.system.withheld.MATCH_RESULT_REQUIRED", in: app)
         XCTAssertTrue(reason.waitForExistence(timeout: 10), "a withheld ok nem jelent meg")
-        XCTAssertTrue(reason.label.contains("Lezárt meccshez hiányzik az érvényes eredmény"), reason.label)
-        XCTAssertTrue(reason.label.contains("2 516"), reason.label)
+        let reasonText = elementText(reason)
+        XCTAssertTrue(reasonText.contains("Lezárt meccshez hiányzik az érvényes eredmény"), reasonText)
+        XCTAssertTrue(reasonText.contains("2 516"), reasonText)
 
         let withoutBlocker = element("ops.system.withheld.without-blocker", in: app)
         XCTAssertTrue(withoutBlocker.exists, "a blocker nélküli withheld sor hiányzik")
-        XCTAssertTrue(withoutBlocker.label.contains("24"), withoutBlocker.label)
+        XCTAssertTrue(elementText(withoutBlocker).contains("24"), elementText(withoutBlocker))
 
         let firstRun = element("ops.system.nextRun.0", in: app)
         XCTAssertTrue(firstRun.waitForExistence(timeout: 10), "a következő futás sora nem jelent meg")
-        XCTAssertTrue(firstRun.label.contains("research"), firstRun.label)
+        XCTAssertTrue(elementText(firstRun).contains("research"), elementText(firstRun))
         XCTAssertFalse(app.buttons["Újraszámítás"].exists,
                        "jóváhagyott recompute végpont nélkül nem lehet aktív Újraszámítás gomb")
     }
@@ -1228,11 +1273,12 @@ final class FootballAppUITests: XCTestCase {
                       "a kemény hibák állapota hiányzik")
         let reason = element("ops.quality.withheld.MATCH_RESULT_REQUIRED", in: app)
         XCTAssertTrue(reason.waitForExistence(timeout: 15), "a withheld okok bontása nem jelent meg")
-        XCTAssertTrue(reason.label.contains("Lezárt meccshez hiányzik az érvényes eredmény"), reason.label)
-        XCTAssertTrue(reason.label.contains("2 516"), reason.label)
+        let reasonText = elementText(reason)
+        XCTAssertTrue(reasonText.contains("Lezárt meccshez hiányzik az érvényes eredmény"), reasonText)
+        XCTAssertTrue(reasonText.contains("2 516"), reasonText)
         let withoutBlocker = element("ops.quality.withheld.without-blocker", in: app)
         XCTAssertTrue(withoutBlocker.exists, "a blocker nélküli withheld sor hiányzik")
-        XCTAssertTrue(withoutBlocker.label.contains("24"), withoutBlocker.label)
+        XCTAssertTrue(elementText(withoutBlocker).contains("24"), elementText(withoutBlocker))
         XCTAssertFalse(app.buttons["Újraszámítás"].exists,
                        "jóváhagyott recompute végpont nélkül nem lehet aktív Újraszámítás gomb")
     }
@@ -1262,8 +1308,8 @@ final class FootballAppUITests: XCTestCase {
     private func openLoadedMatchDetail() throws -> XCUIApplication {
         let app = try launch(port: Self.loadedPort)
         app.activate()
-        let card = element("match.card.22222222-2222-2222-2222-222222222222", in: app)
-        XCTAssertTrue(card.waitForExistence(timeout: 30), "a nap nem töltődött be")
+        let card = revealMatchCard("22222222-2222-2222-2222-222222222222", in: app)
+        XCTAssertTrue(card.exists, "a nap nem töltődött be")
         card.click()
         XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 20),
                       "a részletező nem nyílt meg")
@@ -1273,21 +1319,24 @@ final class FootballAppUITests: XCTestCase {
     }
 
     private func assertChainTarget(id: String, marker: String, in app: XCUIApplication) {
-        let child = element("match.detail.\(id)", in: app)
-        XCTAssertTrue(child.waitForExistence(timeout: 20), "a kapcsolódó meccs részletezője nem nyílt meg")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "match.detail.section.overview").count, 1,
-                       "a szülő részletező azonosítója nem egyedi")
-        XCTAssertEqual(app.descendants(matching: .any).matching(identifier: "match.detail.\(id).section.overview").count, 1,
-                       "a gyermek részletező azonosítója nem egyedi")
-        let back = element("match.detail.back", in: app)
-        XCTAssertTrue(back.waitForExistence(timeout: 10), "a gyermek vissza-gombja hiányzik")
-        XCTAssertTrue(textElement(valueContains: marker, in: app).waitForExistence(timeout: 10),
+        // A teljes ablakos útvonal-navigáció a kattintott meccset a routeStackbe
+        // teszi; a részletező prefixe továbbra is `match.detail`, nincs
+        // beágyazott gyermek-sheet. A célmeccset a round_label markeréről
+        // ismerjük fel a kontextus-sávban.
+        let markerElement = textElement(valueContains: marker, in: app)
+        XCTAssertTrue(markerElement.waitForExistence(timeout: 20),
                       "a kért UUID helyett másik meccs töltődött be: \(marker)")
+        XCTAssertEqual(app.descendants(matching: .any)
+            .matching(identifier: "match.detail.section.overview").count, 1,
+            "a részletező azonosítója nem egyedi")
+        let back = element("home.route.back", in: app)
+        XCTAssertTrue(back.waitForExistence(timeout: 10), "az útvonal vissza-gombja hiányzik")
         app.typeKey(XCUIKeyboardKey.escape.rawValue, modifierFlags: [])
-        XCTAssertTrue(waitForGone(back, timeout: 10), "Escape nem a gyermek részletezőt zárta be")
-        XCTAssertTrue(waitForGone(child, timeout: 10), "a gyermek részletező Escape után is megmaradt")
-        XCTAssertTrue(element("match.detail.form", in: app).waitForExistence(timeout: 10),
+        XCTAssertTrue(waitForGone(markerElement, timeout: 10),
+                      "Escape nem a gyermek részletezőt zárta be")
+        XCTAssertTrue(element("match.detail.section.overview", in: app).waitForExistence(timeout: 10),
                       "Escape a teljes meccsláncot bezárta")
+        _ = id
     }
 
     private func focusByTabbing(_ element: XCUIElement, in app: XCUIApplication, timeout: TimeInterval) -> Bool {
@@ -1394,6 +1443,59 @@ final class FootballAppUITests: XCTestCase {
 
     private func element(_ identifier: String, in app: XCUIApplication) -> XCUIElement {
         app.descendants(matching: .any).matching(identifier: identifier).firstMatch
+    }
+
+    /// SwiftUI `Text` / kombinált AX-elem gyakran a `value`-ban hordozza a
+    /// szöveget, az `AXButton` pedig a `label`-ben; a magyar szöveg-ellenőrzés
+    /// mindkettőt nézze.
+    private func elementText(_ element: XCUIElement) -> String {
+        element.label + (element.value as? String ?? "")
+    }
+
+    /// Egy adott scroll-nézetben a ritkán látható elemig görget, amíg
+    /// ténylegesen kattintható nem lesz.
+    @discardableResult
+    private func revealInScroll(
+        _ target: XCUIElement,
+        scrollID: String,
+        in app: XCUIApplication,
+        maxSwipes: Int = 10
+    ) -> Bool {
+        let scroll = app.scrollViews[scrollID].firstMatch
+        guard scroll.waitForExistence(timeout: 5) else { return target.exists && target.isHittable }
+        for _ in 0..<maxSwipes {
+            if target.exists && target.isHittable { return true }
+            scroll.swipeUp()
+            _ = target.waitForExistence(timeout: 0.2)
+        }
+        return target.exists && target.isHittable
+    }
+
+    /// A dashboard a lista fölé került (2026-12-18), ezért a kártyák a
+    /// 680 pt-os tesztablakban a hajtás alatt lehetnek. A látható kártyáig
+    /// görgetünk a napi lista saját ScrollView-jában; a LazyVStack miatt a
+    /// nem látható kártya addig nincs is az AX-fában.
+    @discardableResult
+    private func revealMatchCard(
+        _ id: String,
+        in app: XCUIApplication,
+        timeout: TimeInterval = 30
+    ) -> XCUIElement {
+        let card = element("match.card.\(id)", in: app)
+        let list = app.scrollViews["match.list.scroll"].firstMatch
+        guard list.waitForExistence(timeout: timeout) else { return card }
+        // Determinista kiindulópont: a lista teteje (a Home a napi listát
+        // görgeti a tetejére, a dashboardot nem érinti).
+        app.activate()
+        app.typeKey(XCUIKeyboardKey.home.rawValue, modifierFlags: [])
+        Thread.sleep(forTimeInterval: 0.35)
+        let deadline = Date().addingTimeInterval(timeout)
+        while Date() < deadline {
+            if card.exists && card.isHittable { return card }
+            list.swipeUp()
+            _ = card.waitForExistence(timeout: 0.4)
+        }
+        return card
     }
 
 }

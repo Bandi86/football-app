@@ -309,6 +309,7 @@ struct MatchListView: View {
                         .padding(.horizontal, padding)
                         .padding(.vertical, 10)
                     }
+                    .accessibilityIdentifier("match.list.scroll")
                     .scrollIndicators(.visible)
                     .onChange(of: focusedMatch) { _, newValue in
                         guard let newValue else { return }

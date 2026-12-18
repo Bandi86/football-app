@@ -116,6 +116,7 @@ struct MatchDetailContent: View {
                     .frame(maxWidth: contentMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
+                .accessibilityIdentifier("\(accessibilityPrefix).scroll")
                 .coordinateSpace(name: Self.scrollSpace)
                 .onPreferenceChange(SectionTopKey.self) { tops in
                     syncSelectedSection(with: tops)
