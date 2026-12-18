@@ -414,3 +414,48 @@ lefedettség + visszamenőleges backfill.
   kalibrálva (gól/lap/assziszt egyezik), de a teljes séma még nincs.
 - **Teljes 2025-05.. backfill** (a 14 napos minta 41,5%).
 - **Licenc/ToS** — a user döntése.
+
+---
+
+## §13 Bővítés 2026-12-18 (opponent-anchor + referee CSV)
+
+**Probléma, mérve:** a `resolve_team` fail-closed névfeloldás 1064 meccset
+hagyott ki 15 nap alatt. Ezek fele (B-kosár) olyan, hogy a statsinfo feedben
+az EGYIK csapatnév pontosan egyezik, a másik névvariáns („Sporting" vs
+„Sporting CP"). A szigorú szabály ezt név alapján nem tudja eldönteni.
+
+**Megoldás — opponent-anchor** (`statsinfo_import.rs`, commit `5d57836`):
+ha a kickoff **másodpercre** egyezik ÉS az egyik csapatnév `fold_name`
+szerint pontos, a pár egyértelmű; a másik nevet `plausible_name()` ellenőrzi
+(pontos fold | token-prefix bármely irányban | token-részhalmaz). Csak
+pontosan 1 kanonikus meccs, nem fordított oldal, nem egyező gender kell.
+Az ilyen ref `method='opponent_anchor'` (0051 migráció), így lekérdezéssel
+visszakereshető és később alias-felvétel után átminősíthető.
+
+**Mért hatás (12-04..12-17 `--apply` után):**
+
+| | előtte | utána |
+|---|---:|---:|
+| aktív statsinfo ref | 1500 | **1815** (+315 anchor) |
+| `fact.match_stats` | 1057 | **1237** |
+| `fact.match_team_stats` sor | 28 520 | **32 658** |
+| `fact.match_incidents` meccs | 530 | **664** |
+| `fact.match_lineups` meccs | 168 | **207** |
+
+**Referee-gap gyökérok (javítva):**
+- az ESPN a bírót a `gameInfo.officials`-ben adja, az export a
+  `header.competitions[0].officials`-t nézte (null) → a 13 530 nyers
+  detail-ből 11 297-ben volt officials, exportált referee 0%. Az export
+  most a `gameInfo`-t is nézi (ha nincs szerep, az `order` szerinti első).
+- az ESPN **decemberben nem közöl** officials-t (0/45), tehát kell a CSV út:
+  `football-csv-backfill.py` (football-data.co.uk `mmz4281/2627/<LG>.csv`,
+  Referee + B365 1X2 + félidő) most a napi `api-export.sh` láncban fut
+  (`csv_backfill_yesterday`/`_today`, az export ELŐTT). A detail JSON
+  közvetlen írása elveszik (az export újragenerálja), ezért a tartós út az
+  `api/v1/enrichment/<date>.json` `<uid kettőspont nélkül> -> csv_referee`,
+  amit az export `sourced_referee` fallbackja olvas.
+
+**Nyitva maradt:** a CSV csak a fő ligákat fedi (E0..E3, D1/D2, I1/I2,
+SP1/SP2, F1/F2, N1, B1, P1, T1, SC0/1 …) → a referee a kispad/alsóbb ligákban
+továbbra is hiány; a `shotmap` (0%), a `player_statistics` (0%) és a
+`pstats` 22 oszlop továbbra is nyitott.
