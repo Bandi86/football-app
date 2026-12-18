@@ -459,3 +459,58 @@ visszakereshető és később alias-felvétel után átminősíthető.
 SP1/SP2, F1/F2, N1, B1, P1, T1, SC0/1 …) → a referee a kispad/alsóbb ligákban
 továbbra is hiány; a `shotmap` (0%), a `player_statistics` (0%) és a
 `pstats` 22 oszlop továbbra is nyitott.
+
+---
+
+## §14 pstats dekódolva (2026-12-18)
+
+**A nyitott pont zárva.** A `pstats` 22 oszlopos fix sorrendű tömbből 17
+oszlop bizonyított, 5 fail-closed kimarad.
+
+**Bizonyítás módszere (két független út, egymást megerősítve):**
+
+1. Név szerinti egyeztetés a research `fact.match_player_stats`-szel, CSAK
+   NEMZERÓ értékekre, mismatch-számlálással (a 0==0 egyezés csak látszat).
+   123 game-doc / 2906 játékos-sor. Eredmény: Goals 246/0, ownGoals 11/0,
+   goalAssists 175/1, yellowCards 376/0, redCards 19/0, totalShots 1442/2,
+   shotsOnTarget 678/1, foulsSuffered 1329/3, foulsCommitted 1438/1,
+   offsides 311/2 (eq/mismatch).
+2. Játékosonkénti összeg (oldal szerint) vs a csapat-statisztika korrelációja:
+   xG r=0.985 (átlagos relatív hiba 5%), Shots 0.999, Shots on Goal 0.999,
+   Shots Blocked 0.998, Passes Completed 0.997 (nevező=Passes Total 0.990),
+   Crosses Completed 0.998 (nevező=Crosses Total 0.983), Tackles Completed
+   0.984 (nevező=Tackles Total 0.995), Interceptions 0.990, Clearances 0.998,
+   Fouls 1.000, Offsides 0.999. Több oszlopnál a játékos-összeg == csapat-
+   érték PONTOSAN (pl. Fouls, Shots, Shots Blocked), másnál csak korrelál
+   (a `stats` a csapat-szintű, a `pstats` a játékos-szintű osztályozás).
+
+**Oszlop → kulcs:** 0 Goals, 1 Own goal, 2 Assists, 3 yellowCards,
+4 redCards, 6 Expected goals (xG), 7 Total shots, 8 Shots on target,
+9 Blocked shots, 10 Accurate passes, 12 Accurate crosses, 13 foulsSuffered,
+15 Offsides, 16 foulsCommitted, 17 Tackles, 18 Interceptions, 19 Clearances.
+Az `"a/b (p%)"` mezőknél a **számláló** az érték (a nevezőt a
+`fact.match_team_stats` adja: Passes Total / Crosses Total / Tackles Total).
+
+**Fail-closed kihagyva:** 5 rating (0–10 skála), 11 chances created,
+14 big chances created, 20/21 duel-arányok — a research 14-kulcsos decemberi
+készletével (ESPN) nem igazolhatók. A novemberi FotMob-adatban más a kulcs-
+készlet, ott sem volt hozzáférhető pstats-os game-doc a mintában → ether marad.
+
+**Implementáció:** `GameDoc.pstats: Value` (a forrás hol `{}`, hol `[]`),
+`pstats_rows()` adja a bizonyított (plId, oldal, kulcs, érték) sorokat,
+`write_player_stats_if_absent()` ír (csak ha a meccsnek még nincs játékos-
+statisztikája — a research az elsődleges), `player_entity_id` NULL (a
+`plId` ≠ a v2 `fm:` játékos-azonosító, nem örökölhető). 2 új teszt:
+`pstats_rows_only_proven_columns`, `pstats_empty_documents_yield_no_rows`.
+
+**Mért hatás ma:** a 123 pstats-os game-doc mind linkelt (101 a 12-04..12-17
+ablakban) és mindnek **már van** research játékos-statisztikája → az írás
+jelenleg 0 sor (no-op, defenzív fallback). A septemberi/októberi backfill
+után, ahol a research-nek nincs játékos-statisztikája, ez tölti ki a rést.
+Kapuk: 992 teszt zöld, clippy/fmt ok, integrity OK. Commit `fe906fb`.
+
+**Még nyitva:** `shotmap` — a research december 1. óta mindenhol `null`
+(a 12-04..12-17 ablakban 0 lövés a v2-ben), a FotMob-út 403, a statsinfo-nak
+nincs shot-végpontja (`shot/1/`, `shots/1/`, `shotmap/1/` → `{}`). Az ESPN
+core API `/plays` ad lövéseket xG-vel és fieldPositionX/Y-vel (19/19 xG a
+mintában) — ez a következő szelet.
