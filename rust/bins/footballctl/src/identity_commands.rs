@@ -202,10 +202,16 @@ pub(crate) async fn identity_command(pool: &sqlx::PgPool, action: IdentityAction
             match competition_merge::merge_competition(pool, into, from, &note, force).await? {
                 competition_merge::CompetitionMergeOutcome::Merged(report) => {
                     println!(
-                        "verseny-merge kész: meccsek {} | season {} (ütköző: {}) | alias {} (eldobva {}) | ref {} | merge utáni duplikált meccscsoportok: {}",
+                        "verseny-merge kész: meccsek {} | season {} (ütköző: {}) | standing {} (eldobva {}) | csapat-stat {} (eldobva {}) | játékos-stat {} (eldobva {}) | alias {} (eldobva {}) | ref {} | merge utáni duplikált meccscsoportok: {}",
                         report.matches_moved,
                         report.seasons_moved,
                         report.seasons_merged,
+                        report.standings_moved,
+                        report.standings_dropped,
+                        report.season_team_stats_moved,
+                        report.season_team_stats_dropped,
+                        report.season_player_stats_moved,
+                        report.season_player_stats_dropped,
                         report.aliases_moved,
                         report.aliases_dropped,
                         report.refs_moved,

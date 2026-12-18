@@ -463,18 +463,12 @@ pub async fn run(pool: &PgPool, action: DedupeAction) -> Result<()> {
             let mut safe = 0usize;
             let mut risky = 0usize;
             'groups: for group in &groups {
-                // Túlélő: footballdata-provenance előbb, tie-break a
-                // legkorábbi created_at (S26 spec 3. pont).
-                let survivor = group
-                    .matches
-                    .iter()
-                    .min_by_key(|m| {
-                        (
-                            !m.source_codes.split(',').any(|c| c == "footballdata"),
-                            m.created_at,
-                        )
-                    })
-                    .expect("csoport nem üres");
+                // Túlélő (S2): eredmény, pontos kickoff (a date_only placeholder
+                // nem maradhat a pontosabb sor helyett), footballdata-provenance,
+                // odds, provenance-szám, végül a legkorábbi sor.
+                let survivor =
+                    football_storage::repositories::dedupe::select_fixture_survivor(&group.matches)
+                        .expect("csoport nem üres");
                 for m in group
                     .matches
                     .iter()

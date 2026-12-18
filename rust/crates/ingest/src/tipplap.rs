@@ -1244,7 +1244,8 @@ impl SourceAdapter for TipplapAdapter {
 
         let captured_at = Utc::now();
         let mut observations: Vec<Observation> = Vec::new();
-        let mut teams: std::collections::BTreeMap<String, serde_json::Value> = Default::default();
+        let mut teams: std::collections::BTreeMap<(String, String), serde_json::Value> =
+            Default::default();
         let mut league: Option<LeagueAssignment> = None;
         let mut rows = 0usize;
         let mut skipped = 0usize;
@@ -1357,9 +1358,20 @@ impl SourceAdapter for TipplapAdapter {
                 (&home_id, &home_name, &home_country),
                 (&away_id, &away_name, &away_country),
             ] {
-                teams.entry(team_id.clone()).or_insert_with(|| {
-                    team_identity_payload(team_id, team_name, team_country, league_meta.women)
-                });
+                // A tipplap ugyanazt a csapat-slugot használja a férfi és a
+                // női meccsen is (pl. `napoli`, `crystal-palace`,
+                // `manchester-utd`), és egy napi táblában mindkettő előfordul.
+                // A gyűjtő kulcsa ezért a kontextus (gender/branch) is,
+                // különben az elsőként látott liga neme ragad a másikra, és
+                // férfi csapat kerül a női liga meccsébe.
+                let payload =
+                    team_identity_payload(team_id, team_name, team_country, league_meta.women);
+                let ctx = format!(
+                    "{}/{}",
+                    payload.get("gender").and_then(|v| v.as_str()).unwrap_or(""),
+                    payload.get("branch").and_then(|v| v.as_str()).unwrap_or("")
+                );
+                teams.entry((team_id.clone(), ctx)).or_insert(payload);
             }
 
             let source_match_id = format!("tipplap-{event_id}");
@@ -1439,7 +1451,7 @@ impl SourceAdapter for TipplapAdapter {
 
         let mut team_obs: Vec<Observation> = teams
             .into_iter()
-            .map(|(code, payload)| Observation {
+            .map(|((code, _ctx), payload)| Observation {
                 entity_kind: "team".into(),
                 aspect: "team_identity".into(),
                 natural_key: code.clone(),

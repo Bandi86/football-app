@@ -1261,6 +1261,327 @@ async fn manual_review_male_ref_is_not_used_in_women_context() {
     }
 }
 
+#[allow(clippy::too_many_arguments)]
+async fn seed_alias_ctx(
+    pool: &PgPool,
+    entity_id: Uuid,
+    alias: &str,
+    country_code: Option<&str>,
+    gender: Option<&str>,
+    age_group: Option<&str>,
+    branch: Option<&str>,
+) {
+    sqlx::query(
+        "INSERT INTO identity.alias
+         (id, entity_id, alias, lang, country_code, gender, age_group, branch, status, method)
+         VALUES ($1,$2,$3,'hu',$4,$5,$6,$7,'reviewed','fixture_seed')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(entity_id)
+    .bind(alias)
+    .bind(country_code)
+    .bind(gender)
+    .bind(age_group)
+    .bind(branch)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// S2 regresszió — `tipplap:ftc` (NB I): a forrás `ftc` slugja férfi és női
+/// csapatra is él; a felülvizsgált női FTC-re mutató aktív ref nem linkelheti
+/// a férfi NB I meccset a női csapatra, hanem a férfi Ferencvárosra kell
+/// jutni; női kontextusban a ref a női FTC-t adja.
+#[tokio::test]
+async fn tipplap_ftc_ref_is_context_scoped() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let hu = seed_country(&pool, "HU", "Magyarország").await;
+    let ferencvaros = seed_team(&pool, "Ferencváros", Some(hu), "male", "senior", "senior").await;
+    let ftc_w = seed_team(&pool, "FTC", Some(hu), "female", "senior", "women").await;
+    seed_alias_ctx(
+        &pool,
+        ferencvaros,
+        "FTC",
+        Some("HU"),
+        Some("male"),
+        Some("senior"),
+        Some("senior"),
+    )
+    .await;
+    seed_alias_ctx(
+        &pool,
+        ftc_w,
+        "FTC",
+        Some("HU"),
+        Some("female"),
+        Some("senior"),
+        Some("women"),
+    )
+    .await;
+    seed_ref(&pool, source_id, "ftc", ftc_w, "manual_review", "active").await;
+
+    let men_ctx = IdentityContext {
+        country_code: Some("HU".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let men = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "ftc",
+        "FTC",
+        &men_ctx,
+    )
+    .await
+    .unwrap();
+    match men {
+        Resolution::Exact { entity_id, .. } => {
+            assert_eq!(entity_id, ferencvaros, "férfi NB I: Ferencváros");
+        }
+        other => panic!("férfi FTC: Exact helyett {other:?}"),
+    }
+
+    let women_ctx = IdentityContext {
+        country_code: Some("HU".into()),
+        gender: Some("female".into()),
+        age_group: Some("senior".into()),
+        branch: Some("women".into()),
+    };
+    let women = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "ftc",
+        "FTC",
+        &women_ctx,
+    )
+    .await
+    .unwrap();
+    match women {
+        Resolution::Exact { entity_id, .. } => {
+            assert_eq!(entity_id, ftc_w, "női kontextus: a női FTC");
+        }
+        other => panic!("női FTC: Exact helyett {other:?}"),
+    }
+}
+
+/// S2 regresszió — `research:livescore:409951`: a LiveScore-ID a férfi és a
+/// női Como 1907-re is él; a férfi `Como 1907`-re mutató aktív ref nem
+/// linkelheti a női Serie A-t a férfi csapatra, hanem a női `Calcio Como
+/// 1907 (W)` entitást kell adni.
+#[tokio::test]
+async fn research_livescore_409951_ref_is_context_scoped() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let it = seed_country(&pool, "IT", "Olaszország").await;
+    let como = seed_team(&pool, "Como 1907", Some(it), "male", "senior", "senior").await;
+    let como_w = seed_team(
+        &pool,
+        "Calcio Como 1907 (W)",
+        Some(it),
+        "female",
+        "senior",
+        "women",
+    )
+    .await;
+    seed_ref(
+        &pool,
+        source_id,
+        "livescore:409951",
+        como,
+        "manual_review",
+        "active",
+    )
+    .await;
+
+    let women_ctx = IdentityContext {
+        country_code: Some("IT".into()),
+        gender: Some("female".into()),
+        age_group: Some("senior".into()),
+        branch: Some("women".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "livescore:409951",
+        "Calcio Como 1907",
+        &women_ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => {
+            assert_eq!(entity_id, como_w, "női Serie A: a női Como");
+        }
+        other => panic!("női Como: Exact helyett {other:?}"),
+    }
+
+    let men_ctx = IdentityContext {
+        country_code: Some("IT".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let men = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "livescore:409951",
+        "Calcio Como 1907",
+        &men_ctx,
+    )
+    .await
+    .unwrap();
+    match men {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, como, "férfi Como 1907"),
+        other => panic!("férfi Como: Exact helyett {other:?}"),
+    }
+}
+
+/// S2 regresszió — `tipplap:napoli` és a név nélküli kontextusú slugok
+/// (`crystal-palace`): a férfi csapatra mutató aktív ref női kontextusban
+/// nem linkelhet a férfi csapatra; a név+kontextus a női entitást adja.
+#[tokio::test]
+async fn tipplap_napoli_and_crystal_palace_refs_are_context_scoped() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let it = seed_country(&pool, "IT", "Olaszország").await;
+    let gb = seed_country(&pool, "GB", "Anglia").await;
+    let napoli = seed_team(&pool, "Napoli", Some(it), "male", "senior", "senior").await;
+    let napoli_w = seed_team(&pool, "Napoli Women", Some(it), "female", "senior", "women").await;
+    seed_ref(
+        &pool,
+        source_id,
+        "napoli",
+        napoli,
+        "manual_review",
+        "active",
+    )
+    .await;
+
+    let palace = seed_team(
+        &pool,
+        "Crystal Palace",
+        Some(gb),
+        "male",
+        "senior",
+        "senior",
+    )
+    .await;
+    let palace_w = seed_team(
+        &pool,
+        "Crystal Palace (női)",
+        Some(gb),
+        "female",
+        "senior",
+        "women",
+    )
+    .await;
+    seed_alias_ctx(
+        &pool,
+        palace,
+        "Crystal Palace",
+        Some("GB"),
+        Some("male"),
+        Some("senior"),
+        Some("senior"),
+    )
+    .await;
+    seed_alias_ctx(
+        &pool,
+        palace_w,
+        "Crystal Palace",
+        Some("GB"),
+        Some("female"),
+        Some("senior"),
+        Some("women"),
+    )
+    .await;
+    seed_ref(
+        &pool,
+        source_id,
+        "crystal-palace",
+        palace,
+        "manual_review",
+        "active",
+    )
+    .await;
+
+    let women_it = IdentityContext {
+        country_code: Some("IT".into()),
+        gender: Some("female".into()),
+        age_group: Some("senior".into()),
+        branch: Some("women".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "napoli",
+        "Napoli",
+        &women_it,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, napoli_w),
+        other => panic!("női Napoli: Exact helyett {other:?}"),
+    }
+
+    let women_gb = IdentityContext {
+        country_code: Some("GB".into()),
+        gender: Some("female".into()),
+        age_group: Some("senior".into()),
+        branch: Some("women".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "crystal-palace",
+        "Crystal Palace",
+        &women_gb,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, palace_w),
+        other => panic!("női Crystal Palace: Exact helyett {other:?}"),
+    }
+
+    let men_it = IdentityContext {
+        country_code: Some("IT".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "napoli",
+        "Napoli",
+        &men_it,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, napoli),
+        other => panic!("férfi Napoli: Exact helyett {other:?}"),
+    }
+}
+
 /// 2026-12-15: a stored kanonikus név és a forrásnév klub-szóban/markerben
 /// eltérő iránya is egzaktul linkel (nem fuzzy): "Pyramids FC" <- "Pyramids",
 /// "FK Sileks" <- "Sileks", "Benfica II" <- "Benfica B".

@@ -53,6 +53,12 @@ pub struct CompetitionMergeReport {
     pub aliases_dropped: i64,
     pub refs_moved: i64,
     pub duplicate_match_groups: i64,
+    pub standings_moved: i64,
+    pub standings_dropped: i64,
+    pub season_team_stats_moved: i64,
+    pub season_team_stats_dropped: i64,
+    pub season_player_stats_moved: i64,
+    pub season_player_stats_dropped: i64,
 }
 
 /// A merge kimenete: megtörtént, vagy már korábban megtörtént (idempotencia).
@@ -335,6 +341,12 @@ pub async fn merge_competition(
 
     let mut matches_moved = 0_i64;
     let mut seasons_merged = 0_i64;
+    let mut standings_moved = 0_i64;
+    let mut standings_dropped = 0_i64;
+    let mut season_team_stats_moved = 0_i64;
+    let mut season_team_stats_dropped = 0_i64;
+    let mut season_player_stats_moved = 0_i64;
+    let mut season_player_stats_dropped = 0_i64;
     for (duplicate_season, survivor_season, _label) in &pair.season_collisions {
         let moved = sqlx::query(
             "UPDATE core.match
@@ -349,6 +361,78 @@ pub async fn merge_competition(
         .await
         .context("ütköző season meccseinek átmozgatása")?;
         matches_moved += moved.rows_affected() as i64;
+
+        // S2: a beolvadó szezon tabella-, csapat- és játékos-statisztikája
+        // nem veszhet el a szezon törlésekor (a standing FK-hibát adna, a
+        // stats-táblák cascade-törölnének). Az ütköző kulcsú beolvadó sorok
+        // eldobandók (a survivor sora marad, mint a team-merge-nél), a többi
+        // átkerül a survivor szezonba.
+        standings_dropped += sqlx::query(
+            "DELETE FROM core.standing d
+              WHERE d.season_id = $1
+                AND EXISTS (SELECT 1 FROM core.standing s
+                             WHERE s.season_id = $2 AND s.team_id = d.team_id)",
+        )
+        .bind(duplicate_season)
+        .bind(survivor_season)
+        .execute(&mut *tx)
+        .await
+        .context("ütköző standing sorok eldobása")?
+        .rows_affected() as i64;
+        standings_moved +=
+            sqlx::query("UPDATE core.standing SET season_id = $1 WHERE season_id = $2")
+                .bind(survivor_season)
+                .bind(duplicate_season)
+                .execute(&mut *tx)
+                .await
+                .context("standing sorok átmozgatása")?
+                .rows_affected() as i64;
+
+        season_team_stats_dropped += sqlx::query(
+            "DELETE FROM fact.season_team_stats d
+              WHERE d.season_id = $1
+                AND EXISTS (SELECT 1 FROM fact.season_team_stats s
+                             WHERE s.season_id = $2 AND s.team_id = d.team_id
+                               AND s.source_id = d.source_id
+                               AND s.stat_key = d.stat_key)",
+        )
+        .bind(duplicate_season)
+        .bind(survivor_season)
+        .execute(&mut *tx)
+        .await
+        .context("ütköző csapat-statisztika sorok eldobása")?
+        .rows_affected() as i64;
+        season_team_stats_moved +=
+            sqlx::query("UPDATE fact.season_team_stats SET season_id = $1 WHERE season_id = $2")
+                .bind(survivor_season)
+                .bind(duplicate_season)
+                .execute(&mut *tx)
+                .await
+                .context("csapat-statisztika sorok átmozgatása")?
+                .rows_affected() as i64;
+
+        season_player_stats_dropped += sqlx::query(
+            "DELETE FROM fact.season_player_stats d
+              WHERE d.season_id = $1
+                AND EXISTS (SELECT 1 FROM fact.season_player_stats s
+                             WHERE s.season_id = $2 AND s.source_id = d.source_id
+                               AND s.source_player_id = d.source_player_id
+                               AND s.stat_key = d.stat_key)",
+        )
+        .bind(duplicate_season)
+        .bind(survivor_season)
+        .execute(&mut *tx)
+        .await
+        .context("ütköző játékos-statisztika sorok eldobása")?
+        .rows_affected() as i64;
+        season_player_stats_moved +=
+            sqlx::query("UPDATE fact.season_player_stats SET season_id = $1 WHERE season_id = $2")
+                .bind(survivor_season)
+                .bind(duplicate_season)
+                .execute(&mut *tx)
+                .await
+                .context("játékos-statisztika sorok átmozgatása")?
+                .rows_affected() as i64;
 
         let deleted = sqlx::query("DELETE FROM core.season WHERE id = $1")
             .bind(duplicate_season)
@@ -487,6 +571,14 @@ pub async fn merge_competition(
             pair.duplicate_competition
         );
     }
+    let season_data = SeasonDataCounts {
+        standings_moved,
+        standings_dropped,
+        season_team_stats_moved,
+        season_team_stats_dropped,
+        season_player_stats_moved,
+        season_player_stats_dropped,
+    };
     insert_audit(
         &mut tx,
         &pair,
@@ -494,6 +586,7 @@ pub async fn merge_competition(
         matches_moved,
         seasons_moved,
         seasons_merged,
+        &season_data,
     )
     .await?;
 
@@ -515,6 +608,12 @@ pub async fn merge_competition(
             aliases_dropped,
             refs_moved,
             duplicate_match_groups,
+            standings_moved,
+            standings_dropped,
+            season_team_stats_moved,
+            season_team_stats_dropped,
+            season_player_stats_moved,
+            season_player_stats_dropped,
         },
     )))
 }
@@ -544,6 +643,18 @@ async fn insert_archive(
                              FROM identity.source_entity_ref r WHERE r.entity_id = $3),
                     'seasons', (SELECT coalesce(jsonb_agg(to_jsonb(s)), '[]'::jsonb)
                                 FROM core.season s WHERE s.competition_id = $5),
+                    'season_standing', (SELECT coalesce(jsonb_agg(to_jsonb(st)), '[]'::jsonb)
+                                        FROM core.standing st
+                                        JOIN core.season s ON s.id = st.season_id
+                                        WHERE s.competition_id = $5),
+                    'season_team_stats', (SELECT coalesce(jsonb_agg(to_jsonb(x)), '[]'::jsonb)
+                                          FROM fact.season_team_stats x
+                                          JOIN core.season s ON s.id = x.season_id
+                                          WHERE s.competition_id = $5),
+                    'season_player_stats', (SELECT coalesce(jsonb_agg(to_jsonb(p)), '[]'::jsonb)
+                                            FROM fact.season_player_stats p
+                                            JOIN core.season s ON s.id = p.season_id
+                                            WHERE s.competition_id = $5),
                     'match_ids', (SELECT coalesce(jsonb_agg(m.id), '[]'::jsonb)
                                   FROM core.match m WHERE m.competition_id = $5),
                     'counts_before', jsonb_build_object(
@@ -601,6 +712,15 @@ async fn finalize_archive(
     Ok(())
 }
 
+struct SeasonDataCounts {
+    standings_moved: i64,
+    standings_dropped: i64,
+    season_team_stats_moved: i64,
+    season_team_stats_dropped: i64,
+    season_player_stats_moved: i64,
+    season_player_stats_dropped: i64,
+}
+
 async fn insert_audit(
     tx: &mut Transaction<'_, Postgres>,
     pair: &Pair,
@@ -608,6 +728,7 @@ async fn insert_audit(
     matches_moved: i64,
     seasons_moved: i64,
     seasons_merged: i64,
+    season_data: &SeasonDataCounts,
 ) -> Result<()> {
     let detail = json!({
         "survivor_name": pair.survivor_name,
@@ -615,6 +736,12 @@ async fn insert_audit(
         "matches_moved": matches_moved,
         "seasons_moved": seasons_moved,
         "seasons_merged": seasons_merged,
+        "standings_moved": season_data.standings_moved,
+        "standings_dropped": season_data.standings_dropped,
+        "season_team_stats_moved": season_data.season_team_stats_moved,
+        "season_team_stats_dropped": season_data.season_team_stats_dropped,
+        "season_player_stats_moved": season_data.season_player_stats_moved,
+        "season_player_stats_dropped": season_data.season_player_stats_dropped,
         "note": note,
     });
     sqlx::query(

@@ -1491,6 +1491,22 @@ pub async fn merge_duplicate(
     //     meccs nélküli híd a törléssel.
     close_match_refs(&mut tx, duplicate, "merge: az áldozat meccs törlése").await?;
 
+    // 6d. Az áldozat meccs törlésével a hozzá tartozó fact.conflict sorok sem
+    //     maradhatnak unresolved (a táblában nincs FK a match-re, így örökösen
+    //     nyitva maradnának). Automatikus lezárás, auditált módon.
+    sqlx::query(
+        "UPDATE fact.conflict
+            SET status='resolved_auto',
+                resolved_at=now(),
+                resolution_reason='a duplikátum meccs törölve (dedupe merge)'
+          WHERE subject_kind='match'
+            AND subject_id=$1
+            AND status='unresolved'",
+    )
+    .bind(duplicate)
+    .execute(&mut *tx)
+    .await?;
+
     sqlx::query("DELETE FROM core.match WHERE id = $1")
         .bind(duplicate)
         .execute(&mut *tx)
@@ -1542,6 +1558,37 @@ pub struct FixtureMatchRow {
     pub source_codes: String,
     pub home_ft: Option<i16>,
     pub away_ft: Option<i16>,
+    pub kickoff_precision: String,
+}
+
+/// Fixture-túlélő prioritás (nagyobb = jobb túlélő): eredmény, pontos
+/// kickoff (a `date_only` placeholder csak végső esetben maradjon meg),
+/// footballdata-forrás, odds, provenance-szám, végül a legkorábbi sor.
+fn fixture_survivor_key(
+    m: &FixtureMatchRow,
+) -> (
+    bool,
+    bool,
+    bool,
+    bool,
+    i64,
+    std::cmp::Reverse<DateTime<Utc>>,
+) {
+    (
+        m.has_result,
+        m.kickoff_precision != "date_only",
+        m.source_codes.split(',').any(|c| c == "footballdata"),
+        m.has_odds,
+        m.provenance_count,
+        std::cmp::Reverse(m.created_at),
+    )
+}
+
+/// Kiválasztja a fixture-csoport túlélő sorát. A korábbi `created_at`-alapú
+/// döntés megtartotta a v1 `date_only` placeholder sort a pontosabb research
+/// sor helyett; itt a pontos kickoff (és az eredmény) előbbre kerül.
+pub fn select_fixture_survivor(matches: &[FixtureMatchRow]) -> Option<&FixtureMatchRow> {
+    matches.iter().max_by_key(|m| fixture_survivor_key(m))
 }
 
 #[derive(Debug, Clone, serde::Serialize)]
@@ -1561,7 +1608,7 @@ pub async fn duplicate_fixture_groups(
     let rows = sqlx::query_as::<_, FixtureMatchRow>(
         "WITH keyed AS (
             SELECT m.id, m.competition_id, m.season_id, m.home_team_id, m.away_team_id,
-                   m.kickoff_at, m.created_at,
+                   m.kickoff_at, m.created_at, m.kickoff_precision,
                    LEAST(m.home_team_id, m.away_team_id) AS lo,
                    GREATEST(m.home_team_id, m.away_team_id) AS hi,
                    (m.kickoff_at AT TIME ZONE 'UTC')::date AS kd
@@ -1595,7 +1642,7 @@ pub async fn duplicate_fixture_groups(
         SELECT k.id AS match_id, k.competition_id, c.name AS competition_name,
                k.season_id, s.label AS season_label,
                k.home_team_id, k.away_team_id, h.name AS home_name, a.name AS away_name,
-               k.kickoff_at, k.created_at,
+               k.kickoff_at, k.created_at, k.kickoff_precision,
                (SELECT count(*) FROM fact.provenance p
                  WHERE p.subject_kind = 'match' AND p.subject_id = k.id)::bigint AS provenance_count,
                EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = k.id) AS has_result,

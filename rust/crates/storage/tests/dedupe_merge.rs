@@ -248,6 +248,48 @@ async fn merge_moves_provenance_and_archives_duplicate() {
     assert_eq!(audit, 1);
 }
 
+/// S2: az áldozat meccs törlésekor a hozzá tartozó nyitott fact.conflict
+/// sorok automatikusan lezárulnak; a túlélő konfliktusai érintetlenek.
+#[tokio::test]
+async fn merge_resolves_duplicate_conflicts() {
+    let pool = test_pool().await;
+    let (survivor, duplicate) = seed_pair(&pool).await;
+    for (subject, field) in [(survivor, "status"), (duplicate, "kickoff_at")] {
+        sqlx::query(
+            "INSERT INTO fact.conflict
+                 (id, subject_kind, subject_id, field_key, severity, status, opened_at)
+             VALUES ($1,'match',$2,$3,'material','unresolved',now())",
+        )
+        .bind(Uuid::now_v7())
+        .bind(subject)
+        .bind(field)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    merge_duplicate(&pool, survivor, duplicate, "konfliktus lezárás teszt")
+        .await
+        .unwrap();
+    let (status, reason): (String, Option<String>) = sqlx::query_as(
+        "SELECT status, resolution_reason FROM fact.conflict
+          WHERE subject_kind='match' AND subject_id=$1",
+    )
+    .bind(duplicate)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(status, "resolved_auto");
+    assert!(reason.unwrap().contains("duplikátum"));
+    let survivor_status: String = sqlx::query_scalar(
+        "SELECT status FROM fact.conflict WHERE subject_kind='match' AND subject_id=$1",
+    )
+    .bind(survivor)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(survivor_status, "unresolved");
+}
+
 /// A merge után a túlélő nem eshet ki a napi feedből: a hiányzó napi
 /// publish_gate-et át kell venni az áldozattól.
 #[tokio::test]

@@ -159,6 +159,57 @@ fn parses_extended_league_from_general_table() {
     assert_eq!(odds[0].payload["quotes"][0]["price"], 2.30);
 }
 
+const MIXED_GENDER_PAGE: &str = r##"<!DOCTYPE html><html><body>
+<select id="dates" name="date">
+  <option value="2026-12-13" selected="selected">2026. 12. 13. (ma)</option>
+</select>
+<table border="0" class="table_format" id="calcTableDesktop">
+  <tr><th colspan="9" class="tleft">Labdarúgás – Olasz A</th></tr>
+  <tr data-event="5636201">
+    <td width="80" data-market-number>1</td><td width="46" data-min-combi>1</td>
+    <td width="100%"><div><a href="#" data-event-name>Napoli - Milan</a></div></td>
+    <td width="64" class="item" data-name="H"><strong data-odds>2.10</strong></td>
+    <td width="64" class="item" data-name="D"><strong data-odds>3.40</strong></td>
+    <td width="64" class="item" data-name="V"><strong data-odds>3.10</strong></td>
+    <td width="72">12.13.</td><td width="72">19:45</td><td width="58"></td>
+  </tr>
+  <tr><th colspan="9" class="tleft">Labdarúgás – Olasz A, női</th></tr>
+  <tr data-event="5636202">
+    <td width="80" data-market-number>2</td><td width="46" data-min-combi>1</td>
+    <td width="100%"><div><a href="#" data-event-name>Napoli - Juventus</a></div></td>
+    <td width="64" class="item" data-name="H"><strong data-odds>2.50</strong></td>
+    <td width="64" class="item" data-name="D"><strong data-odds>3.20</strong></td>
+    <td width="64" class="item" data-name="V"><strong data-odds>2.70</strong></td>
+    <td width="72">12.13.</td><td width="72">14:00</td><td width="58"></td>
+  </tr>
+</table>
+</body></html>"##;
+
+/// S2: ugyanaz a csapat-slug (`napoli`) a férfi és a női ligában ugyanabban
+/// a napi capture-ben — mindkét kontextusú team_identity megfigyelés kimenjen,
+/// különben az első liga neme ragad a másikra.
+#[test]
+fn same_slug_in_mens_and_womens_league_emits_both_contexts() {
+    let mut context = ctx("2026-12-13");
+    context.request_key = "tipplap:day:2026-12-13".into();
+    let obs = TipplapAdapter
+        .parse(&raw(MIXED_GENDER_PAGE.as_bytes()), &context)
+        .unwrap();
+    let napoli: Vec<_> = obs
+        .iter()
+        .filter(|o| o.aspect == "team_identity" && o.payload["source_entity_id"] == "napoli")
+        .collect();
+    assert_eq!(napoli.len(), 2, "férfi és női Napoli is kell");
+    let genders: std::collections::BTreeSet<_> = napoli
+        .iter()
+        .map(|o| o.payload["gender"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        genders,
+        ["female", "male"].into_iter().map(String::from).collect()
+    );
+}
+
 #[test]
 fn markets_job_targets_the_event_endpoint() {
     use football_domain::policy::FetchJob;

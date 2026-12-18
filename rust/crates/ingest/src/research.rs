@@ -475,10 +475,18 @@ impl ResearchAdapter {
             // a többi ország azonos nevű versenyét (S89 adatkorrupció).
             let competition_ref = format!("{comp_name}|{country_code}");
             for (key, team) in [(&home_key, &m.teams.home), (&away_key, &m.teams.away)] {
-                if !seen_teams.insert(key.clone()) {
+                // A napi dokumentumban ugyanaz az ESPN/LiveScore csapat-ID a
+                // férfi és a női (vagy utánpótlás-) meccsen is szerepelhet
+                // (pl. `espn:11337` Kolumbia férfi és női válogatottja).
+                // A kulcs ezért a kontextust is tartalmazza: mindkét
+                // team_identity megfigyelés kimenjen, különben az első
+                // előfordulás neme ragad a másik ágra (2026-12-01..05 WWC
+                // selejtező 28 férfi-csapatos duplikátuma).
+                let (gender, age_group, branch) = team_context_with_name(&comp_name, &team.name);
+                let seen_key = format!("{key}|{gender}|{age_group}|{branch}");
+                if !seen_teams.insert(seen_key) {
                     continue;
                 }
-                let (gender, age_group, branch) = team_context_with_name(&comp_name, &team.name);
                 observations.push(Observation {
                     entity_kind: "team".into(),
                     aspect: "team_identity".into(),
@@ -1106,7 +1114,7 @@ pub(crate) fn name_has_women_marker(name: &str) -> bool {
     marked || lower.ends_with(" w")
 }
 
-fn team_context_with_name(
+pub(crate) fn team_context_with_name(
     competition_name: &str,
     team_name: &str,
 ) -> (&'static str, &'static str, &'static str) {

@@ -140,6 +140,60 @@ fn grouping_splits_a_day_by_competition() {
     assert!(days[1].teams.iter().all(|t| t.name.starts_with('B')));
 }
 
+fn team_ctx(id: &str, name: &str, gender: &str, branch: &str) -> Observation {
+    Observation {
+        entity_kind: "team".into(),
+        aspect: "team_identity".into(),
+        natural_key: id.into(),
+        source_record_key: id.into(),
+        observed_at: chrono::Utc::now(),
+        payload: serde_json::json!({
+            "id": null, "source_entity_id": id, "name": name,
+            "country_code": "IT", "gender": gender, "age_group": "senior",
+            "branch": branch
+        }),
+    }
+}
+
+/// S2: ugyanaz a forrás-slug a férfi és a női meccsen is előfordulhat
+/// ugyanabban a napi capture-ben (tipplap `napoli`, research `espn:*`). A
+/// verseny szerinti csoportnak a hozzá illő kontextusú team_identity payloadot
+/// kell kapnia, nem az elsőként látottat.
+#[test]
+fn grouping_picks_team_payload_matching_the_competition_context() {
+    let observations = vec![
+        team_ctx("napoli", "Napoli", "male", "senior"),
+        team_ctx("napoli", "Napoli", "female", "women"),
+        team_ctx("milan", "Milan", "male", "senior"),
+        team_ctx("juventus", "Juventus", "female", "women"),
+        match_core("Serie A", "IT", "m-men", "napoli", "milan"),
+        match_core("Women's Serie A", "IT", "m-women", "napoli", "juventus"),
+    ];
+    let days = NormalizedDay::grouped_from_observations(&observations).unwrap();
+    assert_eq!(days.len(), 2);
+    let men = days
+        .iter()
+        .find(|d| d.competition.name == "Serie A")
+        .unwrap();
+    let women = days
+        .iter()
+        .find(|d| d.competition.name == "Women's Serie A")
+        .unwrap();
+    let men_home = men
+        .teams
+        .iter()
+        .find(|t| t.source_entity_id == "napoli")
+        .unwrap();
+    let women_home = women
+        .teams
+        .iter()
+        .find(|t| t.source_entity_id == "napoli")
+        .unwrap();
+    assert_eq!(men_home.gender, "male");
+    assert_eq!(women_home.gender, "female");
+    assert_eq!(women_home.branch, "women");
+}
+
 #[test]
 fn grouping_rejects_missing_match_meta() {
     let observations = vec![team("a1", "A1")];

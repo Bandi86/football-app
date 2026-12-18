@@ -81,6 +81,90 @@ async fn conflicting_sources_produce_blocker_and_withheld_gate() {
     assert_eq!(state, football_domain::PublishState::Withheld);
 }
 
+/// S2: a persist_report a megszűnt blokkerek fact.conflict sorait
+/// automatikusan lezárja, a még aktív blokkerét nyitva hagyja.
+#[tokio::test]
+async fn persist_report_resolves_conflicts_that_are_no_longer_blockers() {
+    use football_domain::{Finding, VerificationReport};
+    use football_verification::persist::persist_report;
+
+    let pool = test_pool().await;
+    let match_id = uuid::Uuid::now_v7();
+    let blocked = VerificationReport {
+        findings: vec![
+            Finding::blocker("MATERIAL_SOURCE_CONFLICT", "kickoff_at", "kickoff ütközés"),
+            Finding::blocker("MATERIAL_SOURCE_CONFLICT", "result", "eredmény ütközés"),
+        ],
+    };
+    persist_report(&pool, match_id, &blocked, "verification-test-1.0")
+        .await
+        .unwrap();
+    let unresolved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM fact.conflict
+          WHERE subject_kind='match' AND subject_id=$1 AND status='unresolved'",
+    )
+    .bind(match_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unresolved, 2);
+
+    // Második futás: a kickoff blokker megszűnt, az eredmény blokker marad.
+    let partial = VerificationReport {
+        findings: vec![Finding::blocker(
+            "MATERIAL_SOURCE_CONFLICT",
+            "result",
+            "eredmény ütközés",
+        )],
+    };
+    persist_report(&pool, match_id, &partial, "verification-test-1.1")
+        .await
+        .unwrap();
+    let kickoff: (
+        String,
+        Option<chrono::DateTime<chrono::Utc>>,
+        Option<String>,
+    ) = sqlx::query_as(
+        "SELECT status, resolved_at, resolution_reason FROM fact.conflict
+              WHERE subject_kind='match' AND subject_id=$1 AND field_key='kickoff_at'",
+    )
+    .bind(match_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(kickoff.0, "resolved_auto");
+    assert!(kickoff.1.is_some());
+    assert!(kickoff.2.unwrap().contains("verification-test-1.1"));
+    let result_status: String = sqlx::query_scalar(
+        "SELECT status FROM fact.conflict
+          WHERE subject_kind='match' AND subject_id=$1 AND field_key='result'",
+    )
+    .bind(match_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(result_status, "unresolved");
+
+    // Harmadik futás: nincs blokker, minden nyitott konfliktus lezárul.
+    persist_report(
+        &pool,
+        match_id,
+        &VerificationReport { findings: vec![] },
+        "verification-test-1.2",
+    )
+    .await
+    .unwrap();
+    let unresolved: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM fact.conflict
+          WHERE subject_kind='match' AND subject_id=$1 AND status='unresolved'",
+    )
+    .bind(match_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(unresolved, 0);
+}
+
 #[tokio::test]
 async fn resolved_material_conflict_no_longer_blocks_the_rule() {
     let pool = test_pool().await;

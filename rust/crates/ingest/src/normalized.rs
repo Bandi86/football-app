@@ -791,14 +791,21 @@ impl NormalizedDay {
             season_label: String,
         }
 
-        let mut team_payloads: HashMap<String, Observation> = HashMap::new();
+        // Egy forrás-slug több kontextusban is előfordulhat ugyanabban a
+        // napi capture-ben (férfi és női csapat, pl. `napoli`, `espn:11337`).
+        // Ilyenkor az összes team_identity payloadot meg kell őrizni, és a
+        // csoporthoz (versenyhez) a kontextusához illőt kell választani —
+        // a korábbi első-nyer alapon kulcsolt térkép a másik ágra férfi/női
+        // csapatot kevert.
+        let mut team_payloads: HashMap<String, Vec<Observation>> = HashMap::new();
         for obs in observations {
             if obs.aspect == "team_identity"
                 && let Some(id) = obs.payload.get("source_entity_id").and_then(|v| v.as_str())
             {
                 team_payloads
                     .entry(id.to_string())
-                    .or_insert_with(|| obs.clone());
+                    .or_default()
+                    .push(obs.clone());
             }
         }
 
@@ -860,7 +867,12 @@ impl NormalizedDay {
             }
             let mut slice: Vec<Observation> = Vec::new();
             for id in &team_ids {
-                if let Some(team) = team_payloads.get(id) {
+                if let Some(candidates) = team_payloads.get(id)
+                    && let Some(team) = candidates
+                        .iter()
+                        .find(|c| team_payload_matches_context(&key.name, &c.payload))
+                        .or_else(|| candidates.first())
+                {
                     slice.push(team.clone());
                 }
             }
@@ -883,6 +895,18 @@ impl NormalizedDay {
         }
         Ok(days)
     }
+}
+
+/// A team_identity payload kontextusa (gender/age_group/branch) egyezik-e a
+/// verseny nevéből és a csapatnévből levezethető kontextussal. A csoport
+/// (verseny) és a csapatnév alapján választja ki a több ágon látott azonos
+/// forrás-slug közül a megfelelő ágat (férfi/női/utánpótlás).
+fn team_payload_matches_context(competition_name: &str, payload: &serde_json::Value) -> bool {
+    let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let (gender, age_group, branch) =
+        crate::research::team_context_with_name(competition_name, name);
+    let field = |key: &str| payload.get(key).and_then(|v| v.as_str()).unwrap_or("");
+    field("gender") == gender && field("age_group") == age_group && field("branch") == branch
 }
 
 impl From<&FixtureSource> for NormalizedDay {

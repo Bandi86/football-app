@@ -590,6 +590,225 @@ async fn merge_backfills_aliases_for_future_lookup() {
     );
 }
 
+async fn seed_standing(
+    pool: &PgPool,
+    season: Uuid,
+    team: Uuid,
+    position: i16,
+    source: Uuid,
+    day: u32,
+) {
+    let captured = Utc
+        .with_ymd_and_hms(2026, 11, day, 12, 0, 0)
+        .single()
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO core.standing (season_id, team_id, position, source_id, captured_at)
+         VALUES ($1,$2,$3,$4,$5)",
+    )
+    .bind(season)
+    .bind(team)
+    .bind(position)
+    .bind(source)
+    .bind(captured)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_team_stats(
+    pool: &PgPool,
+    season: Uuid,
+    team: Uuid,
+    source: Uuid,
+    stat_key: &str,
+    value: i32,
+    day: u32,
+) {
+    let captured = Utc
+        .with_ymd_and_hms(2026, 11, day, 12, 0, 0)
+        .single()
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO fact.season_team_stats
+             (season_id, team_id, source_id, captured_at, stat_key, value)
+         VALUES ($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(season)
+    .bind(team)
+    .bind(source)
+    .bind(captured)
+    .bind(stat_key)
+    .bind(value)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+async fn seed_player_stats(
+    pool: &PgPool,
+    season: Uuid,
+    source: Uuid,
+    source_player_id: &str,
+    stat_key: &str,
+    value: i32,
+    day: u32,
+) {
+    let captured = Utc
+        .with_ymd_and_hms(2026, 11, day, 12, 0, 0)
+        .single()
+        .unwrap();
+    sqlx::query(
+        "INSERT INTO fact.season_player_stats
+             (season_id, source_id, captured_at, source_player_id, stat_key, value)
+         VALUES ($1,$2,$3,$4,$5,$6)",
+    )
+    .bind(season)
+    .bind(source)
+    .bind(captured)
+    .bind(source_player_id)
+    .bind(stat_key)
+    .bind(value)
+    .execute(pool)
+    .await
+    .unwrap();
+}
+
+/// S81/S2: ütköző szezonnál a beolvadó szezon tabella-, csapat- és
+/// játékos-statisztika sorai nem veszhetnek el csendben (a season törlése
+/// FK-hibát adna vagy cascade-törölne): az ütköző kulcsú beolvadó sorok
+/// eldobandók (a survivor sora marad), a többi átkerül a survivor szezonba.
+#[tokio::test]
+async fn merge_moves_season_standing_and_stats_on_collision() {
+    let pool = test_pool().await;
+    let country = seed_country(&pool, "MX", "Mexico").await;
+    let source = seed_source(&pool, "test-comp-merge-season-data").await;
+
+    let survivor = seed_competition(&pool, Some(country), "Liga Femenil", "Liga Femenil").await;
+    let duplicate = seed_competition(
+        &pool,
+        Some(country),
+        "Liga Femenil Apertura",
+        "Liga Femenil Apertura",
+    )
+    .await;
+    let survivor_season = seed_season(&pool, survivor.competition, "2026/27").await;
+    let duplicate_season = seed_season(&pool, duplicate.competition, "2026/27").await;
+    let team_a = seed_team(&pool, country, "Equipo A").await;
+    let team_b = seed_team(&pool, country, "Equipo B").await;
+
+    // Standing: team_a ütközik (a survivor sora marad), team_b átkerül.
+    seed_standing(&pool, survivor_season, team_a, 1, source, 1).await;
+    seed_standing(&pool, duplicate_season, team_a, 2, source, 2).await;
+    seed_standing(&pool, duplicate_season, team_b, 5, source, 2).await;
+
+    // season_team_stats: (team_a, wins) ütközik, a többi átkerül.
+    seed_team_stats(&pool, survivor_season, team_a, source, "wins", 3, 1).await;
+    seed_team_stats(&pool, duplicate_season, team_a, source, "wins", 4, 2).await;
+    seed_team_stats(&pool, duplicate_season, team_a, source, "draws", 2, 2).await;
+    seed_team_stats(&pool, duplicate_season, team_b, source, "wins", 1, 2).await;
+
+    // season_player_stats: (p1, goals) ütközik, a többi átkerül.
+    seed_player_stats(&pool, survivor_season, source, "p1", "goals", 2, 1).await;
+    seed_player_stats(&pool, duplicate_season, source, "p1", "goals", 5, 2).await;
+    seed_player_stats(&pool, duplicate_season, source, "p1", "assists", 1, 2).await;
+    seed_player_stats(&pool, duplicate_season, source, "p2", "goals", 4, 2).await;
+
+    let outcome = merge_competition(
+        &pool,
+        survivor.entity,
+        duplicate.entity,
+        "S2 szezon-adat merge teszt",
+        true,
+    )
+    .await
+    .unwrap();
+    let report = match outcome {
+        CompetitionMergeOutcome::Merged(report) => report,
+        CompetitionMergeOutcome::AlreadyMerged { .. } => panic!("az első merge nem futhatott le"),
+    };
+    assert_eq!(report.standings_moved, 1);
+    assert_eq!(report.standings_dropped, 1);
+    assert_eq!(report.season_team_stats_moved, 2);
+    assert_eq!(report.season_team_stats_dropped, 1);
+    assert_eq!(report.season_player_stats_moved, 2);
+    assert_eq!(report.season_player_stats_dropped, 1);
+
+    // A beolvadó szezon törlődött, adatai a survivor szezonban vannak.
+    assert_eq!(
+        count(
+            &pool,
+            &format!(
+                "SELECT count(*) FROM core.season WHERE id='{}'",
+                duplicate_season
+            )
+        )
+        .await,
+        0
+    );
+    let standing: Vec<(Uuid, i16)> = sqlx::query_as(
+        "SELECT team_id, position FROM core.standing WHERE season_id=$1 ORDER BY position",
+    )
+    .bind(survivor_season)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        standing,
+        vec![(team_a, 1), (team_b, 5)],
+        "az ütköző standingnál a survivor sora marad"
+    );
+    let team_stats: Vec<(Uuid, String, i32)> = sqlx::query_as(
+        "SELECT team_id, stat_key, value::int FROM fact.season_team_stats
+         WHERE season_id=$1 ORDER BY team_id, stat_key",
+    )
+    .bind(survivor_season)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        team_stats,
+        vec![
+            (team_a, "draws".to_string(), 2),
+            (team_a, "wins".to_string(), 3),
+            (team_b, "wins".to_string(), 1),
+        ],
+        "az ütköző csapat-statisztikánál a survivor sora marad"
+    );
+    let player_stats: Vec<(String, String, i32)> = sqlx::query_as(
+        "SELECT source_player_id, stat_key, value::int FROM fact.season_player_stats
+         WHERE season_id=$1 ORDER BY source_player_id, stat_key",
+    )
+    .bind(survivor_season)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    assert_eq!(
+        player_stats,
+        vec![
+            ("p1".to_string(), "assists".to_string(), 1),
+            ("p1".to_string(), "goals".to_string(), 2),
+            ("p2".to_string(), "goals".to_string(), 4),
+        ],
+        "az ütköző játékos-statisztikánál a survivor sora marad"
+    );
+    assert_eq!(
+        count(
+            &pool,
+            &format!(
+                "SELECT count(*) FROM ops.entity_merge_archive
+                 WHERE survivor_entity_id='{}' AND payload->'season_standing' IS NOT NULL
+                   AND payload->'season_team_stats' IS NOT NULL
+                   AND payload->'season_player_stats' IS NOT NULL",
+                survivor.entity
+            )
+        )
+        .await,
+        1,
+        "az archív payload megőrzi a beolvadó szezon adatait"
+    );
+}
+
 /// S84: cross-source névváltozat (pl. "Turkish Super Lig" vs "Süper Lig")
 /// csak --force-szal merge-elhető, és a merge után a beolvadó neve aliasként
 /// a túlélőn marad, hogy a következő ingest ne hozza létre újra.

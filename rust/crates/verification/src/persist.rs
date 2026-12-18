@@ -68,6 +68,34 @@ pub async fn persist_report(
         }
     }
 
+    // S2: a megszűnt blokkerek konfliktus-sorai ne maradjanak unresolved.
+    // Amelyik mezőn a mostani jelentés szerint már nincs blokker, annak a
+    // nyitott konfliktusát automatikusan lezárjuk (a finding-öket lentebb már
+    // felvettük/újranyitottuk, így a készlet a mostani állapotot tükrözi).
+    let mut blocker_fields: Vec<String> = report
+        .findings
+        .iter()
+        .filter(|f| f.severity == Severity::Blocker)
+        .map(|f| f.field.to_string())
+        .collect();
+    blocker_fields.sort();
+    blocker_fields.dedup();
+    sqlx::query(
+        "UPDATE fact.conflict
+            SET status='resolved_auto',
+                resolved_at=now(),
+                resolution_reason=$3
+          WHERE subject_kind='match'
+            AND subject_id=$1
+            AND status='unresolved'
+            AND NOT (field_key = ANY($2))",
+    )
+    .bind(match_id)
+    .bind(&blocker_fields)
+    .bind(format!("nincs aktív blokker ({rule_set_version})"))
+    .execute(&mut *tx)
+    .await?;
+
     for field in [
         "home_team_id",
         "away_team_id",

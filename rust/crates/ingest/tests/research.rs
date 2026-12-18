@@ -125,6 +125,49 @@ const DETAIL_FULL: &str = r#"{
 /// S148: a research éjfél UTC-vel jelölt kezdései valójában csak dátumot
 /// hordoznak — `date_only` precízióval kell bejutniuk, hogy a kliens ne
 /// mutasson hamis 01:00-as kezdést.
+/// S2: ugyanaz az ESPN-csapat-ID a férfi és a női meccsen ugyanabban a napi
+/// dokumentumban (`espn:359` Kolumbia férfi + női) — mindkét kontextusú
+/// team_identity megfigyelés kimenjen.
+#[test]
+fn day_parse_emits_both_genders_for_shared_team_id() {
+    let shared = r#"{
+      "meta": { "generated_at": "2026-12-01T09:00:00Z" },
+      "data": [
+        {
+          "uid": "espn:900001",
+          "kickoff": { "utc": "2026-12-01T18:00:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "scheduled" },
+          "competition": { "name": "International Friendly", "country": "INT", "country_name": "World" },
+          "teams": { "home": { "id": "359", "name": "Colombia" },
+                     "away": { "id": "360", "name": "Mexico" } }
+        },
+        {
+          "uid": "espn:900002",
+          "kickoff": { "utc": "2026-12-01T20:00:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "scheduled" },
+          "competition": { "name": "Women's World Cup Qualification", "country": "INT", "country_name": "World" },
+          "teams": { "home": { "id": "359", "name": "Colombia" },
+                     "away": { "id": "361", "name": "Chile" } }
+        }
+      ]
+    }"#;
+    let adapter = ResearchAdapter::default();
+    let obs = adapter.parse(&raw(shared), &ctx("day:2026-12-01")).unwrap();
+    let colombia: Vec<_> = obs
+        .iter()
+        .filter(|o| o.aspect == "team_identity" && o.source_record_key == "espn:359")
+        .collect();
+    assert_eq!(colombia.len(), 2, "férfi és női Kolumbia is kell");
+    let genders: std::collections::BTreeSet<_> = colombia
+        .iter()
+        .map(|o| o.payload["gender"].as_str().unwrap().to_string())
+        .collect();
+    assert_eq!(
+        genders,
+        ["female", "male"].into_iter().map(String::from).collect()
+    );
+}
+
 #[test]
 fn midnight_kickoff_is_marked_date_only() {
     let daily = r#"{

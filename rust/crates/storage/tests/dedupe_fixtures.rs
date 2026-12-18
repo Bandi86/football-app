@@ -6,7 +6,7 @@ use chrono::{TimeZone, Utc};
 use football_storage::object_store::StoredArtifact;
 use football_storage::repositories::dedupe::{
     duplicate_fixture_groups, is_same_fixture, is_same_instant_fixture, merge_duplicate,
-    same_fixture_any_day, same_fixture_identity, straddling_fixture_pairs,
+    same_fixture_any_day, same_fixture_identity, select_fixture_survivor, straddling_fixture_pairs,
 };
 use football_storage::repositories::worker::{RawCapture, persist_raw};
 use football_storage::test_support::test_pool;
@@ -229,6 +229,52 @@ async fn same_day_different_kickoff_equal_result_is_one_group_and_merges() {
     .await
     .unwrap();
     assert_eq!(audit, 1);
+}
+
+/// S2: a fixture-túlélő a pontos kickoffú sort választja a korábban létrehozott
+/// `date_only` placeholder helyett (v1 import vs research sor, Teplice eset).
+#[tokio::test]
+async fn fixture_survivor_prefers_exact_kickoff_over_older_date_only_placeholder() {
+    let pool = test_pool().await;
+    let a = Utc.with_ymd_and_hms(2015, 9, 19, 12, 0, 0).unwrap();
+    let b = Utc.with_ymd_and_hms(2015, 9, 19, 18, 0, 0).unwrap();
+    let (_comp, _season, _h, _a, id_a, id_b) =
+        seed_fixture_pair(&pool, a, b, None, None, false).await;
+    sqlx::query(
+        "UPDATE core.match SET kickoff_precision='date_only', created_at='2026-01-01 10:00+00' WHERE id=$1",
+    )
+    .bind(id_a)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "UPDATE core.match SET kickoff_precision='exact', created_at='2026-01-02 10:00+00' WHERE id=$1",
+    )
+    .bind(id_b)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let groups = duplicate_fixture_groups(&pool, None, None, None)
+        .await
+        .unwrap();
+    assert_eq!(groups.len(), 1);
+    let survivor = select_fixture_survivor(&groups[0].matches).expect("van túlélő");
+    assert_eq!(
+        survivor.match_id, id_b,
+        "a pontos kickoffú sor a túlélő, nem a korábbi date_only placeholder"
+    );
+    merge_duplicate(&pool, survivor.match_id, id_a, "S2 túlélő-választás teszt")
+        .await
+        .unwrap();
+    let (kickoff, precision): (chrono::DateTime<Utc>, String) =
+        sqlx::query_as("SELECT kickoff_at, kickoff_precision FROM core.match WHERE id=$1")
+            .bind(id_b)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    assert_eq!(kickoff, b);
+    assert_eq!(precision, "exact");
 }
 
 #[tokio::test]
