@@ -357,3 +357,60 @@ lefedettség + visszamenőleges backfill.
 
 **Átadó:** `~/Documents/Obsidian Vault/notes/handoff-2026-12-17-statsinfo.md`
 **Emlékeztető cron:** `9acb0e5c4684` (2026-12-18 08:30 CET, once, origin).
+
+---
+
+## §12 Állapot 2026-12-18 (folytatás lezárva)
+
+**Kész (commit-ek):** `1638592` (backfill + coverage script), `a526e96`
+(Fázis 2: események + felállás), `ebf0458` (Fázis 2 tesztek),
+`0e7a039` (két adathiány-bug javítva).
+
+**Mért lefedettség (12-04..12-17, v2 finished exact 3436):**
+
+- statsinfo-linkelt **1425 (41,5%)**; ebből xG-s **491**
+- `fact.match_stats` statsinfo sorból **1058** (493 xG)
+- `fact.match_team_stats` **28 528** sor (1058 meccs)
+- `fact.match_incidents` **3514** esemény / **531** meccs (ezek mind üresek voltak)
+- `fact.match_lineups` **5049** sor / **168** meccs (mind üresek voltak)
+- `statsinfo_source_entity_ref`: **1500** (1 `superseded`)
+
+**Ahol a lefedettség szűk (a 41,5% miért nem több):**
+
+- a v2-ben nincs meg a statsinfo liga (más név, alsóbb osztály, egyetemi/utánpótlás)
+- 441 linkelt meccsnek nincs `stats`-a (a statsinfo game-doc üres: csak
+  esemény van, statisztika nincs) — ez nem hiba
+- a csapatnév-feloldás a maradékban 8 eset (Taichung, Chindia, Miedz,
+  Real Madrid U-19, Feyenoord U-19) — ország nélküli/utánpótlás név
+
+**Javított bugok 2026-12-18:**
+
+1. Egy kanonikus meccshez EGY `active` statsinfo ref tartozhat. A forrás néha
+   kétszer listázza ugyanazt a meccset (Costa Rica: „Apertura” + „Playoffs”,
+   azonos időponttal/eredménnyel) → a második game-id `superseded` refet kap.
+2. `match_detail` forrás-preferencia: az ÜRES research `match_stats` sor nem
+   előzheti meg a valódi adatot adó forrást. 147 ilyen meccs volt; ebből
+   26-nál az API null-t adott `shots`/`corners`-re a statsinfo sor ellenére.
+   Az adattartalom lett az első `ORDER BY` kulcs. Új teszt:
+   `match_detail_skips_empty_research_stats_row`.
+
+**Automatizáció (ellenőrizve 2026-12-18 10:35-kor):**
+
+- órás `v2-imports.sh` (data-guardian 8–18 :35) futtatja: match-insight,
+  player, statsinfo — a tegnapra és a ma-ra; a logban `kesz (rc=0)`.
+- `v2-gap-guardian.py --days 10` → „OK: mind egyben”
+- `v2-data-audit.py --days 3` → 12-16, 12-17 `ok`
+- `daily-check.sh` → `VÉGEREDMÉNY: ZÖLD`
+- `integrity --from 12-04 --to 12-17` és globális `integrity` is **OK**
+
+**Nyitva (nem kész):**
+
+- **Élő pontszám:** a live státusz + perc megy (research út), de a live
+  `score` a forrásban null. A statsinfo feed `score1/score2`-t ad, de a v2-ben
+  nincs live-score tároló oszlop → külön szelet.
+- **`player_entity_id`** a statsinfo sorokban NULL: a statsinfo `plId` nem a
+  FotMob `fm:` id (3092 mintából 131 egyezett) → játékos-entitás feloldás.
+- **`pstats`** 22 oszlopos fix sorrend: az oszlopok jelentése részben
+  kalibrálva (gól/lap/assziszt egyezik), de a teljes séma még nincs.
+- **Teljes 2025-05.. backfill** (a 14 napos minta 41,5%).
+- **Licenc/ToS** — a user döntése.
