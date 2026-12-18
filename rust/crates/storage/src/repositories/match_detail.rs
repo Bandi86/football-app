@@ -370,7 +370,24 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
              -- adó sorok mögé kerül; a hiányzó xG-t a fenti COALESCE pótolja.
              -- 2026-12-17: a statsinfo enrichment (xG + 24-33 stat) a research
              -- mögé kerül, de az understat elé (az xG-t is adja, nem csak azt).
-             ORDER BY (src.code = 'research') DESC,
+             -- 2026-12-18: az ÜRES sor (nincs egyetlen kanonikus mező sem) nem
+             -- előzheti meg a valódi adatot adó forrást — a research-nek lehet
+             -- stat nélküli sora, miközben a statsinfo hozza a lövéseket.
+             -- Az adattartalom az ELSŐ kulcs (különben a nem-research sor is
+             -- false-t kapna és a forrás-kulcs döntene), a preferencia csak
+             -- az azonos tartalmú sorok között.
+             ORDER BY (ms.home_shots IS NOT NULL OR ms.away_shots IS NOT NULL
+                       OR ms.home_shots_on_target IS NOT NULL
+                       OR ms.away_shots_on_target IS NOT NULL
+                       OR ms.home_corners IS NOT NULL
+                       OR ms.away_corners IS NOT NULL
+                       OR ms.home_fouls IS NOT NULL
+                       OR ms.away_fouls IS NOT NULL
+                       OR ms.home_red IS NOT NULL
+                       OR ms.away_red IS NOT NULL
+                       OR ms.home_yellow IS NOT NULL
+                       OR ms.away_yellow IS NOT NULL) DESC,
+                      (src.code = 'research') DESC,
                       (src.code = 'statsinfo') DESC,
                       (src.code = 'understat') ASC,
                       ms.captured_at DESC

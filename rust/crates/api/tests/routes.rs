@@ -696,6 +696,83 @@ async fn match_detail_incidents_are_ordered_and_stats_prefer_research() {
     assert_eq!(value["stats_source"], "research");
 }
 
+/// 2026-12-18: ha a research sora ÜRES (minden kanonikus mező NULL), nem
+/// előzheti meg a valódi adatot adó forrást — különben az API null-t ad
+/// lövésekre/szögletekre, miközben a statsinfo sor hozza őket.
+#[tokio::test]
+async fn match_detail_skips_empty_research_stats_row() {
+    let pool = test_pool().await;
+    let base = seed_day_base(&pool).await;
+    let match_id = seed_day_match(&pool, &base, 23).await;
+
+    let research_id = Uuid::now_v7();
+    let statsinfo_id = Uuid::now_v7();
+    for (id, code, name) in [
+        (research_id, "research", "Research"),
+        (statsinfo_id, "statsinfo", "statsinfo.co"),
+    ] {
+        sqlx::query("INSERT INTO ops.source (id, code, display_name) VALUES ($1,$2,$3)")
+            .bind(id)
+            .bind(code)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+    }
+
+    // A research sor ÜRES (csak a sor létezik, egy mező sincs kitöltve), és
+    // frissebb, mint a statsinfo.
+    sqlx::query(
+        "INSERT INTO fact.match_stats (match_id, source_id, captured_at) VALUES ($1,$2,$3)",
+    )
+    .bind(match_id)
+    .bind(research_id)
+    .bind(Utc.with_ymd_and_hms(2026, 11, 21, 12, 0, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO fact.match_stats
+         (match_id, source_id, captured_at, home_shots, away_shots, home_corners, home_xg)
+         VALUES ($1,$2,$3,11,7,4,1.35)",
+    )
+    .bind(match_id)
+    .bind(statsinfo_id)
+    .bind(Utc.with_ymd_and_hms(2026, 11, 20, 20, 0, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let app = router(AppState {
+        pool,
+        read_token: "read-test".into(),
+        ops_token: "ops-test".into(),
+        data_dir: std::env::temp_dir(),
+    });
+    let response = app
+        .oneshot(
+            Request::builder()
+                .uri(format!("/v1/match/{match_id}"))
+                .header("authorization", "Bearer read-test")
+                .body(Body::empty())
+                .unwrap(),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let value: serde_json::Value = serde_json::from_slice(&bytes).unwrap();
+
+    assert_eq!(value["home_shots"], 11, "az üres research sor nem nyerhet");
+    assert_eq!(value["away_shots"], 7);
+    assert_eq!(value["home_corners"], 4);
+    assert_eq!(value["stats_source"], "statsinfo");
+    assert!(
+        (value["home_xg"].as_f64().unwrap() - 1.35).abs() < 1e-6,
+        "xG a statsinfo sorból"
+    );
+}
+
 #[tokio::test]
 async fn competitions_list_and_detail_return_gated_matches() {
     let pool = test_pool().await;

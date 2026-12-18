@@ -661,21 +661,63 @@ pub async fn run(
                     write_incidents_if_absent(pool, match_id, source_id, Utc::now(), &game).await?;
                 report.written_lineups +=
                     write_lineups_if_absent(pool, match_id, source_id, Utc::now(), &game).await?;
-                // a forrás-ref rögzítése (statsinfo:<game_id> → core.match.id)
-                sqlx::query(
-                    "INSERT INTO identity.source_entity_ref
-                     (id, source_id, entity_kind, source_entity_id, entity_id, method,
-                      confidence, status, reviewed_by)
-                     VALUES ($1,$2,'match',$3,$4,'exact_external_id',1.0,'active','statsinfo-import')
-                     ON CONFLICT DO NOTHING",
+                // a forrás-ref rögzítése (statsinfo:<game_id> → core.match.id).
+                // Egy kanonikus meccshez EGY statsinfo ref tartozhat: a forrás
+                // néha kétszer listázza ugyanazt a meccset (pl. „Apertura” és
+                // „Playoffs” néven, azonos időponttal/eredménnyel). A második
+                // lista-sor akkor már meglévő refet talál; ha a game id más,
+                // `superseded`-re állítjuk, nem írunk mellé még egy `active`-t.
+                let existing_active: Option<String> = sqlx::query_scalar(
+                    "SELECT source_entity_id FROM identity.source_entity_ref
+                      WHERE source_id=$1 AND entity_kind='match' AND entity_id=$2
+                        AND status='active' AND source_entity_id <> $3
+                      LIMIT 1",
                 )
-                .bind(Uuid::now_v7())
                 .bind(source_id)
-                .bind(format!("statsinfo:{gid}"))
                 .bind(match_id)
-                .execute(pool)
+                .bind(format!("statsinfo:{gid}"))
+                .fetch_optional(pool)
                 .await
-                .context("statsinfo source_entity_ref írás")?;
+                .context("statsinfo aktív ref keresése")?;
+                if let Some(other) = existing_active {
+                    // A második game-id a forrás duplikált lista-sora: a már
+                    // aktív ref marad, ez a sor `superseded`.
+                    sqlx::query(
+                        "INSERT INTO identity.source_entity_ref
+                         (id, source_id, entity_kind, source_entity_id, entity_id, method,
+                          confidence, status, reviewed_by)
+                         VALUES ($1,$2,'match',$3,$4,'exact_external_id',1.0,'superseded','statsinfo-import')
+                         ON CONFLICT (source_id, entity_kind, source_entity_id) DO NOTHING",
+                    )
+                    .bind(Uuid::now_v7())
+                    .bind(source_id)
+                    .bind(format!("statsinfo:{gid}"))
+                    .bind(match_id)
+                    .execute(pool)
+                    .await
+                    .context("statsinfo superseded ref írás")?;
+                    tracing::info!(
+                        match_id = %match_id,
+                        kept = %other,
+                        superseded = %format!("statsinfo:{gid}"),
+                        "statsinfo: második game-id ugyanarra a meccsre (forrás-duplikátum lista-sor)"
+                    );
+                } else {
+                    sqlx::query(
+                        "INSERT INTO identity.source_entity_ref
+                         (id, source_id, entity_kind, source_entity_id, entity_id, method,
+                          confidence, status, reviewed_by)
+                         VALUES ($1,$2,'match',$3,$4,'exact_external_id',1.0,'active','statsinfo-import')
+                         ON CONFLICT (source_id, entity_kind, source_entity_id) DO NOTHING",
+                    )
+                    .bind(Uuid::now_v7())
+                    .bind(source_id)
+                    .bind(format!("statsinfo:{gid}"))
+                    .bind(match_id)
+                    .execute(pool)
+                    .await
+                    .context("statsinfo source_entity_ref írás")?;
+                }
                 sqlx::query(
                     "INSERT INTO ops.audit_event (id, actor, action, subject_kind, subject_id, detail)
                      VALUES ($1,'cli','statsinfo_import','match',$2,$3)",
