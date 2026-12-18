@@ -728,4 +728,216 @@ mod tests {
         assert_eq!(country_code_of_name("Spain").as_deref(), Some("ES"));
         assert_eq!(country_code_of_name("Narnia"), None);
     }
+
+    /// S-fázis2: az esemény `incident_type` a v2 szótár szerinti érték, nem a
+    /// nyers statsinfo kulcs — a kliens `MatchIncidentKind(rawType:)`-je
+    /// ezen a stringen dönt (különben minden esemény „Egyéb” lenne).
+    #[test]
+    fn normalized_events_use_v2_incident_types() {
+        let raw = r#"{"response":{"id":9,"dateT":0.0,"side1":"A","side2":"B","status":"FT",
+            "events":[
+              {"type":"goal","side":1,"min":"12","pl":"G","plId":1},
+              {"type":"yc","side":2,"min":"30","pl":"K","plId":2},
+              {"type":"rc","side":1,"min":"80","pl":"K2","plId":3},
+              {"type":"pen","side":2,"min":"88","pl":"P","plId":4},
+              {"type":"og","side":1,"min":"90","pl":"O","plId":5},
+              {"type":"2yc","side":2,"min":"91","pl":"K3","plId":6},
+              {"type":"sub","side":1,"min":"60","pl":"S","plId":7}
+            ]}}"#;
+        let game = GameDoc::parse(raw.as_bytes()).unwrap();
+        let events = statsinfo::normalized_events(&game);
+        let types: Vec<&str> = events.iter().map(|e| e.incident_type.as_str()).collect();
+        assert_eq!(
+            types,
+            vec![
+                "Goal",
+                "Card",
+                "Card",
+                "Goal",
+                "Goal",
+                "Card",
+                "Substitution"
+            ]
+        );
+        let details: Vec<Option<&str>> = events.iter().map(|e| e.detail.as_deref()).collect();
+        assert_eq!(
+            details,
+            vec![
+                None,
+                Some("yellow"),
+                Some("red"),
+                Some("penalty"),
+                Some("own_goal"),
+                Some("second_yellow"),
+                None
+            ]
+        );
+        assert_eq!(events[0].player_source_id.as_deref(), Some("1"));
+        assert_eq!(events[0].side.as_deref(), Some("home"));
+    }
+
+    /// A `lu1/lu2/sub` parse: a kezdő 11 és a cserék oldalanként, a `num`
+    /// szám Stringként jön (a statsinfo `"39"`-et ad, nem számot).
+    #[test]
+    fn lineup_and_subs_parse() {
+        let raw = r#"{"response":{"id":10,"dateT":0.235,"side1":"A","side2":"B","status":"FT",
+            "lu1":[{"plId":11,"pl":"A1","cnt":"152","num":"39","pos":"G"},
+                   {"plId":12,"pl":"A2","cnt":"197","num":"23","pos":"D"}],
+            "lu2":[{"plId":21,"pl":"B1","cnt":"152","num":"30","pos":"G"}],
+            "sub1":[{"min":"46","side":1,"outPl":"A2","outPlId":12,"inPl":"A3","inPlId":13}],
+            "sub2":[]}}"#;
+        let game = GameDoc::parse(raw.as_bytes()).unwrap();
+        assert_eq!(game.lu1.len(), 2);
+        assert_eq!(game.lu1[0].pl_id, Some(11));
+        assert_eq!(game.lu1[0].num.as_deref(), Some("39"));
+        assert_eq!(game.lu2.len(), 1);
+        assert_eq!(game.sub1[0].in_pl_id, Some(13));
+        assert_eq!(game.sub1[0].min.as_deref(), Some("46"));
+        assert!(game.sub2.is_empty());
+    }
+
+    /// A `lu1` nélküli (még nem kész) game-doc nem esik el: az üres vektorok
+    /// miatt a meccs adatai (stats/events) továbbra is beírhatók maradnak.
+    #[test]
+    fn game_doc_without_lineups_still_parses() {
+        let raw = r#"{"response":{"id":11,"dateT":0.0,"side1":"A","side2":"B","status":"FT",
+            "stats":[{"key":"xG","s1":1.0,"s2":0.5}]}}"#;
+        let game = GameDoc::parse(raw.as_bytes()).unwrap();
+        assert!(game.lu1.is_empty());
+        assert!(game.sub1.is_empty());
+        assert_eq!(game.xg(), Some((1.0, 0.5)));
+    }
+
+    /// A Fázis 2 író CSAK a hiány pótlására ír: ha a meccsnek már van sora
+    /// (bármely forrásból), nem ír egyet sem — így nem keveredik a research
+    /// idővonalával, és ismételt futásra sem duplikálódik.
+    #[tokio::test]
+    async fn incidents_write_only_when_absent_and_are_idempotent() {
+        use football_storage::test_support::{seed_min_match, test_pool};
+
+        let pool = test_pool().await;
+        let (match_id, source_id) = seed_min_match(&pool).await;
+        let raw = r#"{"response":{"id":9,"dateT":0.0,"side1":"A","side2":"B","status":"FT",
+            "events":[{"type":"goal","side":1,"min":"12","pl":"G","plId":1},
+                      {"type":"yc","side":2,"min":"30","pl":"K","plId":2}]}}"#;
+        let game = GameDoc::parse(raw.as_bytes()).unwrap();
+
+        let first = write_incidents_if_absent(&pool, match_id, source_id, Utc::now(), &game)
+            .await
+            .unwrap();
+        assert_eq!(first, 2);
+
+        let second = write_incidents_if_absent(&pool, match_id, source_id, Utc::now(), &game)
+            .await
+            .unwrap();
+        assert_eq!(second, 0, "ismételt futás nem duplikál");
+
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM fact.match_incidents WHERE match_id=$1")
+                .bind(match_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 2);
+        let types: Vec<(String, Option<String>)> = sqlx::query_as(
+            "SELECT incident_type, detail FROM fact.match_incidents WHERE match_id=$1 ORDER BY incident_no",
+        )
+        .bind(match_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            types,
+            vec![
+                ("Goal".to_string(), None),
+                ("Card".to_string(), Some("yellow".to_string())),
+            ]
+        );
+    }
+
+    /// Ha a research már írt eseményt a meccshez, a statsinfo nem száll be.
+    #[tokio::test]
+    async fn incidents_skip_when_another_source_has_them() {
+        use football_storage::test_support::{seed_min_match, test_pool};
+
+        let pool = test_pool().await;
+        let (match_id, source_id) = seed_min_match(&pool).await;
+        sqlx::query(
+            "INSERT INTO fact.match_incidents
+             (match_id, source_id, captured_at, incident_no, side, incident_type, minute)
+             VALUES ($1,$2,now(),1,'home','Goal',5)",
+        )
+        .bind(match_id)
+        .bind(source_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+        let raw = r#"{"response":{"id":9,"dateT":0.0,"side1":"A","side2":"B","status":"FT",
+            "events":[{"type":"goal","side":1,"min":"12","pl":"G","plId":1}]}}"#;
+        let game = GameDoc::parse(raw.as_bytes()).unwrap();
+        let written = write_incidents_if_absent(&pool, match_id, source_id, Utc::now(), &game)
+            .await
+            .unwrap();
+        assert_eq!(written, 0);
+        let count: i64 =
+            sqlx::query_scalar("SELECT count(*) FROM fact.match_incidents WHERE match_id=$1")
+                .bind(match_id)
+                .fetch_one(&pool)
+                .await
+                .unwrap();
+        assert_eq!(count, 1, "a másik forrás sora marad, nincs kettőzés");
+    }
+
+    /// Felállás: a kezdő 11 `starter`, a bejövő csere `sub`; ha már van sor bármely forrásból, nem ír; ismétlésre 0-t ad.
+    /// bármely forrásból, nem ír; ismétlésre 0-t ad.
+    #[tokio::test]
+    async fn lineups_write_only_when_absent() {
+        use football_storage::test_support::{seed_min_match, test_pool};
+
+        let pool = test_pool().await;
+        let (match_id, source_id) = seed_min_match(&pool).await;
+        let raw = r#"{"response":{"id":10,"dateT":0.0,"side1":"A","side2":"B","status":"FT",
+            "lu1":[{"plId":11,"pl":"A1","cnt":"0","num":"39","pos":"G"}],
+            "lu2":[{"plId":21,"pl":"B1","cnt":"0","num":"30","pos":"G"}],
+            "sub1":[{"min":"46","side":1,"outPl":"A1","outPlId":11,"inPl":"A3","inPlId":13}],
+            "sub2":[]}}"#;
+        let game = GameDoc::parse(raw.as_bytes()).unwrap();
+
+        let first = write_lineups_if_absent(&pool, match_id, source_id, Utc::now(), &game)
+            .await
+            .unwrap();
+        assert_eq!(first, 3);
+        let second = write_lineups_if_absent(&pool, match_id, source_id, Utc::now(), &game)
+            .await
+            .unwrap();
+        assert_eq!(second, 0);
+
+        let rows: Vec<(String, String, Option<String>, Option<i32>)> = sqlx::query_as(
+            "SELECT side, role, position, shirt_number FROM fact.match_lineups
+             WHERE match_id=$1 ORDER BY source_player_id",
+        )
+        .bind(match_id)
+        .fetch_all(&pool)
+        .await
+        .unwrap();
+        assert_eq!(
+            rows,
+            vec![
+                (
+                    "home".to_string(),
+                    "starter".to_string(),
+                    Some("G".to_string()),
+                    Some(39)
+                ),
+                ("home".to_string(), "sub".to_string(), None, None),
+                (
+                    "away".to_string(),
+                    "starter".to_string(),
+                    Some("G".to_string()),
+                    Some(30)
+                ),
+            ]
+        );
+    }
 }
