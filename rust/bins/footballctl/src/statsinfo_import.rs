@@ -35,6 +35,9 @@ pub struct ImportReport {
     pub written_rows: usize,
     pub written_incidents: usize,
     pub written_lineups: usize,
+    /// Hány meccs linkelődött opponent-anchor úton (a szigorú névfeloldás
+    /// kimaradt, de a kickoff + az egyik név egyezett).
+    pub anchored: usize,
     pub applied: bool,
 }
 
@@ -244,6 +247,94 @@ async fn find_match(
     .await
     .context("kanonikus meccs keresése (near)")?;
     Ok(row)
+}
+
+/// "Plausible" név-egyezés az anchor második oldalára: pontos fold,
+/// token-prefix (bármelyik irány), vagy token-részhalmaz. Az anchor oldal
+/// már pontosan egyezik; ez csak a másik oldal bizonyítéka, nem találgatás.
+fn plausible_name(a: &str, b: &str) -> bool {
+    let fa = fold_name(a);
+    let fb = fold_name(b);
+    if fa == fb {
+        return true;
+    }
+    let toks = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .filter(|t| !t.is_empty())
+            .map(fold_name)
+            .filter(|t| !t.is_empty())
+            .collect()
+    };
+    let (ta, tb) = (toks(a), toks(b));
+    if ta.is_empty() || tb.is_empty() {
+        return false;
+    }
+    if ta.len() <= tb.len() && tb[..ta.len()] == ta[..] {
+        return true;
+    }
+    if tb.len() <= ta.len() && ta[..tb.len()] == tb[..] {
+        return true;
+    }
+    ta.iter().all(|t| tb.contains(t)) || tb.iter().all(|t| ta.contains(t))
+}
+
+/// Opponent-anchor linkelés: a statsinfo feed névfeloldása fail-closed és
+/// kihagyja a névvariánsokat („Sporting" vs „Sporting CP"). Ha a KICKOFF
+/// másodpercre egyezik ÉS az egyik csapatnév fold-egyezős, a pár egyértelmű:
+/// a másik nevet csak "plausible" (token-prefix / részhalmaz) szinten kell
+/// ellenőrizni. Csak pontosan 1 kanonikus meccs, nem fordított oldal.
+async fn find_match_by_anchor(
+    pool: &PgPool,
+    kickoff: DateTime<Utc>,
+    home_name: &str,
+    away_name: &str,
+    gender: &str,
+) -> Result<Option<(Uuid, bool)>> {
+    let candidates: Vec<(Uuid, String, String, String, String)> = sqlx::query_as(
+        "SELECT m.id, th.name, ta.name, coalesce(th.gender,''), coalesce(ta.gender,'')
+           FROM core.match m
+           JOIN core.team th ON th.id = m.home_team_id
+           JOIN core.team ta ON ta.id = m.away_team_id
+          WHERE m.kickoff_at = $1
+            AND m.status IN ('finished','awarded')
+            AND EXISTS (SELECT 1 FROM core.match_result r
+                         WHERE r.match_id = m.id
+                           AND r.home_ft IS NOT NULL AND r.away_ft IS NOT NULL)",
+    )
+    .bind(kickoff)
+    .fetch_all(pool)
+    .await
+    .context("anchor: kanonikus meccsek a kickoff pillanatban")?;
+
+    let fh = fold_name(home_name);
+    let fa = fold_name(away_name);
+    let mut consistent = Vec::new();
+    let mut swapped = Vec::new();
+    for (mid, h, a, hg, ag) in candidates {
+        if !hg.is_empty() && hg != gender {
+            continue;
+        }
+        if !ag.is_empty() && ag != gender {
+            continue;
+        }
+        let f_h = fold_name(&h);
+        let f_a = fold_name(&a);
+        // A forrás hazai oldala = a kanonikus hazai oldal (nem fordított).
+        let same_order = (f_h == fh && plausible_name(away_name, &a))
+            || (f_a == fa && plausible_name(home_name, &h));
+        // Ellenkező orientáció: a forrás hazai oldala a kanonikus vendég.
+        let flipped = (f_h == fa && plausible_name(home_name, &h))
+            || (f_a == fh && plausible_name(away_name, &a));
+        if same_order {
+            consistent.push(mid);
+        } else if flipped {
+            swapped.push(mid);
+        }
+    }
+    if consistent.len() == 1 && swapped.is_empty() {
+        return Ok(Some((consistent[0], false)));
+    }
+    Ok(None)
 }
 
 async fn ensure_source(pool: &PgPool, apply: bool) -> Result<Uuid> {
@@ -588,28 +679,39 @@ pub async fn run(
             let Some(away_name) = game.side2.as_deref().or(g.side2.as_deref()) else {
                 continue;
             };
-            let Some(home) = resolve_team(pool, home_name, gender, country.as_deref()).await?
-            else {
-                report.no_team.push(format!("{home_name} ({gid})"));
-                continue;
-            };
-            let Some(away) = resolve_team(pool, away_name, gender, country.as_deref()).await?
-            else {
-                report.no_team.push(format!("{away_name} ({gid})"));
-                continue;
-            };
-            if home == away {
-                continue;
-            }
             let Some(kickoff) = DateTime::<Utc>::from_timestamp_millis(game.date_t as i64) else {
                 continue;
             };
-            let Some((match_id, reversed)) = find_match(pool, kickoff, home, away).await? else {
+            // Elsődleges: szigorú névfeloldás (mindkét csapat pontosan 1
+            // kanonikus entitás) + kickoff-egyezés. Ha ez fail-closed módon
+            // kimarad (névvariáns: „Sporting" vs „Sporting CP"), másodlagos
+            // út az opponent-anchor: a KICKOFF másodpercre egyezik ÉS az
+            // egyik név fold-egyezős. Ilyenkor a ref method='opponent_anchor'
+            // (a szigorú névfeloldás hiánya látszik a DB-ben).
+            let resolved = match (
+                resolve_team(pool, home_name, gender, country.as_deref()).await?,
+                resolve_team(pool, away_name, gender, country.as_deref()).await?,
+            ) {
+                (Some(home), Some(away)) if home != away => Some((home, away)),
+                _ => None,
+            };
+            let (match_id, reversed, anchor_only) = if let Some((home, away)) = resolved {
+                match find_match(pool, kickoff, home, away).await? {
+                    Some((mid, rev)) => (mid, rev, false),
+                    None => (Uuid::nil(), false, false),
+                }
+            } else {
+                match find_match_by_anchor(pool, kickoff, home_name, away_name, gender).await? {
+                    Some((mid, rev)) => (mid, rev, true),
+                    None => (Uuid::nil(), false, false),
+                }
+            };
+            if match_id == Uuid::nil() {
                 report
                     .no_match
                     .push(format!("{home_name} - {away_name} ({kickoff})"));
                 continue;
-            };
+            }
             if reversed {
                 // az ilyen meccset nem írjuk: a kanonikus oldalak nem cserélhetők,
                 // és a forrás ilyenkor többnyire hibás sorrendet közöl
@@ -703,17 +805,27 @@ pub async fn run(
                         "statsinfo: második game-id ugyanarra a meccsre (forrás-duplikátum lista-sor)"
                     );
                 } else {
+                    // method: a szigorú névfeloldásúakat 'exact_external_id',
+                    // az opponent-anchorosakat 'opponent_anchor' jelöli, hogy
+                    // lekérdezéssel visszakereshetők legyenek (és a későbbi
+                    // alias-felvétel után átminősíthetők).
+                    let method = if anchor_only {
+                        "opponent_anchor"
+                    } else {
+                        "exact_external_id"
+                    };
                     sqlx::query(
                         "INSERT INTO identity.source_entity_ref
                          (id, source_id, entity_kind, source_entity_id, entity_id, method,
                           confidence, status, reviewed_by)
-                         VALUES ($1,$2,'match',$3,$4,'exact_external_id',1.0,'active','statsinfo-import')
+                         VALUES ($1,$2,'match',$3,$4,$5,1.0,'active','statsinfo-import')
                          ON CONFLICT (source_id, entity_kind, source_entity_id) DO NOTHING",
                     )
                     .bind(Uuid::now_v7())
                     .bind(source_id)
                     .bind(format!("statsinfo:{gid}"))
                     .bind(match_id)
+                    .bind(method)
                     .execute(pool)
                     .await
                     .context("statsinfo source_entity_ref írás")?;
@@ -738,6 +850,9 @@ pub async fn run(
             }
             if match_id != Uuid::nil() {
                 report.linked += 1;
+                if anchor_only {
+                    report.anchored += 1;
+                }
             }
         }
         if date == to {
@@ -769,6 +884,25 @@ mod tests {
         assert_eq!(country_code_of_name("England").as_deref(), Some("GB"));
         assert_eq!(country_code_of_name("Spain").as_deref(), Some("ES"));
         assert_eq!(country_code_of_name("Narnia"), None);
+    }
+
+    /// 2026-12-18: az opponent-anchor második (nem-anchor) csapatnevének
+    /// "plausible" egyezése: pontos fold, token-prefix, vagy token-részhalmaz.
+    #[test]
+    fn plausible_name_covers_variants_but_not_strangers() {
+        assert!(plausible_name("Sporting CP", "Sporting"));
+        assert!(plausible_name("Sporting", "Sporting CP"));
+        assert!(plausible_name("Fagiano Okayama FC", "Fagiano Okayama"));
+        assert!(plausible_name("Pogoń Siedlce", "Pogon Siedlce"));
+        assert!(plausible_name("Lech Poznań", "Lech"));
+        assert!(plausible_name("Al Hilal", "Al Hilal Riyadh"));
+        assert!(plausible_name("Walton and Hersham", "Walton-Hersham"));
+        assert!(plausible_name("AEK Athens", "AEK"));
+        // Nem rokonnevek: nem lehet plausible.
+        assert!(!plausible_name("Real Madrid", "Barcelona"));
+        assert!(!plausible_name("Manchester United", "Manchester City"));
+        assert!(!plausible_name("Inter", "Milan"));
+        assert!(!plausible_name("Arsenal", "Aston Villa"));
     }
 
     /// S-fázis2: az esemény `incident_type` a v2 szótár szerinti érték, nem a
