@@ -106,13 +106,19 @@ async fn resolve_team(
         return Ok(None);
     }
     // alias + kanonikus név együtt (a csapat neve önmaga is kulcs).
+    // A már merge-elt entitásokat ki kell hagyni: a core.team sora megmarad
+    // merged_into_id jelöléssel, és a túlélő is jelölt — különben minden
+    // ilyen név 2 jelöltet adna és a link csendben kimaradna.
     let rows: Vec<(Uuid, String, String)> = sqlx::query_as(
         "SELECT a.entity_id, coalesce(a.gender,''), coalesce(a.country_code,'')
            FROM identity.alias a
+           JOIN core.entity ae ON ae.id = a.entity_id AND ae.merged_into_id IS NULL
           WHERE a.status='reviewed' AND identity.fold_name(a.alias)=$1
          UNION
          SELECT t.entity_id, coalesce(t.gender,''), coalesce(c.code,'')
-           FROM core.team t LEFT JOIN core.country c ON c.id=t.country_id
+           FROM core.team t
+           JOIN core.entity te ON te.id = t.entity_id AND te.merged_into_id IS NULL
+           LEFT JOIN core.country c ON c.id=t.country_id
           WHERE identity.fold_name(t.name)=$1",
     )
     .bind(&folded)
@@ -129,19 +135,31 @@ async fn resolve_team(
         && let Some(cc) = country_code.map(str::trim).filter(|s| !s.is_empty())
     {
         let wanted = football_domain::identity::canonical_country_code(cc);
-        let base = wanted.split('-').next().unwrap_or(&wanted);
-        let filtered: HashSet<Uuid> = rows
-            .iter()
-            .filter(|(_, g, c)| {
-                (g.is_empty() || g == gender) && {
-                    let canon = football_domain::identity::canonical_country_code(c);
-                    canon == wanted || canon == base || canon.is_empty() || canon == "XX"
-                }
-            })
-            .map(|(id, _, _)| *id)
-            .collect();
-        if !filtered.is_empty() {
-            entities = filtered;
+        let base = wanted.split('-').next().unwrap_or(&wanted).to_string();
+        // Többszintű ország-preferencia: a v2-ben ugyanahhoz a klubnévhez
+        // nemzetközi (INT → XX) vagy üres országú alias is tartozhat, ami
+        // egy lapos „országegyezés vagy XX” szűrőnél 2 jelöltet hagyna és a
+        // link csendben kimaradna. Előbb a pontos ország, aztán a GB-alap,
+        // csak végül a jelöletlen/XX.
+        for tier in [1u8, 2, 3] {
+            let filtered: HashSet<Uuid> = rows
+                .iter()
+                .filter(|(_, g, c)| {
+                    (g.is_empty() || g == gender) && {
+                        let canon = football_domain::identity::canonical_country_code(c);
+                        match tier {
+                            1 => canon == wanted,
+                            2 => canon == base || canon == "GB",
+                            _ => canon.is_empty() || canon == "XX",
+                        }
+                    }
+                })
+                .map(|(id, _, _)| *id)
+                .collect();
+            if !filtered.is_empty() {
+                entities = filtered;
+                break;
+            }
         }
     }
     if entities.len() != 1 {
@@ -355,7 +373,13 @@ pub async fn run(
     loop {
         report.days += 1;
         let feed_url = format!("{}/feed/1/{date}/?o=dt", statsinfo::BASE);
-        let feed_bytes = read_or_fetch(&root, date, "feed.json", &feed_url, &fetcher, true).await?;
+        // A mai (és jövőbeli) nap feedje még változik → frissítés; a lezárt
+        // napok feedje már nem változik, ott a cache elég (backfill-nél ez
+        // nem égeti a kvótát és nem kockáztat 502-t).
+        let today_utc = Utc::now().date_naive();
+        let refresh_feed = date >= today_utc;
+        let feed_bytes =
+            read_or_fetch(&root, date, "feed.json", &feed_url, &fetcher, refresh_feed).await?;
         let feed = FeedDoc::parse(&feed_bytes).with_context(|| format!("feed parse: {date}"))?;
         let games = feed.games();
         report.feed_games += games.len();
