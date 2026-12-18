@@ -1336,7 +1336,7 @@ async fn main() -> Result<()> {
                 PathBuf::from(std::env::var("DATA_DIR").unwrap_or_else(|_| "data".into()));
             let report = statsinfo_import::run(&pool, &data_dir, from, to, apply, limit).await?;
             println!(
-                "statsinfo-import {from}..{to}: {} nap / {} feed-meccs / {} befejezett / {} game-doc / {} linkelt ({} anchor) / {} match_stats / {} team-stat-sor / {} esemény / {} felállás-sor{}",
+                "statsinfo-import {from}..{to}: {} nap / {} feed-meccs / {} befejezett / {} game-doc / {} linkelt ({} anchor) / {} match_stats / {} team-stat-sor / {} esemény / {} felállás-sor / {} játékos-stat{}",
                 report.days,
                 report.feed_games,
                 report.finished,
@@ -1347,6 +1347,7 @@ async fn main() -> Result<()> {
                 report.written_rows,
                 report.written_incidents,
                 report.written_lineups,
+                report.written_player_stats,
                 if report.applied { "" } else { " (dry-run)" }
             );
             println!(

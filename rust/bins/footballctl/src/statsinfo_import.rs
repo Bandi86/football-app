@@ -38,6 +38,8 @@ pub struct ImportReport {
     /// Hány meccs linkelődött opponent-anchor úton (a szigorú névfeloldás
     /// kimaradt, de a kickoff + az egyik név egyezett).
     pub anchored: usize,
+    /// Hány játékos-statisztika sort írtunk a `pstats` bizonyított oszlopaiból.
+    pub written_player_stats: usize,
     pub applied: bool,
 }
 
@@ -559,6 +561,58 @@ async fn write_stats(
     Ok(true)
 }
 
+/// Játékos-statisztika a `pstats` bizonyított oszlopaiból, CSAK ha a meccshez
+/// még nincs játékos-statisztika (a research az elsődleges forrás).
+///
+/// `player_entity_id` szándékosan NULL: a statsinfo `plId` ≠ a v2 `fm:`
+/// játékos-azonosító (a `plId` a forrás saját sorszáma, nem örökölhető), és
+/// a `resolve_player` új entitást hozna létre a meglévők mellé. Az API a
+/// `source_player_id`-t és (ha van) az entitás-nevet adja vissza, tehát a
+/// sor így is megjelenik a `match_player_stats` válaszban.
+async fn write_player_stats_if_absent(
+    pool: &PgPool,
+    match_id: Uuid,
+    source_id: Uuid,
+    captured_at: DateTime<Utc>,
+    game: &GameDoc,
+) -> Result<usize> {
+    let existing: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM fact.match_player_stats WHERE match_id=$1")
+            .bind(match_id)
+            .fetch_one(pool)
+            .await?;
+    if existing > 0 {
+        return Ok(0);
+    }
+    let rows = game.pstats_rows();
+    if rows.is_empty() {
+        return Ok(0);
+    }
+    let mut tx = pool.begin().await?;
+    for (pl_id, side, stat_key, value) in &rows {
+        sqlx::query(
+            "INSERT INTO fact.match_player_stats
+             (match_id, source_id, captured_at, source_player_id, side, stat_key, value)
+             VALUES ($1,$2,$3,$4,$5,$6,$7)
+             ON CONFLICT (match_id, source_id, source_player_id, stat_key)
+             DO UPDATE SET captured_at = EXCLUDED.captured_at,
+                           side = EXCLUDED.side, value = EXCLUDED.value",
+        )
+        .bind(match_id)
+        .bind(source_id)
+        .bind(captured_at)
+        .bind(format!("statsinfo:{pl_id}"))
+        .bind(side)
+        .bind(stat_key)
+        .bind(value)
+        .execute(&mut *tx)
+        .await
+        .with_context(|| format!("fact.match_player_stats írás: {pl_id}/{stat_key}"))?;
+    }
+    tx.commit().await?;
+    Ok(rows.len())
+}
+
 async fn write_team_stats(
     pool: &PgPool,
     match_id: Uuid,
@@ -763,6 +817,9 @@ pub async fn run(
                     write_incidents_if_absent(pool, match_id, source_id, Utc::now(), &game).await?;
                 report.written_lineups +=
                     write_lineups_if_absent(pool, match_id, source_id, Utc::now(), &game).await?;
+                report.written_player_stats +=
+                    write_player_stats_if_absent(pool, match_id, source_id, Utc::now(), &game)
+                        .await?;
                 // a forrás-ref rögzítése (statsinfo:<game_id> → core.match.id).
                 // Egy kanonikus meccshez EGY statsinfo ref tartozhat: a forrás
                 // néha kétszer listázza ugyanazt a meccset (pl. „Apertura” és

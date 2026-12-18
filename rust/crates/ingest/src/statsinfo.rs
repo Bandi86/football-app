@@ -167,6 +167,16 @@ pub struct GameDoc {
     pub sub1: Vec<Substitution>,
     #[serde(default)]
     pub sub2: Vec<Substitution>,
+    /// Játékos-statisztika: `{ "<plId>": [22 string] }` — FIX oszlopsorrend.
+    /// A forrás hol `{}`-t ad, hol `[]`-t (üres), ezért `Value`, és a
+    /// `pstats_rows()` dekódolja. Csak a bizonyított oszlopokat olvassuk ki.
+    #[serde(default)]
+    pub pstats: Value,
+    /// A kispad (a `pstats` kulcsaihoz név-hez rendeléshez).
+    #[serde(default)]
+    pub bn1: Vec<LineupPlayer>,
+    #[serde(default)]
+    pub bn2: Vec<LineupPlayer>,
 }
 
 #[derive(Debug, Clone, Deserialize)]
@@ -242,6 +252,95 @@ impl GameDoc {
             }
         }
         rows
+    }
+
+    /// A `pstats` 22 oszlopos tömb bizonyított oszlopai → (pl_id, oldal,
+    /// kanonikus stat kulcs, érték).
+    ///
+    /// Bizonyítás (2026-12-18): 123 game / 2906 játékos-sor. Két független út:
+    /// (a) név szerinti egyeztetés a research `fact.match_player_stats`-szel
+    /// CSAK NEMZERÓ értékekre, mismatch-számlálással, (b) a játékosonkénti
+    /// összeg vs a csapat-statisztika korrelációja≈1.00.
+    /// Igazolt: 0 Goals, 1 Own goal, 2 Assists, 3 yellowCards, 4 redCards,
+    /// 6 xG (r=0.985), 7 Total shots (0.999), 8 Shots on target (0.999),
+    /// 9 Blocked shots (0.998), 10 Accurate passes (0.997; den=Passes Total),
+    /// 12 Accurate crosses (0.998; den=Crosses Total), 13 foulsSuffered (1.00),
+    /// 15 Offsides (0.999), 16 foulsCommitted (1.00), 17 Tackles (0.984;
+    /// den=Tackles Total), 18 Interceptions (0.990), 19 Clearances (0.998).
+    /// NEM igazolt (fail-closed, kihagyva): 5 rating, 11 chances created,
+    /// 14 big chances, 20/21 duel-arányok.
+    pub fn pstats_rows(&self) -> Vec<(i64, &'static str, &'static str, f64)> {
+        let Some(map) = self.pstats.as_object() else {
+            return Vec::new();
+        };
+        let side_ids = |list: &[LineupPlayer], subs: &[Substitution]| -> Vec<i64> {
+            list.iter()
+                .filter_map(|p| p.pl_id)
+                .chain(subs.iter().filter_map(|s| s.in_pl_id))
+                .collect()
+        };
+        let home_ids = side_ids(&self.lu1, &self.sub1);
+        let away_ids = side_ids(&self.lu2, &self.sub2);
+        let side_of = |pid: i64| -> Option<&'static str> {
+            if home_ids.contains(&pid) {
+                Some("home")
+            } else if away_ids.contains(&pid) {
+                Some("away")
+            } else {
+                None
+            }
+        };
+        // (oszlop, kulcs, 'c' = egészérték / 'r' = tizedes / 'p' = "a/b" → a)
+        const COLS: [(usize, &str, char); 17] = [
+            (0, "Goals", 'c'),
+            (1, "Own goal", 'c'),
+            (2, "Assists", 'c'),
+            (3, "yellowCards", 'c'),
+            (4, "redCards", 'c'),
+            (6, "Expected goals (xG)", 'r'),
+            (7, "Total shots", 'c'),
+            (8, "Shots on target", 'c'),
+            (9, "Blocked shots", 'c'),
+            (10, "Accurate passes", 'p'),
+            (12, "Accurate crosses", 'p'),
+            (13, "foulsSuffered", 'c'),
+            (15, "Offsides", 'c'),
+            (16, "foulsCommitted", 'c'),
+            (17, "Tackles", 'p'),
+            (18, "Interceptions", 'c'),
+            (19, "Clearances", 'c'),
+        ];
+        let mut out = Vec::new();
+        for (key, row) in map {
+            let Ok(pid) = key.parse::<i64>() else {
+                continue;
+            };
+            let Some(side) = side_of(pid) else { continue };
+            let Some(arr) = row.as_array() else { continue };
+            for (i, k, kind) in COLS {
+                let Some(raw) = arr.get(i).and_then(|v| v.as_str()) else {
+                    continue;
+                };
+                let raw = raw.trim();
+                if raw.is_empty() || raw == "-" {
+                    continue;
+                }
+                let value = match kind {
+                    'c' | 'r' => raw.parse::<f64>().ok(),
+                    // "8/11 (73%)" → a számláló (8); a nevezőt a
+                    // `fact.match_team_stats` adja (Passes Total / Crosses
+                    // Total / Tackles Total), nem duplikáljuk.
+                    _ => raw
+                        .split('/')
+                        .next()
+                        .and_then(|n| n.trim().parse::<f64>().ok()),
+                };
+                if let Some(v) = value.filter(|v| v.is_finite()) {
+                    out.push((pid, side, k, v));
+                }
+            }
+        }
+        out
     }
 }
 
@@ -470,5 +569,66 @@ mod tests {
         assert_eq!(games[0].id, 1999431);
         assert_eq!(games[0].side1.as_deref(), Some("Fleetwood Town"));
         assert_eq!(games[0].comp_id, Some(75));
+    }
+
+    /// 2026-12-18: a `pstats` 22 oszlopos tömb csak a BIZONYÍTOTT oszlopokat
+    /// adja vissza ("8/11 (73%)" → a számláló; a "-" kimarad; a 20/21
+    /// duel-arány és az 5 rating/chances/big-chances NEM jelenik meg).
+    #[test]
+    fn pstats_rows_only_proven_columns() {
+        let raw = r#"{"response":{"id":1,"dateT":0.0,"side1":"A","side2":"B","status":"FT",
+            "lu1":[{"plId":11,"pl":"A1","cnt":"0","num":"39","pos":"G"}],
+            "lu2":[{"plId":21,"pl":"B1","cnt":"0","num":"30","pos":"G"}],
+            "pstats":{"11":["1","0","0","1","0","7.4","0.55","3","1","0","8/11 (73%)","-","-","1",
+                               "0","0","1","-","-","1","0/1 (0%)","4/6 (67%)"],
+                      "21":["0","0","1","0","0","6.8","0.10","1","1","0","-","-","-","0","0","0","0",
+                               "-","-","2","-","-"]}}}"#;
+        let game = GameDoc::parse(raw.as_bytes()).unwrap();
+        let rows = game.pstats_rows();
+        let find = |pid: i64, key: &str| -> Option<f64> {
+            rows.iter()
+                .find(|(p, _, k, _)| *p == pid && *k == key)
+                .map(|(_, _, _, v)| *v)
+        };
+        // bizonyított oszlopok értékei
+        assert_eq!(find(11, "Goals"), Some(1.0));
+        assert_eq!(find(11, "yellowCards"), Some(1.0));
+        assert_eq!(find(11, "Expected goals (xG)"), Some(0.55));
+        assert_eq!(find(11, "Total shots"), Some(3.0));
+        assert_eq!(find(11, "Accurate passes"), Some(8.0)); // "8/11 (73%)" → 8
+        assert_eq!(find(11, "foulsSuffered"), Some(1.0));
+        assert_eq!(find(11, "foulsCommitted"), Some(1.0));
+        assert_eq!(find(11, "Clearances"), Some(1.0));
+        assert_eq!(find(21, "Assists"), Some(1.0));
+        // az oldal a lu1/lu2-ből
+        assert!(
+            rows.iter()
+                .all(|(p, side, _, _)| (*p == 11 && *side == "home")
+                    || (*p == 21 && *side == "away"))
+        );
+        // NEM bizonyított oszlopok (5 rating, 11 chances, 14 big chances,
+        // 20/21 duel-arány) nem szerepelnek
+        for key in [
+            "FotMob rating",
+            "Chances created",
+            "Big chances created",
+            "Duels won",
+        ] {
+            assert!(find(11, key).is_none(), "{key} nem lehet jelen");
+        }
+        // a "-" értékek kimaradnak (pl. a 11. sor Tackles mezője "-")
+        assert!(find(11, "Tackles").is_none());
+    }
+
+    /// Az üres `pstats` (a forrás hol `{}`-t, hol `[]`-t ad) nem hibázik.
+    #[test]
+    fn pstats_empty_documents_yield_no_rows() {
+        for empty in ["null", "[]", "{}"] {
+            let raw = format!(
+                r#"{{"response":{{"id":1,"dateT":0.0,"side1":"A","side2":"B","status":"FT","pstats":{empty}}}}}"#
+            );
+            let game = GameDoc::parse(raw.as_bytes()).unwrap();
+            assert!(game.pstats_rows().is_empty(), "{empty} → üres");
+        }
     }
 }
