@@ -119,8 +119,17 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
             m.status,
             home.name AS home_name,
             away.name AS away_name,
-            r.home_ft AS home_score,
-            r.away_ft AS away_score,
+            -- 2026-12-18: élő pontszám. Csak élő/félidős státusznál és csak
+            -- ÉRVÉNYES (nem-negatív, szám) értéknél — a lezárt eredmény a
+            -- core.match_result-ból jön, ez kizárólag a pillanatnyi állás.
+            CASE WHEN m.status IN ('live', 'halftime')
+                 THEN NULLIF(ls.live_home, '')::smallint
+                 ELSE r.home_ft
+            END AS home_score,
+            CASE WHEN m.status IN ('live', 'halftime')
+                 THEN NULLIF(ls.live_away, '')::smallint
+                 ELSE r.away_ft
+            END AS away_score,
             g.state AS publish_state,
             g.blockers,
             c.id AS competition_id,
@@ -188,6 +197,20 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
              ORDER BY o2.observed_at DESC
              LIMIT 1
          ) sm ON true
+         -- 2026-12-18: élő pontszám (a lezárt eredmény a core.match_result-ból
+         -- jön). Külön LATERAL, hogy a perc és a pontszám ne szorítsa egymást:
+         -- ha az egyik pillanatképben csak az egyik van meg, a másik ne essen ki.
+         LEFT JOIN LATERAL (
+             SELECT o2.normalized_payload->'live_score'->>'home' AS live_home,
+                    o2.normalized_payload->'live_score'->>'away' AS live_away
+             FROM fact.provenance p
+             JOIN stage.observation o2 ON o2.id = p.observation_id
+             JOIN ops.source s ON s.id = o2.source_id
+             WHERE p.subject_id = m.id AND s.code = 'research'
+               AND o2.normalized_payload->'live_score' IS NOT NULL
+             ORDER BY o2.observed_at DESC
+             LIMIT 1
+         ) ls ON true
          LEFT JOIN LATERAL (
              SELECT CASE WHEN a.storage_key IS NOT NULL
                          THEN '/v1/asset/' || a.storage_key

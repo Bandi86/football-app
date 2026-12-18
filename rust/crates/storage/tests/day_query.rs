@@ -334,6 +334,112 @@ async fn fetch_day_returns_research_live_minute() {
     assert_eq!(row.minute, Some(87));
 }
 
+/// 2026-12-18: élő pontszám. A research `live_score` csak ÉLŐ státusznál
+/// jelenik meg a napi listában; lezárt/scheduled meccsnél nem (a lezárt
+/// eredmény a `core.match_result`-ból jön, nem ebből a payloadból).
+#[tokio::test]
+async fn fetch_day_returns_research_live_score_only_while_live() {
+    let pool = test_pool().await;
+    let base = seed_match_base(&pool).await;
+    let match_id = seed_match(
+        &pool,
+        &base,
+        "verified_publish",
+        Utc.with_ymd_and_hms(2026, 11, 9, 18, 0, 0).unwrap(),
+    )
+    .await;
+    sqlx::query("UPDATE core.match SET status='live' WHERE id=$1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let artifact = StoredArtifact {
+        sha256: "c".repeat(64),
+        storage_key: "00/00/livescore-test.json.zst".into(),
+        byte_size: 2,
+        compression: "zstd",
+    };
+    let now = Utc::now();
+    let capture = RawCapture {
+        endpoint_key: "e",
+        request_url: "http://example.test/",
+        request_key: "livescore-test",
+        requested_at: now,
+        received_at: now,
+        http_status: 200,
+        adapter_version: "1.0",
+        parser_version: "1.0",
+    };
+    let (source_id, capture_id) = persist_raw(
+        &pool,
+        "research",
+        "Research",
+        &artifact,
+        &capture,
+        "application/json",
+    )
+    .await
+    .unwrap();
+
+    let observation_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO stage.observation
+         (id, source_id, capture_id, entity_kind, aspect, natural_key,
+          source_record_key, observed_at, normalized_payload, schema_version,
+          quality_flags, content_hash)
+         VALUES ($1,$2,$3,'match','match_core','k','fm:2',now(),
+                 '{\"status_minute\":67,\"live_score\":{\"home\":2,\"away\":1}}'::jsonb,
+                 '1.0','{}',$4)",
+    )
+    .bind(observation_id)
+    .bind(source_id)
+    .bind(capture_id)
+    .bind("hash-livescore")
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO fact.provenance
+         (subject_kind, subject_id, field_key, observation_id, is_selected,
+          policy_version, valid_from)
+         VALUES ('match',$1,'status',$2,true,'1.0',now())",
+    )
+    .bind(match_id)
+    .bind(observation_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let filter = DayFilter {
+        date: NaiveDate::from_ymd_opt(2026, 11, 9).unwrap(),
+        timezone: "Europe/Budapest".into(),
+        include_all: false,
+        competition_id: None,
+        window_days: 0,
+        team_id: None,
+    };
+    let rows = fetch_day(&pool, &filter).await.unwrap();
+    let row = rows.iter().find(|row| row.match_id == match_id).unwrap();
+    assert_eq!(row.home_score, Some(2), "élő pontszám a payloadból");
+    assert_eq!(row.away_score, Some(1));
+    assert_eq!(row.minute, Some(67));
+
+    // Ugyanez a payload `finished` státusz mellett: a payload pontszáma NEM
+    // szivároghat ki (a lezárt eredmény a core.match_result-ból jön).
+    sqlx::query("UPDATE core.match SET status='finished' WHERE id=$1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+    let rows = fetch_day(&pool, &filter).await.unwrap();
+    let row = rows.iter().find(|row| row.match_id == match_id).unwrap();
+    assert_eq!(
+        row.home_score, None,
+        "lezárt meccsnél a payload pontszáma nem jöhet ki"
+    );
+}
+
 async fn seed_match_base(pool: &PgPool) -> MatchBase {
     let country_id = Uuid::now_v7();
     let competition_entity_id = Uuid::now_v7();

@@ -181,6 +181,11 @@ struct Score {
     away: Option<i16>,
     #[serde(default)]
     halftime: Option<Halftime>,
+    /// 2026-12-18: élő meccs pillanatnyi állása (`score.live`). A `home/away`
+    /// a lezárt eredményé (nyitott státusznál null), ezért élő státuszhoz
+    /// külön blokk kell. Régi envelope-ekben nincs → None.
+    #[serde(default)]
+    live: Option<Halftime>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -518,6 +523,22 @@ impl ResearchAdapter {
                 };
             let status = canonical_status(&m.status);
             let result = result_payload(status, m.score.as_ref());
+            // 2026-12-18: élő pontszám a payloadban. A `result` csak lezárt
+            // meccsre mehet (`result_payload`), ezért élő státuszhoz külön
+            // mező kell — a napi lista LATERAL-ja ebből olvas (mint a perc).
+            let live_score = if status == "live" || status == "halftime" {
+                m.score
+                    .as_ref()
+                    .and_then(|s| s.live.as_ref())
+                    .and_then(|s| match (s.home, s.away) {
+                        (Some(h), Some(a)) if h >= 0 && a >= 0 => {
+                            Some(json!({ "home": h, "away": a }))
+                        }
+                        _ => None,
+                    })
+            } else {
+                None
+            };
             let season_label = season_label(kickoff_at);
             observations.push(Observation {
                 entity_kind: "match".into(),
@@ -533,6 +554,7 @@ impl ResearchAdapter {
                     "kickoff_precision": kickoff_precision,
                     "status": status,
                     "status_minute": m.status.minute,
+                    "live_score": live_score,
                     "result": result,
                     "round_label": m.competition.round,
                     "competition_timezone": m
@@ -1459,6 +1481,27 @@ mod tests {
         assert_eq!(live.minute, Some(87));
         let finished: Status = serde_json::from_str(r#"{"code":"finished"}"#).unwrap();
         assert_eq!(finished.minute, None);
+    }
+
+    /// 2026-12-18: az élő pontszám (`score.live`) a napi envelope-ból
+    /// deszerializálható, a lezárt `score.home/away` érintetlen marad.
+    #[test]
+    fn live_score_deserialises_next_to_final_score() {
+        let live: Score = serde_json::from_str(
+            r#"{"home":null,"away":null,"live":{"home":2,"away":1},
+                "halftime":{"home":1,"away":0},"halftime_source":"livescore"}"#,
+        )
+        .unwrap();
+        assert_eq!(live.home, None);
+        assert_eq!(live.away, None);
+        let live_score = live.live.expect("live blokk");
+        assert_eq!(live_score.home, Some(2));
+        assert_eq!(live_score.away, Some(1));
+
+        // Régi envelope: nincs `live` kulcs -> None, nem hiba.
+        let old: Score = serde_json::from_str(r#"{"home":3,"away":0,"halftime":null}"#).unwrap();
+        assert!(old.live.is_none());
+        assert_eq!(old.home, Some(3));
     }
 
     /// S230: a forrás a terminális címkét (`Aband.`, `AW`) `code: "live"`
