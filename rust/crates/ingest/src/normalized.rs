@@ -903,8 +903,11 @@ impl NormalizedDay {
 /// forrás-slug közül a megfelelő ágat (férfi/női/utánpótlás).
 fn team_payload_matches_context(competition_name: &str, payload: &serde_json::Value) -> bool {
     let name = payload.get("name").and_then(|v| v.as_str()).unwrap_or("");
+    let list_type = payload
+        .get("competition_list_type")
+        .and_then(|v| v.as_str());
     let (gender, age_group, branch) =
-        crate::research::team_context_with_name(competition_name, name);
+        crate::research::team_context_with_reference(competition_name, name, list_type);
     let field = |key: &str| payload.get(key).and_then(|v| v.as_str()).unwrap_or("");
     field("gender") == gender && field("age_group") == age_group && field("branch") == branch
 }
@@ -1057,5 +1060,41 @@ impl ClubEloDay {
             as_of,
             rows,
         })
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::team_payload_matches_context;
+
+    #[test]
+    fn team_payload_context_uses_the_daily_reference_list_type() {
+        let payload = serde_json::json!({
+            "name": "Alavés",
+            "gender": "female",
+            "age_group": "senior",
+            "branch": "women",
+            "competition_list_type": "women",
+        });
+        assert!(team_payload_matches_context("Cupa Necunoscută", &payload));
+        let male_payload = serde_json::json!({
+            "name": "Alavés",
+            "gender": "male",
+            "age_group": "senior",
+            "branch": "senior",
+        });
+        assert!(team_payload_matches_context(
+            "Cupa Necunoscută",
+            &male_payload
+        ));
+        assert!(!team_payload_matches_context(
+            "Cupa Necunoscută",
+            &serde_json::json!({
+                "name": "Alavés",
+                "gender": "female",
+                "age_group": "senior",
+                "branch": "women",
+            })
+        ));
     }
 }

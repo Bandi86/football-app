@@ -492,6 +492,11 @@ impl ResearchAdapter {
             // és a név-alapú ref az elsőként látott ország versenyére ragadtatta
             // a többi ország azonos nevű versenyét (S89 adatkorrupció).
             let competition_ref = format!("{comp_name}|{country_code}");
+            let list_type = m
+                .competition
+                .reference
+                .as_ref()
+                .and_then(|reference| reference.list_type.as_deref());
             for (key, team) in [(&home_key, &m.teams.home), (&away_key, &m.teams.away)] {
                 // A napi dokumentumban ugyanaz az ESPN/LiveScore csapat-ID a
                 // férfi és a női (vagy utánpótlás-) meccsen is szerepelhet
@@ -500,11 +505,6 @@ impl ResearchAdapter {
                 // team_identity megfigyelés kimenjen, különben az első
                 // előfordulás neme ragad a másik ágra (2026-12-01..05 WWC
                 // selejtező 28 férfi-csapatos duplikátuma).
-                let list_type = m
-                    .competition
-                    .reference
-                    .as_ref()
-                    .and_then(|reference| reference.list_type.as_deref());
                 let (gender, age_group, branch) =
                     team_context_with_reference(&comp_name, &team.name, list_type);
                 let seen_key = format!("{key}|{gender}|{age_group}|{branch}");
@@ -524,6 +524,7 @@ impl ResearchAdapter {
                         "gender": gender,
                         "age_group": age_group,
                         "branch": branch,
+                        "competition_list_type": list_type,
                     }),
                 });
             }
@@ -586,6 +587,7 @@ impl ResearchAdapter {
                         "name": comp_name,
                         "country_code": country_code,
                         "country_name": country_name,
+                        "list_type": list_type,
                         // Ismeretlen tier: a kanonikus versenyszótár tudja
                         // csak megmondani (a forrás 1-es tierje mindenre igaz).
                         "tier": 0,
@@ -1099,6 +1101,11 @@ const COMPETITION_ALIASES: &[(&str, &str, &str, &str)] = &[
     ("ESP", "laliga", "La Liga", "ES"),
     ("ESP", "laliga2", "LaLiga 2", "ES"),
     ("ESP", "copa del rey - 1st round", "Copa del Rey", "ES"),
+    // A research napi envelope a LiveScore-os CAF Confederation Cup meccseket
+    // "Confederation Cup" néven adja (ország nélkül -> INT), az ESPN-eseket
+    // "CAF Confederation Cup" néven. Ugyanaz a sorozat; alias nélkül két
+    // külön verseny-entitás és duplikált meccsek keletkeztek (2026-12-20).
+    ("INT", "confederation cup", "CAF Confederation Cup", "INT"),
 ];
 
 /// Nemzetközi sorozatok nevei: a research tagekben felbontva jönnek
@@ -1163,11 +1170,16 @@ pub(crate) fn team_context_with_reference(
     team_name: &str,
     list_type: Option<&str>,
 ) -> (&'static str, &'static str, &'static str) {
-    if list_type
-        .map(str::trim)
-        .is_some_and(|value| value.eq_ignore_ascii_case("women"))
-    {
+    let list_type = list_type.map(str::trim);
+    if list_type.is_some_and(|value| value.eq_ignore_ascii_case("women")) {
         return ("female", "senior", "women");
+    }
+    if list_type.is_some_and(|value| value.eq_ignore_ascii_case("youth")) {
+        let base = team_context_with_name(competition_name, team_name);
+        if base.0 == "female" {
+            return base;
+        }
+        return ("male", "youth", "youth");
     }
     team_context_with_name(competition_name, team_name)
 }
@@ -1507,6 +1519,30 @@ mod tests {
             team_context_with_reference("Cupa Necunoscută", "Alavés", None),
             ("male", "senior", "senior")
         );
+        // A forrás `list_type = "youth"` jelzése akkor is utánpótlást ad, ha
+        // a versenynévben/teamnévben nincs U-jelölő; a női névjelölő nyer.
+        assert_eq!(
+            team_context_with_reference("Campionato Primavera 1", "Juventus", Some("youth")),
+            ("male", "youth", "youth")
+        );
+        assert_eq!(
+            team_context_with_reference("Campionato Primavera 1", "Juventus W", Some("youth")),
+            ("female", "senior", "women")
+        );
+    }
+
+    #[test]
+    fn confederation_cup_livescore_name_maps_to_canonical_caf_competition() {
+        let livescore = competition_identity(&competition("Confederation Cup", None, None));
+        let espn = competition_identity(&competition("CAF Confederation Cup", None, Some("INT")));
+        assert_eq!(
+            livescore,
+            ("CAF Confederation Cup".to_string(), "INT".to_string())
+        );
+        assert_eq!(
+            espn,
+            ("CAF Confederation Cup".to_string(), "INT".to_string())
+        );
     }
 
     #[test]
@@ -1549,6 +1585,12 @@ mod tests {
             .collect();
         assert_eq!(teams.len(), 2);
         for team in teams {
+            assert_eq!(
+                team.payload
+                    .get("competition_list_type")
+                    .and_then(|v| v.as_str()),
+                Some("women")
+            );
             assert_eq!(
                 team.payload.get("gender").and_then(|v| v.as_str()),
                 Some("female")

@@ -122,6 +122,27 @@
   reina` marker string jelen van, sha256 egyezik a `rust/target/debug/footballd`
   binárissal). A következő research refresh `slot-02`, 13:00-kor esedékes.
 
+### 2.8 További gyökér-ok javítások (második kör)
+
+- `rust/crates/ingest/src/research.rs`:
+  - `team_context_with_reference` a `reference.list_type == "youth"` jelzést is
+    figyelembe veszi (a női névjelölő továbbra is nyer);
+  - a napi match_core `competition` payload és a `team_identity` payload
+    továbbadja a `list_type` / `competition_list_type` értéket;
+  - `COMPETITION_ALIASES`: `("INT", "confederation cup", "CAF Confederation
+    Cup", "INT")` — a LiveScore-os „Confederation Cup” és az ESPN-es „CAF
+    Confederation Cup” ugyanaz a CAF sorozat; alias nélkül két verseny-entitás
+    és duplikált meccsek keletkeztek.
+- `rust/crates/ingest/src/normalized.rs`:
+  - `team_payload_matches_context` a team payload `competition_list_type`
+    mezőjét használja, így a napi `reference.list_type` a normalizált
+    csoportosításban is a helyes ágat választja (Copa de la Reina és jövőbeli
+    névjelölő nélküli női/utánpótlás versenyek).
+- Tesztek: `cargo test -p football-ingest --lib`: **105 passed, 0 failed**
+  (új: Copa/ women + youth list_type, Confederation Cup alias, normalized
+  context teszt); `cargo fmt --all --check` exit 0; `cargo clippy -p
+  football-ingest --all-targets -- -D warnings` exit 0.
+
 ## 3. Záró ellenőrzések (mért eredmények)
 
 - [x] `footballctl audit --from 2026-12-19 --to 2026-12-20`:
@@ -153,8 +174,11 @@
   törlése (kb. 20 GB felszabadítva, 31 GB szabad) után újraindítva a
   `football_api` `ai_ask_requires_ops_token` teszt a teszt-DB advisory locknál
   várakozva megállt; a háttérfolyamat leállítva. Célzott ingest tesztek,
-  fmt és workspace clippy zöldek; `./scripts/check-foundation.sh` külön fut.
-- [ ] `./scripts/check-foundation.sh`: fut (eredmény a záró jelentésben).
+  fmt és workspace clippy zöldek; a `cargo test --workspace -- --test-threads=1`
+  env betöltéssel újraindítva, eredmény a záró jelentésben.
+- [x] `./scripts/check-foundation.sh`: **exit 0** (2026-12-20 10:58 körül;
+  db-check, integrity-check match-refs, fmt, domain/storage tesztek
+  `--test-threads=1`, domain/storage clippy zöld).
 
 ## 4. Nyitott pontok / kockázatok
 
