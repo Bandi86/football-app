@@ -110,8 +110,53 @@ const ORPHAN_DATE_ONLY_GUARD: &str = "NOT (
 )";
 
 pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatchRow>> {
+    // A tabella-helyezés a lezárt szezonmeccsekből számolódik (ugyanaz a
+    // pont → gólkülönbség → lőtt gól → név szabály, mint a verseny-tabellánál),
+    // nem a `core.standing` pillanatképből, mert az a research-frissítés óta
+    // elavulhat (2026-12-20: az NB I napi pozíciói 3 hetes pillanatképet
+    // mutattak, pl. Győr 1. helyen). Csak a nap ablakában érintett
+    // verseny-szezonokra számol, hogy ne fusson a teljes archívumon.
     let sql = format!(
-        "SELECT
+        "WITH day_window AS (
+             SELECT DISTINCT m0.competition_id, m0.season_id
+             FROM core.match m0
+             WHERE m0.kickoff_at >= ((($1::date - ($5::int))::timestamp) AT TIME ZONE $2)
+               AND m0.kickoff_at < (((($1::date + ($5::int)) + 1)::timestamp) AT TIME ZONE $2)
+               AND m0.status <> 'canceled'
+         ), season_positions AS (
+             SELECT c.competition_id, c.season_id, c.team_id,
+                    row_number() OVER (
+                        PARTITION BY c.competition_id, c.season_id
+                        ORDER BY (c.wins * 3 + c.draws) DESC,
+                                 (c.goals_for - c.goals_against) DESC,
+                                 c.goals_for DESC,
+                                 tm.name
+                    )::smallint AS position
+             FROM (
+                 SELECT m.competition_id, m.season_id, a.team_id,
+                        count(*)::bigint AS played,
+                        count(*) FILTER (WHERE a.gf > a.ga)::bigint AS wins,
+                        count(*) FILTER (WHERE a.gf = a.ga)::bigint AS draws,
+                        COALESCE(sum(a.gf), 0)::bigint AS goals_for,
+                        COALESCE(sum(a.ga), 0)::bigint AS goals_against
+                 FROM day_window w
+                 JOIN core.match m
+                   ON m.competition_id = w.competition_id AND m.season_id = w.season_id
+                 JOIN core.match_result r ON r.match_id = m.id
+                 CROSS JOIN LATERAL (
+                     VALUES
+                       (m.home_team_id, COALESCE(r.home_et, r.home_ft), COALESCE(r.away_et, r.away_ft)),
+                       (m.away_team_id, COALESCE(r.away_et, r.away_ft), COALESCE(r.home_et, r.home_ft))
+                 ) AS a(team_id, gf, ga)
+                 WHERE m.status IN ('finished', 'awarded')
+                   AND r.validity = 'valid'
+                   AND COALESCE(r.home_et, r.home_ft) IS NOT NULL
+                   AND COALESCE(r.away_et, r.away_ft) IS NOT NULL
+                 GROUP BY m.competition_id, m.season_id, a.team_id
+             ) c
+             JOIN core.team tm ON tm.id = c.team_id
+         )
+         SELECT
             m.id AS match_id,
             m.home_team_id, m.away_team_id,
             m.kickoff_at,
@@ -159,8 +204,12 @@ pub async fn fetch_day(pool: &PgPool, filter: &DayFilter) -> Result<Vec<DayMatch
          JOIN core.competition c ON c.id = m.competition_id
          LEFT JOIN core.country co ON co.id = c.country_id
          LEFT JOIN core.match_result r ON r.match_id = m.id
-         LEFT JOIN core.standing sh ON sh.season_id = m.season_id AND sh.team_id = m.home_team_id
-         LEFT JOIN core.standing sa ON sa.season_id = m.season_id AND sa.team_id = m.away_team_id
+         LEFT JOIN season_positions sh
+           ON sh.competition_id = m.competition_id AND sh.season_id = m.season_id
+          AND sh.team_id = m.home_team_id
+         LEFT JOIN season_positions sa
+           ON sa.competition_id = m.competition_id AND sa.season_id = m.season_id
+          AND sa.team_id = m.away_team_id
          LEFT JOIN LATERAL (
              SELECT jsonb_build_object(
                         'home', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.bookmaker='Tippmix' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.market='1x2' AND q.outcome='home')),

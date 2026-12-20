@@ -279,6 +279,8 @@ pub struct CompetitionStandingRow {
 /// Minden érvényes, lezárt szezonmeccs számít, akkor is, ha a `round_label`
 /// hiányzik (a v1-importált fordulók egy részének nincs címkéje; korábban ez
 /// kihagyta a meccseket és hibás tabellát adott, pl. az NB I 2026/27-ben).
+/// A szezon összes csapata szerepel (a sorsolásban szereplő, de még 0 lejátszott
+/// meccses csapat is, 0 ponttal a tabella végén) — így nem tűnik el csapat.
 pub async fn fetch_competition_standings(
     pool: &PgPool,
     competition_id: Uuid,
@@ -319,27 +321,38 @@ pub async fn fetch_competition_standings(
                 COALESCE(sum(a.goals_against), 0)::bigint AS goals_against
              FROM appearances a
              GROUP BY a.team_id
+         ), season_teams AS (
+             SELECT m.home_team_id AS team_id
+             FROM core.match m
+             JOIN current_season s ON s.season_id = m.season_id
+             WHERE m.competition_id = $1
+             UNION
+             SELECT m.away_team_id
+             FROM core.match m
+             JOIN current_season s ON s.season_id = m.season_id
+             WHERE m.competition_id = $1
          )
          SELECT
             row_number() OVER (
-                ORDER BY (t.wins * 3 + t.draws) DESC,
-                         (t.goals_for - t.goals_against) DESC,
-                         t.goals_for DESC,
+                ORDER BY (COALESCE(t.wins, 0) * 3 + COALESCE(t.draws, 0)) DESC,
+                         (COALESCE(t.goals_for, 0) - COALESCE(t.goals_against, 0)) DESC,
+                         COALESCE(t.goals_for, 0) DESC,
                          tm.name
             )::bigint AS position,
-            t.team_id,
+            st.team_id,
             tm.name,
             tl.logo,
-            t.played,
-            t.wins,
-            t.draws,
-            t.losses,
-            t.goals_for,
-            t.goals_against,
-            (t.goals_for - t.goals_against)::bigint AS goal_diff,
-            (t.wins * 3 + t.draws)::bigint AS points
-         FROM standing_calc t
-         JOIN core.team tm ON tm.id = t.team_id
+            COALESCE(t.played, 0)::bigint AS played,
+            COALESCE(t.wins, 0)::bigint AS wins,
+            COALESCE(t.draws, 0)::bigint AS draws,
+            COALESCE(t.losses, 0)::bigint AS losses,
+            COALESCE(t.goals_for, 0)::bigint AS goals_for,
+            COALESCE(t.goals_against, 0)::bigint AS goals_against,
+            (COALESCE(t.goals_for, 0) - COALESCE(t.goals_against, 0))::bigint AS goal_diff,
+            (COALESCE(t.wins, 0) * 3 + COALESCE(t.draws, 0))::bigint AS points
+         FROM season_teams st
+         LEFT JOIN standing_calc t ON t.team_id = st.team_id
+         JOIN core.team tm ON tm.id = st.team_id
          LEFT JOIN LATERAL (
              SELECT CASE WHEN ass.storage_key IS NOT NULL
                          THEN '/v1/asset/' || ass.storage_key

@@ -274,6 +274,161 @@ async fn standings_include_finished_matches_without_round_label() {
     );
 }
 
+/// A szezon sorsolásában szereplő, de még 0 lejátszott meccses csapat is
+/// bekerül a tabellába (0 ponttal), és a leállított (canceled) meccs
+/// eredménye akkor sem számít, ha van eredmény-sora.
+#[tokio::test]
+async fn standings_include_zero_played_teams_and_ignore_canceled_results() {
+    let pool = test_pool().await;
+    let seed = seed(&pool).await;
+    let country_id: Uuid =
+        sqlx::query_scalar("SELECT country_id FROM core.competition WHERE id=$1")
+            .bind(seed.competition_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let season_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.season WHERE competition_id=$1 LIMIT 1")
+            .bind(seed.competition_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let team_ids: Vec<Uuid> =
+        sqlx::query_scalar("SELECT t.id FROM core.team t WHERE t.country_id=$1 ORDER BY t.name")
+            .bind(country_id)
+            .fetch_all(&pool)
+            .await
+            .unwrap();
+
+    // Új csapat, amelynek csak jövőbeli (scheduled) meccse van.
+    let new_team = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.entity (id, kind, canonical_name) VALUES ($1,'team','Kecskemét')",
+    )
+    .bind(new_team)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.team
+         (id, entity_id, country_id, name, gender, age_group, branch)
+         VALUES ($1,$1,$2,'Kecskemét','male','senior','senior')",
+    )
+    .bind(new_team)
+    .bind(country_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.match
+         (id, competition_id, season_id, round_label, home_team_id, away_team_id,
+          kickoff_at, competition_timezone, status)
+         VALUES ($1,$2,$3,'2',$4,$5,$6,'Europe/Budapest','scheduled')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(seed.competition_id)
+    .bind(season_id)
+    .bind(new_team)
+    .bind(team_ids[0])
+    .bind(Utc.with_ymd_and_hms(2027, 2, 1, 16, 0, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    // Leállított meccs eredménnyel: nem számít a tabellába.
+    let canceled = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.match
+         (id, competition_id, season_id, round_label, home_team_id, away_team_id,
+          kickoff_at, competition_timezone, status)
+         VALUES ($1,$2,$3,'3',$4,$5,$6,'Europe/Budapest','canceled')",
+    )
+    .bind(canceled)
+    .bind(seed.competition_id)
+    .bind(season_id)
+    .bind(team_ids[0])
+    .bind(team_ids[1])
+    .bind(Utc.with_ymd_and_hms(2026, 11, 20, 18, 0, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,5,0)")
+        .bind(canceled)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let rows = fetch_competition_standings(&pool, seed.competition_id)
+        .await
+        .unwrap();
+    assert_eq!(
+        rows.len(),
+        4,
+        "a 0 lejátszott meccses csapat is a tabellában van"
+    );
+    let total_played: i64 = rows.iter().map(|r| r.played).sum();
+    assert_eq!(total_played, 6, "a canceled meccs eredménye nem számít");
+    assert_eq!(rows[3].name, "Kecskemét");
+    assert_eq!((rows[3].played, rows[3].points), (0, 0));
+}
+
+/// Azonos pontszámnál a gólkülönbség dönt, nem a győzelmek száma.
+#[tokio::test]
+async fn standings_tiebreak_uses_goal_difference_not_wins() {
+    let pool = test_pool().await;
+    let seed = seed(&pool).await;
+    let teams: Vec<(Uuid, String)> = sqlx::query_as(
+        "SELECT t.id, t.name FROM core.team t
+         JOIN core.competition c ON c.country_id = t.country_id
+         WHERE c.id = $1",
+    )
+    .bind(seed.competition_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let season_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.season WHERE competition_id=$1 LIMIT 1")
+            .bind(seed.competition_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let gyor = teams.iter().find(|(_, n)| n == "Győr").unwrap().0;
+    let ujpest = teams.iter().find(|(_, n)| n == "Újpest").unwrap().0;
+    let match_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.match
+         (id, competition_id, season_id, round_label, home_team_id, away_team_id,
+          kickoff_at, competition_timezone, status)
+         VALUES ($1,$2,$3,'4',$4,$5,$6,'Europe/Budapest','finished')",
+    )
+    .bind(match_id)
+    .bind(seed.competition_id)
+    .bind(season_id)
+    .bind(gyor)
+    .bind(ujpest)
+    .bind(Utc.with_ymd_and_hms(2026, 11, 15, 16, 0, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,5,0)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
+
+    let rows = fetch_competition_standings(&pool, seed.competition_id)
+        .await
+        .unwrap();
+    // Győr 4 pont (+4), Újpest 4 pont (-4), Vasas 2 pont.
+    assert_eq!(rows[0].name, "Győr");
+    assert_eq!(rows[0].points, 4);
+    assert_eq!(rows[0].goal_diff, 4);
+    assert_eq!(rows[1].name, "Újpest");
+    assert_eq!(rows[1].points, 4);
+    assert_eq!(rows[1].goal_diff, -4);
+    assert_eq!(rows[2].name, "Vasas");
+}
+
 #[tokio::test]
 async fn competition_players_query_is_valid() {
     let pool = test_pool().await;

@@ -100,6 +100,11 @@ async fn day_row_includes_display_fields() {
     .execute(&pool)
     .await
     .unwrap();
+    sqlx::query("UPDATE core.match SET status='finished' WHERE id=$1")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .unwrap();
     let source_id = Uuid::now_v7();
     sqlx::query("INSERT INTO ops.source (id, code, display_name) VALUES ($1,'demo','Demó')")
         .bind(source_id)
@@ -159,7 +164,9 @@ async fn day_row_includes_display_fields() {
     assert_eq!(row.country_code.as_deref(), Some("HU"));
     assert_eq!((row.tier, row.priority), (1, 6));
     assert_eq!((row.home_ht, row.away_ht), (Some(1), Some(0)));
-    assert_eq!((row.home_position, row.away_position), (Some(8), Some(6)));
+    // A pozíció a lezárt eredményekből számol, nem a core.standing
+    // pillanatképből (a teszt 8/6-ot tárol, a helyes érték 1/2).
+    assert_eq!((row.home_position, row.away_position), (Some(1), Some(2)));
     assert_eq!(row.market_count, Some(18));
     assert_eq!(row.odds_source.as_deref(), Some("Demó"));
     assert_eq!(row.odds.as_ref().unwrap()["home"], 2.2);
