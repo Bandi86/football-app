@@ -217,3 +217,85 @@ a 12 csapatos mezőny teljes (nincs hiányzó csapat).
   látható felület nem a repó klienséé (ratingsávok/formapöttyök/zónacímkék
   nincsenek benne a kliensben) — annak rendezését a saját frontendjében kell
   javítani, az API mostantól a helyes sorrendet és pozíciókat adja.
+
+## 8. Férfi NB I és női NB I szétválasztása (2026-12-20, felhasználói jelzés)
+
+A felhasználó jelezte, hogy a férfi NB I és a női NB I nem keveredhet.
+Vizsgálat: a 2026-11-18-i Ferencváros–Győri ETO 0–3 valójában **női NB I
+2026/27, 12. forduló** (tipplap-5593937: a 2026-11-18 07:32-i megfigyelés
+még „NB I” néven, férfi kontextussal jött; a 2026-11-23 10:35-i
+újramegfigyelés már „NB I (női)”, de a meccshez nem linkelt). A női NB I
+pedig két verseny-entitásra szakadt: „Nöi NB I” (elgépelt, 2025/26,
+132 v1-import meccs) és „NB I (női)” (tipplap-konvenció, 2026/27, 0 meccs).
+A 7.1-es cancel csak a férfi táblát tisztította; ez a szakasz a meccset a
+helyére teszi és a két női versenyt egyesíti.
+
+### 8.1 Elvégzett változtatások
+
+- Verseny-merge: `footballctl identity merge-competition --from
+  01a26497-2b6a-7708-94ba-88cb5fedc3b8 --into
+  01a207c2-463f-73f1-8cbe-0dadc06df887 --force --apply` (a helyes nevű,
+  tipplap-refes „NB I (női)” a survivor; `--force` a név- és
+  meccsszám-őr miatt: 0 vs 132). Eredmény: 132 meccs + 2025/26 season a
+  survivorra, a beolvadó `core.competition` sor törölve, entitás
+  `merged_into_id`, aliasok: „NB I (női)”, „Nöi NB I”. Archive:
+  `ops.entity_merge_archive` `01a292f1-ecb0-7585-8530-161ef4f98268`, audit:
+  `competition_merge` (132 meccs, 1 season).
+- `scripts/archive/2026-12/2026-12-20-nb1-women-rehome-and-alias.sql`
+  (`-v apply=true`): „Női NB I” alias (reviewed, manual_review, und/HU); a
+  11-18-i meccs `01a1ed5a-eb50-77b9-8f29-3f212eef7179` átkötve a női NB I
+  2026/27-be (`01a207c2-4641-75b0-942f-ba62c1dd3c43`), Ferencváros (női)
+  `01a26497-4e85-751c-814f-a3e521ec44be` – Győri ETO (női)
+  `01a26497-4db7-747e-9619-2befe947e2aa`, `status='finished'`, 0–3
+  `core.match_result` (`decided_by='ft'`); a home/away/kickoff kiválasztott
+  provenance a 2026-11-23-i női megfigyelésre (`01a207c2-45f3-7647-a3b8-
+  c1f9b85b9d43`) mutat; audit: `competition_alias_add`,
+  `match_competition_rehome` (`old_row` + `old_provenance`).
+  Visszaállítás: `scripts/archive/2026-12/rollback-2026-12-20-nb1-women-
+  rehome-and-alias.sql` (a meccs + alias + a merge archívumból való
+  visszabontása; dry-run lefutott, élesben nem).
+
+### 8.2 Hitelesítés (2026-12-20, API + SQL)
+
+- Férfi NB I 2026/27: 198 aktív meccs (105 finished, 93 scheduled) + 2
+  korábbi, 12-15-én auditáltan canceled duplikátum (nem ehhez a szakaszhoz
+  tartozik); 0 nem férfi csapatú meccs. A 7.2-es tabella változatlan
+  (Ferencváros 18/36, Debrecen 18/32, Győri ETO 17/31, Vasas 4., Újpest 5.,
+  Paks 6.).
+- Női NB I: egy verseny (`01a207c2-463f-73f1-8cbe-0dadc06df887`, „NB I
+  (női)”, priority 55), két szezon: 2025/26 (132 meccs) és 2026/27 (1
+  meccs); 133 női meccs, 0 nem női csapatú; aliasok: „NB I (női)”, „Nöi NB
+  I”, „Női NB I”. A régi `01a26497-2b6a-…` verseny-sor már nincs.
+- API `/v1/competition/01a207c2-463f-73f1-8cbe-0dadc06df887`: 2 soros
+  2026/27 tabella — 1. Győri ETO (női) 1/3 (3:0), 2. Ferencváros (női)
+  1/0 (0:3). Ugyanez a `table_slice` a meccs-részletezőben (0–3,
+  NB I (női), 2026/27, `decided_by=ft`). A `/v1/day/2026-11-18` a meccset
+  NB I (női) néven, 0–3-mal, 2./1. pozícióval hozza.
+- A `/v1/competition` fejléc-statisztika ±ablaka miatt `date=2026-12-20`-on
+  0 meccset mutat; `date=2026-11-18`-on 1 meccs / 3 gól (ez a lekérdezés
+  ablaka, nem hiányzó adat).
+
+### 8.3 NEM ELLENŐRZÖTT / nyitva
+
+- A 2026/27-es női NB I-nek csak ez az 1 forrásolt meccse van a DB-ben; a
+  többi csapat és forduló forrásadat hiányában nem szerepel (a tabella ezért
+  2 soros, nem 12 csapatos) — a férfi meccsekkel nem kevertük, és nem
+  találtunk ki adatot.
+- A 2025/26-os női tabella külön API-nézetét nem kérdeztem le (a végpont a
+  legfrissebb szezont adja); a 132 meccs sértetlenül a survivoron van, a
+  számítás a storage-tesztekkel fedett.
+- A rollback script dry-runja 1 meccs / 1 alias / 1 merge visszabontást jelez;
+  éles rollback + újra-apply nem futott.
+- Kód nem változott, ezért cargo teszt nem futott ebben a szakaszban.
+- Külön témák, nem érintve: „Nöi NB II” (elgépelt, 145 meccs, 2017/18) és a
+  „Hungarian NB I” demo verseny (1 scheduled meccs).
+
+### 8.4 Futtatott ellenőrzések
+
+- [x] Merge preview (`--force`) → 132 meccs, 1 season, 1 alias; apply → 132/1/0.
+- [x] Rehome script dry-run → 1 cél; apply → UPDATE 1, INSERT result 1,
+  UPDATE provenance 3; ismételt dry-run → 0 cél (idempotens).
+- [x] Rollback script dry-run → 1 / 1 / 1 cél.
+- [x] SQL ellenőrzések: férfi 198 aktív (0 nem férfi csapat), női 133 meccs
+  (0 nem női csapat), 2026/27 = 1, 2025/26 = 132, audit 3 sor.
+- [x] API: férfi tabella, női tabella, meccs-részletező, `/v1/day/2026-11-18`.
