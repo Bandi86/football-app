@@ -299,3 +299,73 @@ helyére teszi és a két női versenyt egyesíti.
 - [x] SQL ellenőrzések: férfi 198 aktív (0 nem férfi csapat), női 133 meccs
   (0 nem női csapat), 2026/27 = 1, 2025/26 = 132, audit 3 sor.
 - [x] API: férfi tabella, női tabella, meccs-részletező, `/v1/day/2026-11-18`.
+
+## 9. A 2026-11-23-i tipplap női NB I megfigyelés linkjének diagnózisa (2026-12-20)
+
+Kérdés: miért nincs linkelve a `01a207c2-45f3-7647-a3b8-c1f9b85b9d43`
+(tipplap-5593937, 2026-11-23 10:35, NB I (női)) megfigyelés, és a következő
+női NB I-es ingest a női versenyhez és női csapatokhoz köti-e a meccseket?
+
+### 9.1 Gyökér-ok
+
+- A `canonical_match_id` a tipplap payloadban **mindig null** (adapter
+  szerződés, `tipplap.rs`); a linket nem ez, hanem a `fact.provenance` és a
+  kanonikus meccs hordozza. A megfigyelés 11-23-án a S106 replayből jött: a
+  2026-11-18-i mentett HTML újraparsolása (`capture_id` 01a1ed5a-e96c-…,
+  `observed_at` = replay-idő), az S94/S95 parser már „NB I (női)” versenyt
+  és női FTC/Győr team_identityt adott; a verseny-entitást és a tipplap
+  `NB I (női)` refet is a replay hozta létre 10:35:02.146-kor.
+- A materializálás a csapat-feloldásnál megállt: az `ftc` női csapatnak nem
+  volt aktív refje és nem talált női aliast (a férfi Ferencváros reviewed
+  „FTC” aliasa férfi kontextusú), ezért `no_exact_match` review nyílt
+  (01a207c2-4725-70de…, 10:35:02.438). A meccs kimaradt („feloldatlan
+  csapat: a meccs kimarad”), így nem lett kanonikus sor és provenance sem.
+- A review-t 10:36:34-kor jóváhagyták **új entitásként** („FTC”,
+  01a207c3-aedb-…, female/women), mert a Ferencváros (női) entitáson nem
+  volt „FTC” alias; a jóváhagyás után a nap nem materializálódott újra.
+- A `gy-r` női „Győr” csapatról akkor nem nyílt review: a S318 ref
+  kontextus-őr csak 2026-12-15-én került be (3cc73a8), addig az aktív `gy-r`
+  ref a férfi Győri ETO-ra oldotta. Most a guard kihagyja a férfi refet, és
+  név+kontextus dönt — ehhez kellett a női „Győr” alias.
+- A 11-23-i megfigyelés jelenleg 3 kiválasztott provenance-sorral (home/away/
+  kickoff) a női NB I 2026/27-es meccshez (`01a1ed5a-eb50-…`) kapcsolódik
+  (a 8.1-es rehome script frissítette); a `canonical_match_id` null marad.
+
+### 9.2 Javítások (a következő ingest miatt)
+
+- `footballctl identity merge-team --from 01a207c3-aedb-764c-8fbe-aca10e2fbc07
+  --to 01a26497-4e85-751c-814f-a3e521ec44be --via-alias … --apply`: az S106
+  replay tévesen létrehozott „FTC” (női) entitás beolvadt a meglévő
+  **Ferencváros (női)** entitásba. Archive: `ops.entity_merge_archive`
+  `01a29304-0663-751f-95a8-8ffb726888d3`, audit `team_merge`; a `ftc` tipplap
+  ref és az „FTC” női alias a survivorra került, a duplikátum `merged_into_id`
+  beállítva, a `core.team` sora törölve (meccs nem mozgott: 0).
+- `scripts/archive/2026-12/2026-12-20-nb1-women-team-identity-fix.sql`
+  (`-v apply=true`): reviewed „Győr” alias a Győri ETO (női) entitásra
+  (`01a26497-4db7-…`, hu/HU/female/senior/women, manual_review,
+  `evidence_observation_id` = 01a207c2-45ee-71a5-a8b7-b911eb0dfb93, a 11-23-i
+  `gy-r` női team_identity); audit `identity_alias_add`. Rollback:
+  `scripts/archive/2026-12/rollback-2026-12-20-nb1-women-team-identity-fix.sql`
+  (alias törlés + FTC-merge visszabontás az archívumból; dry-run 1/1, élesben
+  nem futott).
+
+### 9.3 Ellenőrzés (read-only resolution-próba, `open_review=false`)
+
+- Verseny: `NB I (női)` → `01a207c2-463f-73f1-8cbe-0dadc06df887`
+  (`matched_by=SourceRef`, `created=false`, nincs alias/ref írás); `NB I` →
+  `01a1ed5a-eb3f-73b3-9770-6f2dac1a74e4` (SourceRef). A 2026/27 season
+  (`01a207c2-4641-…`) már a versenyen van, a materializálás újrahasználja.
+- Csapatok (tipplap, HU):
+  - `ftc` / „FTC” female → **Ferencváros (női)** (`ManualReview`, ref);
+    male → férfi Ferencváros (`ReviewedAlias`).
+  - `gy-r` / „Győr” female → **Győri ETO (női)** (`ReviewedAlias`);
+    male → férfi Győri ETO (`ManualReview`, ref).
+  - A 2025/26-os női mezőny rövid nevei közül ExactName: Puskás, MTK,
+    Újpest, Szekszárd, Budaörs, Szent Mihály; NotFound (review lenne, nincs
+    férfi keverés): Diósgyőr, Honvéd, Szombathely, Pécs. Ezekre a forrás
+    tényleges tipplap neve nélkül nem írtunk aliast; ha így jönnek, a
+    fail-closed linker review-t nyit, és a meccs a jóváhagyásig kimarad.
+- Pending review összesen: **0**; a 11-23-i megfigyelés provenance-sorai: 3
+  selected (meccs `01a1ed5a-eb50-…`, NB I (női), 2026/27).
+- A próba ideiglenes `examples/probe.rs` fájlja a futtatás után törölve; kód
+  nem változott, cargo teszt nem futott.
