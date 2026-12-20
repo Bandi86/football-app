@@ -180,6 +180,22 @@
 - [x] `./scripts/check-foundation.sh`: **exit 0** (2026-12-20 10:58 körül;
   db-check, integrity-check match-refs, fmt, domain/storage tesztek
   `--test-threads=1`, domain/storage clippy zöld).
+- [x] **Friss forrás (11:05-ös JSON) próba-ingestje:** a research napi fájl
+  2026-12-20 11:05:27-kor frissült (`meta.revision=15`,
+  `generated_at=2026-12-20T10:05:22Z`): 360 meccs, `data_status=partial`
+  (a nap még nyitott: 13 terminális / 347 nyitott, ebből 347 játszható),
+  `stale_no_result=0`, `unresolved=0`, `finished_no_score=0`,
+  `odds_matches=134`, `detail_matches=102`; 1 előre jelzett
+  `livescore_result_conflicts` (espn:401913216 vs livescore:1884878, mindkettő
+  0–1, „score conflict detected before merge”).
+  `research-sync.sh --enqueue-only` (11:09:55, `research-sync-2026-12-20-1109`)
+  → worker 11:13:33-kor `done`: **1381 új observation, 6 módosult kanonikus
+  meccs** (1 finished + 5 live; A-League Adelaide–Newcastle, 5 török 2. Lig
+  meccs), 0 audit esemény, utána `audit 12-19..12-20` **TISZTA**,
+  `integrity` **OK**, `dedupe variants`/`fixtures` dry-run **0**; a 12-20-i
+  Copa de la Reina 5 sora mind női, a CAF Confederation Cup 3 sora egy
+  kanonikus versenyben. A 11:12-es Hermes sync a 20 perces dedupe miatt
+  kihagyta az újabb jobot (a 11:09-i próbajob miatt).
 
 ## 4. Nyitott pontok / kockázatok
 
