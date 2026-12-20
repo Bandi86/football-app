@@ -143,6 +143,19 @@ struct Competition {
     country_name: Option<String>,
     #[serde(default)]
     round: Option<String>,
+    /// A research verseny-referencia blokkja. A `list_type` a forrás saját
+    /// ág-besorolása (`women` / `youth` / `league` / `cup`); a Copa de la
+    /// Reina nevében nincs női jelölő, ezért ez a mező mondja meg, hogy a
+    /// napi envelope női verseny (2026-12-20-i hiba: a csapatok férfi
+    /// kontextussal oldódtak fel).
+    #[serde(default)]
+    reference: Option<CompetitionReference>,
+}
+
+#[derive(Debug, Deserialize)]
+struct CompetitionReference {
+    #[serde(default)]
+    list_type: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -487,7 +500,13 @@ impl ResearchAdapter {
                 // team_identity megfigyelés kimenjen, különben az első
                 // előfordulás neme ragad a másik ágra (2026-12-01..05 WWC
                 // selejtező 28 férfi-csapatos duplikátuma).
-                let (gender, age_group, branch) = team_context_with_name(&comp_name, &team.name);
+                let list_type = m
+                    .competition
+                    .reference
+                    .as_ref()
+                    .and_then(|reference| reference.list_type.as_deref());
+                let (gender, age_group, branch) =
+                    team_context_with_reference(&comp_name, &team.name, list_type);
                 let seen_key = format!("{key}|{gender}|{age_group}|{branch}");
                 if !seen_teams.insert(seen_key) {
                     continue;
@@ -1136,6 +1155,23 @@ pub(crate) fn name_has_women_marker(name: &str) -> bool {
     marked || lower.ends_with(" w")
 }
 
+/// A verseny referencia-blokkjának `list_type` mezőjét is figyelembe vevő
+/// kontextus. A forrás `list_type = "women"` jelzése akkor is női ágat ad,
+/// ha a versenynévben nincs női szó (pl. Copa de la Reina).
+pub(crate) fn team_context_with_reference(
+    competition_name: &str,
+    team_name: &str,
+    list_type: Option<&str>,
+) -> (&'static str, &'static str, &'static str) {
+    if list_type
+        .map(str::trim)
+        .is_some_and(|value| value.eq_ignore_ascii_case("women"))
+    {
+        return ("female", "senior", "women");
+    }
+    team_context_with_name(competition_name, team_name)
+}
+
 pub(crate) fn team_context_with_name(
     competition_name: &str,
     team_name: &str,
@@ -1191,6 +1227,10 @@ fn team_context(competition_name: &str) -> (&'static str, &'static str, &'static
         // Ligue 1 alá került.
         "première ligue",
         "premiere ligue",
+        // 2026-12-20: a spanyol női kupa nevében nincs női jelölő (`reina`
+        // = királynő); a forrás `list_type` mellett a név-marker is védi a
+        // régi envelope-ek és a normalizált csoportosítás útját.
+        "copa de la reina",
     ]
     .iter()
     .any(|marker| lower.contains(marker));
@@ -1358,6 +1398,7 @@ mod tests {
             country: country.map(str::to_string),
             country_name: None,
             round: None,
+            reference: None,
         }
     }
 
@@ -1447,6 +1488,80 @@ mod tests {
         // A forrás U18 tokenje a kanonikus `youth` age_group-ra képeződik.
         assert_eq!(team_context("Premier League U18").1, "youth");
         assert_eq!(team_context("Premier League").2, "senior");
+    }
+
+    #[test]
+    fn copa_de_la_reina_is_a_womens_competition() {
+        // 2026-12-20: a névben nincs női jelölő, mégis női kupa; a forrás
+        // list_type mezője mellett a név-marker is női ágat ad.
+        assert_eq!(team_context("Copa de la Reina").0, "female");
+        assert_eq!(
+            team_context_with_name("Copa de la Reina", "Alavés").0,
+            "female"
+        );
+        assert_eq!(
+            team_context_with_reference("Cupa Necunoscută", "Alavés", Some("women")),
+            ("female", "senior", "women")
+        );
+        assert_eq!(
+            team_context_with_reference("Cupa Necunoscută", "Alavés", None),
+            ("male", "senior", "senior")
+        );
+    }
+
+    #[test]
+    fn daily_reference_women_list_type_sets_team_identity_context() {
+        let raw = RawPayload {
+            bytes: serde_json::json!({
+                "meta": {"generated_at": "2026-12-20T09:06:00Z"},
+                "data": [{
+                    "uid": "espn:401936916",
+                    "kickoff": {"utc": "2026-12-20T11:00:00Z"},
+                    "status": {"code": "scheduled"},
+                    "competition": {
+                        "name": "Copa de la Reina",
+                        "country": "ESP",
+                        "reference": {"list_type": "women"}
+                    },
+                    "teams": {
+                        "home": {"id": "21378", "name": "Alavés"},
+                        "away": {"id": "20093", "name": "Atlético Madrid"}
+                    }
+                }]
+            })
+            .to_string()
+            .into_bytes(),
+            content_type: "application/json".into(),
+            http_status: 200,
+            fetched_at: chrono::Utc::now(),
+            sha256: String::new(),
+        };
+        let ctx = ParseCtx {
+            requested_date: chrono::NaiveDate::from_ymd_opt(2026, 12, 20).unwrap(),
+            request_key: "day:2026-12-20".into(),
+        };
+        let observations = ResearchAdapter::new(PathBuf::from("/tmp"))
+            .parse(&raw, &ctx)
+            .expect("parse_day");
+        let teams: Vec<_> = observations
+            .iter()
+            .filter(|o| o.entity_kind == "team" && o.aspect == "team_identity")
+            .collect();
+        assert_eq!(teams.len(), 2);
+        for team in teams {
+            assert_eq!(
+                team.payload.get("gender").and_then(|v| v.as_str()),
+                Some("female")
+            );
+            assert_eq!(
+                team.payload.get("age_group").and_then(|v| v.as_str()),
+                Some("senior")
+            );
+            assert_eq!(
+                team.payload.get("branch").and_then(|v| v.as_str()),
+                Some("women")
+            );
+        }
     }
 
     #[test]
