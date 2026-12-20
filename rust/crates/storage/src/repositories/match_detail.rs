@@ -1420,6 +1420,12 @@ pub(crate) fn standings_slice(
     positions: &[Option<i64>],
     radius: i64,
 ) -> Vec<crate::repositories::competition::CompetitionStandingRow> {
+    // Kis liga (legfeljebb 20 csapat) teljes tabellája jelenik meg, hogy ne
+    // maradjanak ki a két csapat közötti helyezések; nagy ligánál a két csapat
+    // környezetét adjuk vissza.
+    if rows.len() <= 20 {
+        return rows.to_vec();
+    }
     let mut selected: Vec<i64> = Vec::new();
     for position in positions.iter().flatten() {
         let low = (position - radius).max(1);
@@ -1460,16 +1466,24 @@ mod table_slice_tests {
     }
 
     #[test]
-    fn slice_covers_both_teams_neighbourhoods() {
-        let rows: Vec<_> = (1..=10).map(row).collect();
-        let slice = standings_slice(&rows, &[Some(2), Some(8)], 1);
+    fn small_league_returns_the_full_table() {
+        let rows: Vec<_> = (1..=12).map(row).collect();
+        let slice = standings_slice(&rows, &[Some(2), Some(9)], 2);
         let positions: Vec<i64> = slice.iter().map(|r| r.position).collect();
-        assert_eq!(positions, vec![1, 2, 3, 7, 8, 9]);
+        assert_eq!(positions, (1..=12).collect::<Vec<_>>());
+    }
+
+    #[test]
+    fn large_league_slice_covers_both_teams_neighbourhoods() {
+        let rows: Vec<_> = (1..=30).map(row).collect();
+        let slice = standings_slice(&rows, &[Some(2), Some(20)], 1);
+        let positions: Vec<i64> = slice.iter().map(|r| r.position).collect();
+        assert_eq!(positions, vec![1, 2, 3, 19, 20, 21]);
     }
 
     #[test]
     fn slice_without_positions_is_empty() {
-        let rows: Vec<_> = (1..=10).map(row).collect();
+        let rows: Vec<_> = (1..=25).map(row).collect();
         assert!(standings_slice(&rows, &[None, None], 2).is_empty());
     }
 }

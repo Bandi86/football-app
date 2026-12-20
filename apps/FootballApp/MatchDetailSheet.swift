@@ -59,9 +59,8 @@ struct MatchDetailPane: View {
                         .onExitCommand { overlay = nil }
                 }
                 Text(headerTitle)
-                    .font(.appLabel(11))
-                    .tracking(2.4)
-                    .foregroundStyle(AppTheme.secondaryText)
+                    .font(.appText(15, weight: .semibold))
+                    .foregroundStyle(AppTheme.primaryText)
                     .accessibilityIdentifier(accessibilityPrefix)
                 Spacer()
                 Button {

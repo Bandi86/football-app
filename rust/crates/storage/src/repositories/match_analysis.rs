@@ -185,6 +185,34 @@ fn canonical_outcome(market: &str, outcome: &str) -> Option<(&'static str, &'sta
 const CANONICAL_MARKETS_SQL: &str =
     "'1x2','ou','btts','dc','double_chance','dnb','home_clean_sheet','away_clean_sheet'";
 
+/// Piaci implied esély és overround egy (market, line) csoporthoz.
+///
+/// A kölcsönösen kizáró piacoknál (1X2, BTTS, O/U, DNB, kapott gól nélkül)
+/// az implied esélyek összege a normáló. A **kétesély (dc)** kimenetelei nem
+/// kizáróak: 1X, 12, 2X mindegyike két egyetlen kimenetel összege, ezért a
+/// három implied esély összege nagyjából 2 (nem 1) — az overround a felével
+/// számolandó, és a valószínűségeket is ezzel a félösszeggel kell osztani.
+/// Hiányos (nem 3 kimenetelű) kétesély-csoportnál nincs megbízható normáló:
+/// ilyenkor mindkettő `None` (nem kitalált szám).
+pub(crate) fn market_probability_and_overround(
+    market: &str,
+    raw_implied: f64,
+    sum: f64,
+    count: usize,
+) -> (Option<f64>, Option<f64>) {
+    if market == "dc" {
+        if count < 3 || sum <= 0.0 {
+            return (None, None);
+        }
+        let denom = sum / 2.0;
+        return (Some(raw_implied / denom), Some(denom - 1.0));
+    }
+    if count < 2 || sum <= 0.0 {
+        return (None, None);
+    }
+    (Some(raw_implied / sum), Some(sum - 1.0))
+}
+
 pub async fn fetch_match_analysis(pool: &PgPool, match_id: Uuid) -> Result<Option<MatchAnalysis>> {
     let (detail_res, predictions_res, quotes_res) = tokio::join!(
         fetch_match_detail(pool, match_id),
@@ -252,8 +280,8 @@ pub async fn fetch_match_analysis(pool: &PgPool, match_id: Uuid) -> Result<Optio
             let gkey = (market.to_string(), line.to_bits());
             let sum = group_sum.get(&gkey).copied().unwrap_or(raw_implied);
             let count = group_count.get(&gkey).copied().unwrap_or(1);
-            let group_overround = (count >= 2).then_some(sum - 1.0);
-            let market_probability = (count >= 2 && sum > 0.0).then_some(raw_implied / sum);
+            let (market_probability, group_overround) =
+                market_probability_and_overround(market, raw_implied, sum, count);
             let model_entry =
                 model_map.get(&(market.to_string(), outcome.to_string(), line.to_bits()));
             let model_probability = model_entry.map(|(p, _)| *p);
@@ -395,4 +423,42 @@ async fn fetch_canonical_quotes(pool: &PgPool, match_id: Uuid) -> Result<Vec<Raw
         .fetch_all(pool)
         .await
         .context("kanonikus odds-piacok lekérése")
+}
+
+#[cfg(test)]
+mod probability_tests {
+    use super::market_probability_and_overround;
+
+    #[test]
+    fn exclusive_market_normalises_by_sum_and_reports_overround() {
+        let sum = 0.5 + 0.3 + 0.25;
+        let (prob, overround) = market_probability_and_overround("1x2", 0.5, sum, 3);
+        assert!((prob.unwrap() - 0.5 / sum).abs() < 1e-12);
+        assert!((overround.unwrap() - 0.05).abs() < 1e-12);
+    }
+
+    #[test]
+    fn double_chance_uses_half_sum_as_denominator() {
+        // 1X=1.53, 12=1.21, 2X=1.28 → a nyers implied összeg ~2.26.
+        let a = 1.0 / 1.53;
+        let b = 1.0 / 1.21;
+        let c = 1.0 / 1.28;
+        let sum = a + b + c;
+        let (prob, overround) = market_probability_and_overround("dc", a, sum, 3);
+        let expected_denom = sum / 2.0;
+        assert!((prob.unwrap() - a / expected_denom).abs() < 1e-12);
+        assert!(prob.unwrap() < 1.0);
+        assert!((overround.unwrap() - (expected_denom - 1.0)).abs() < 1e-12);
+        assert!(overround.unwrap() < 0.2, "reális overround, nem 126%");
+        // A három kimenetel valószínűsége 2-t ad (nem kizáróak).
+        let total = sum / expected_denom;
+        assert!((total - 2.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn incomplete_double_chance_has_no_invented_probability() {
+        let (prob, overround) = market_probability_and_overround("dc", 0.65, 1.3, 2);
+        assert!(prob.is_none());
+        assert!(overround.is_none());
+    }
 }

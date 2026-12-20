@@ -147,10 +147,7 @@ struct IntroBlock: View {
                     .foregroundStyle(AppTheme.accent)
                 }
             } else {
-                Text("\(competition)\(round.map { " · \($0)" } ?? "") · \(kickoff) · \(status)")
-                    .font(.appText(11))
-                    .foregroundStyle(AppTheme.secondaryText)
-                Text("A forrás nem adott szöveges bevezetőt.")
+                Text("A forrás nem adott szöveges bevezetőt ehhez a mérkőzéshez.")
                     .font(.appText(11))
                     .foregroundStyle(AppTheme.tertiaryText)
             }

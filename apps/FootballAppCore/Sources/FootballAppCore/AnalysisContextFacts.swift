@@ -77,8 +77,8 @@ public enum AnalysisContextBuilder {
         if let summary = analysis.h2h.summary, summary.matches > 0 {
             var parts = ["\(summary.matches) meccs"]
             if let goals = summary.totalGoals { parts.append("\(goals) gól") }
-            if let btts = summary.bttsPct { parts.append("BTTS \(AnalysisDisplay.percent(btts, fractionDigits: 0))") }
-            if let over = summary.over25Pct { parts.append("O2.5 \(AnalysisDisplay.percent(over, fractionDigits: 0))") }
+            if let btts = summary.bttsPct { parts.append("BTTS \(AnalysisDisplay.percentPoints(btts, fractionDigits: 0))") }
+            if let over = summary.over25Pct { parts.append("O2.5 \(AnalysisDisplay.percentPoints(over, fractionDigits: 0))") }
             facts.append(AnalysisContextFact(
                 kind: .h2h, title: "Egymás ellen",
                 detail: parts.joined(separator: " · ")

@@ -242,6 +242,16 @@ public enum AnalysisDisplay {
         value.map { percent($0) } ?? "—"
     }
 
+    /// Már százalékpontban tárolt érték (pl. H2H BTTS%/O2.5%) formázása.
+    /// Nem szorozzuk 100-zal — a `percent` a 0..1 arányokra való.
+    public static func percentPoints(_ value: Double, fractionDigits: Int = 0) -> String {
+        let formatter = NumberFormatter()
+        formatter.locale = Locale(identifier: "hu_HU")
+        formatter.minimumFractionDigits = fractionDigits
+        formatter.maximumFractionDigits = fractionDigits
+        return (formatter.string(from: NSNumber(value: value)) ?? String(format: "%.0f", value)) + "%"
+    }
+
     public static func decimal(_ value: Double, fractionDigits: Int = 2) -> String {
         let formatter = NumberFormatter()
         formatter.locale = Locale(identifier: "hu_HU")

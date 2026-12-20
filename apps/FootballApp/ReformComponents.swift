@@ -78,11 +78,13 @@ struct ReformEdgeChip: View {
     }
 
     var body: some View {
-        Text(AnalysisDisplay.edgeText(edge))
+        Text(edge.map { AnalysisDisplay.signedPercent($0) } ?? "–")
             .font(.system(size: 10, weight: .semibold).monospacedDigit())
             .foregroundStyle(tint)
-            .padding(.horizontal, 8)
-            .padding(.vertical, 4)
+            .lineLimit(1)
+            .fixedSize(horizontal: true, vertical: false)
+            .padding(.horizontal, 7)
+            .padding(.vertical, 3)
             .background(tint.opacity(0.12), in: Capsule())
             .accessibilityLabel(accessibilityText)
     }
@@ -133,33 +135,36 @@ struct ReformFormDots: View {
 struct ReformMarketOutcomeRow: View {
     let outcome: MatchAnalysisMarketOutcomeDTO
 
+    private func valueColumn(_ label: String, _ value: String, emphasized: Bool) -> some View {
+        VStack(alignment: .leading, spacing: 1) {
+            Text(value)
+                .font(.system(size: 11, weight: emphasized ? .semibold : .medium).monospacedDigit())
+                .foregroundStyle(emphasized ? AppTheme.primaryText : AppTheme.secondaryText)
+                .lineLimit(1)
+            Text(label)
+                .font(.appLabel(8))
+                .foregroundStyle(AppTheme.tertiaryText)
+        }
+        .frame(width: 44, alignment: .leading)
+    }
+
     var body: some View {
-        HStack(spacing: 10) {
+        HStack(spacing: 8) {
             Text(AnalysisDisplay.outcomeTitle(outcome.outcome, market: outcome.market))
-                .font(.appText(12, weight: .medium))
-                .frame(minWidth: 72, alignment: .leading)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(AnalysisDisplay.percent(outcome.modelProbability ?? 0))
-                    .font(.system(size: 12, weight: .semibold).monospacedDigit())
-                    .foregroundStyle(outcome.modelProbability == nil ? AppTheme.tertiaryText : AppTheme.primaryText)
-                Text("modell")
-                    .font(.appLabel(8))
-                    .foregroundStyle(AppTheme.tertiaryText)
-            }
-            .frame(width: 54, alignment: .leading)
-            VStack(alignment: .leading, spacing: 1) {
-                Text(AnalysisDisplay.optionalPercent(outcome.marketProbability))
-                    .font(.system(size: 12, weight: .medium).monospacedDigit())
-                    .foregroundStyle(AppTheme.secondaryText)
-                Text("piac")
-                    .font(.appLabel(8))
-                    .foregroundStyle(AppTheme.tertiaryText)
-            }
-            .frame(width: 54, alignment: .leading)
-            Spacer(minLength: 4)
+                .font(.appText(11, weight: .semibold))
+                .foregroundStyle(AppTheme.primaryText)
+                .lineLimit(1)
+                .frame(minWidth: 40, maxWidth: .infinity, alignment: .leading)
+            valueColumn("modell", AnalysisDisplay.optionalPercent(outcome.modelProbability),
+                        emphasized: outcome.modelProbability != nil)
+            valueColumn("piac", AnalysisDisplay.optionalPercent(outcome.marketProbability),
+                        emphasized: false)
             Text(AnalysisDisplay.odds(outcome.bestPrice))
-                .font(.system(size: 13, weight: .bold).monospacedDigit())
+                .font(.system(size: 12, weight: .bold).monospacedDigit())
                 .foregroundStyle(AppTheme.accent)
+                .lineLimit(1)
+                .fixedSize(horizontal: true, vertical: false)
+                .frame(minWidth: 42, alignment: .trailing)
             ReformEdgeChip(edge: outcome.edge, expectedValue: outcome.expectedValue)
         }
         .padding(.vertical, 5)
@@ -209,8 +214,9 @@ struct ReformAnalysisPanel: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 14) {
             HStack {
-                Text("Elemzés")
-                    .font(.appText(15, weight: .semibold))
+                Text("Modell és piacok")
+                    .font(.appText(13, weight: .semibold))
+                    .foregroundStyle(AppTheme.primaryText)
                 Spacer()
                 if let model = analysis.model {
                     Text("\(model.modelVersion) · \(model.quality)")
@@ -251,7 +257,7 @@ struct ReformAnalysisPanel: View {
                     }
                 }
             }
-            LazyVGrid(columns: [GridItem(.adaptive(minimum: 300), spacing: 10)],
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 340), spacing: 10)],
                       alignment: .leading, spacing: 10) {
                 ForEach(analysis.marketGroups) { group in
                     ReformMarketGroupCard(group: group)

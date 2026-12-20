@@ -78,6 +78,9 @@ import Testing
         #expect(AnalysisDisplay.edgeText(nil) == "nincs piaci összevetés")
         #expect(AnalysisDisplay.signedPercent(0.05).contains("+"))
         #expect(AnalysisDisplay.odds(2.2).contains("2,20"))
+        // A H2H BTTS%/O2.5% már százalékpontban jön: nem szorozzuk 100-zal.
+        #expect(AnalysisDisplay.percentPoints(40) == "40%")
+        #expect(AnalysisDisplay.percent(0.4) == "40%")
     }
 
     @Test func incompleteModelIsNilNotInvented() throws {

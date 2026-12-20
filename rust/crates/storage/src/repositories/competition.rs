@@ -276,9 +276,9 @@ pub struct CompetitionStandingRow {
 /// A verseny legfrissebb (legkésőbbi meccsű) szezonjának tabellája. Csak lejátszott,
 /// érvényes eredménnyel rendelkező meccsekből számol (as-of: a szezon eddigi
 /// állása), a pont 3–1–0, a sorrend pont → gólkülönbség → lőtt gól → név.
-/// A selejtezők/play-offok kizárására: ha a szezonban van `round_label`-lel
-/// jelölt meccs (league phase / fordulók), csak azok számítanak; ha egyik sem
-/// jelölt (pl. kisebb liga vagy teszt-adat), az összes érvényes meccs bent marad.
+/// Minden érvényes, lezárt szezonmeccs számít, akkor is, ha a `round_label`
+/// hiányzik (a v1-importált fordulók egy részének nincs címkéje; korábban ez
+/// kihagyta a meccseket és hibás tabellát adott, pl. az NB I 2026/27-ben).
 pub async fn fetch_competition_standings(
     pool: &PgPool,
     competition_id: Uuid,
@@ -291,11 +291,6 @@ pub async fn fetch_competition_standings(
              GROUP BY m.season_id
              ORDER BY max(m.kickoff_at) DESC
              LIMIT 1
-         ), labelled AS (
-             SELECT 1 FROM core.match m
-             JOIN current_season s ON s.season_id = m.season_id
-             WHERE m.competition_id = $1 AND m.round_label IS NOT NULL
-             LIMIT 1
          ), played AS (
              SELECT m.home_team_id AS home_id,
                     m.away_team_id AS away_id,
@@ -306,7 +301,6 @@ pub async fn fetch_competition_standings(
              JOIN core.match_result r ON r.match_id = m.id
              WHERE m.competition_id = $1
                AND m.status IN ('finished', 'awarded')
-               AND (m.round_label IS NOT NULL OR NOT EXISTS (SELECT 1 FROM labelled))
                AND COALESCE(r.home_et, r.home_ft) IS NOT NULL
                AND COALESCE(r.away_et, r.away_ft) IS NOT NULL
                AND r.validity = 'valid'

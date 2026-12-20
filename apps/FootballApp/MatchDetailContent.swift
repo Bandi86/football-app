@@ -69,13 +69,6 @@ struct MatchDetailContent: View {
 
     private var scoreNote: String? { scoreDisplay?.note }
 
-    /// A kompakt kontextus-sáv értéke: lezárt meccsnél az eredmény,
-    /// egyébként a pontos kezdés — `date_only`-nál nincs hamis óra.
-    private var contextValue: String {
-        if DetailPresentation.resultIsFinal(status: detail.status) { return scoreText }
-        return kickoffDisplay.isExact ? kickoffDisplay.primary : kickoffDisplay.gridText
-    }
-
     private var hasStats: Bool {
         let counters: [Int?] = [
             detail.homeShots, detail.awayShots, detail.homeShotsOnTarget,
@@ -97,14 +90,6 @@ struct MatchDetailContent: View {
         VStack(spacing: 0) {
             ScrollViewReader { proxy in
                 sectionNavigation(proxy: proxy)
-                MatchDetailContextBar(
-                    competition: detail.competitionName,
-                    country: detail.countryName,
-                    round: MatchCardModel.roundText(for: detail.roundLabel),
-                    value: contextValue,
-                    status: MatchRowView.statusLabel(for: effectiveStatus),
-                    accessibilityPrefix: accessibilityPrefix
-                )
                 Rectangle().fill(AppTheme.hairline).frame(height: 1)
                 ScrollView {
                     VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
@@ -112,7 +97,9 @@ struct MatchDetailContent: View {
                             sectionView(section)
                         }
                     }
-                    .padding(AppTheme.Spacing.xl)
+                    .padding(.horizontal, AppTheme.Spacing.xl)
+                    .padding(.top, AppTheme.Spacing.l)
+                    .padding(.bottom, AppTheme.Spacing.xl)
                     .frame(maxWidth: contentMaxWidth, alignment: .leading)
                     .frame(maxWidth: .infinity)
                 }
@@ -239,7 +226,10 @@ struct MatchDetailContent: View {
         _ section: Section,
         @ViewBuilder content: () -> Content
     ) -> some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.m) {
+            if section != .overview {
+                sectionHeading(section)
+            }
             content()
         }
         .id(section.anchorID(prefix: accessibilityPrefix))
@@ -266,6 +256,25 @@ struct MatchDetailContent: View {
                                         accessibilityPrefix: accessibilityPrefix)
             }
         }
+    }
+
+    /// Minden szekció saját nagy címet kap a görgetett tartalomban, hogy a
+    /// blokkok ne folyjanak össze (a fül-sáv csak navigál, nem cím).
+    private func sectionHeading(_ section: Section) -> some View {
+        HStack(spacing: AppTheme.Spacing.s) {
+            Image(systemName: section.symbol)
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(AppTheme.accent)
+                .frame(width: 18)
+            Text(section.title)
+                .font(.appText(17, weight: .semibold))
+                .foregroundStyle(AppTheme.primaryText)
+            Spacer(minLength: 0)
+        }
+        .padding(.top, AppTheme.Spacing.s)
+        .accessibilityElement(children: .combine)
+        .accessibilityLabel(section.title)
+        .accessibilityAddTraits(.isHeader)
     }
 
     private func isAvailable(_ section: Section) -> Bool {
@@ -502,23 +511,24 @@ struct MatchDetailContent: View {
                     accessibilityPrefix: accessibilityPrefix
                 )
             }
+            if detail.showsLeagueTable, let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
+                DetailSectionCard(
+                    title: "Tabella · \(detail.competitionName) \(detail.seasonLabel)",
+                    symbol: "tablecells",
+                    note: "Lejátszott mérkőzések alapján",
+                    accessibilityID: "\(accessibilityPrefix).block.table"
+                ) {
+                    StandingsSlice(
+                        homeName: detail.homeName,
+                        awayName: detail.awayName,
+                        rows: tableSlice,
+                        store: logos
+                    )
+                    .accessibilityIdentifier("\(accessibilityPrefix).table")
+                }
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
                       alignment: .leading, spacing: 12) {
-                if detail.showsLeagueTable, let tableSlice = detail.tableSlice, !tableSlice.isEmpty {
-                    DetailSectionCard(
-                        title: "Tabella · környezet",
-                        symbol: "tablecells",
-                        accessibilityID: "\(accessibilityPrefix).block.table"
-                    ) {
-                        StandingsSlice(
-                            homeName: detail.homeName,
-                            awayName: detail.awayName,
-                            rows: tableSlice,
-                            store: logos
-                        )
-                        .accessibilityIdentifier("\(accessibilityPrefix).table")
-                    }
-                }
                 if hasStats && teamStats.isEmpty {
                     DetailSectionCard(
                         title: "Meccsstatisztika",
@@ -687,9 +697,8 @@ private struct DetailSectionEmptyState: View {
     let accessibilityPrefix: String
 
     var body: some View {
-        DetailSectionCard(title: section.title,
+        DetailSectionCard(title: "Nincs adat",
                           symbol: section.symbol,
-                          note: "Nincs adat",
                           accessibilityID: "\(accessibilityPrefix).empty.\(section.rawValue)") {
             Text(section.emptyStateText)
                 .font(.appText(11))
@@ -699,59 +708,3 @@ private struct DetailSectionEmptyState: View {
     }
 }
 
-/// Mindig látható kontextus a görgethető részletező felett: verseny, forduló,
-/// eredmény/kezdés és státusz. A hero változatlanul megmarad alatta; ez a sáv
-/// csak azt biztosítja, hogy görgetés közben se vesszen el a meccs azonosítója.
-private struct MatchDetailContextBar: View {
-    let competition: String
-    let country: String?
-    let round: String?
-    let value: String
-    let status: String
-    let accessibilityPrefix: String
-
-    var body: some View {
-        HStack(alignment: .firstTextBaseline, spacing: AppTheme.Spacing.s) {
-            VStack(alignment: .leading, spacing: 2) {
-                HStack(spacing: 5) {
-                    Text(competition)
-                        .font(.appLabel(11))
-                        .foregroundStyle(AppTheme.primaryText)
-                        .lineLimit(1)
-                        .minimumScaleFactor(0.85)
-                    if let round, !round.isEmpty {
-                        Text("· \(round)")
-                            .font(.appLabel(9))
-                            .foregroundStyle(AppTheme.accent)
-                            .lineLimit(1)
-                    }
-                }
-                if let country, !country.isEmpty {
-                    Text(country.uppercased())
-                        .font(.appLabel(8))
-                        .foregroundStyle(AppTheme.tertiaryText)
-                        .lineLimit(1)
-                }
-            }
-            Spacer(minLength: 4)
-            Text(value)
-                .font(.scoreboard(14))
-                .foregroundStyle(AppTheme.primaryText)
-                .lineLimit(1)
-            Text(status)
-                .font(.appLabel(9))
-                .foregroundStyle(AppTheme.secondaryText)
-                .lineLimit(1)
-        }
-        .padding(.horizontal, AppTheme.Spacing.m)
-        .padding(.vertical, AppTheme.Spacing.s)
-        .frame(maxWidth: .infinity, alignment: .leading)
-        .background(AppTheme.surface)
-        .accessibilityElement(children: .ignore)
-        .accessibilityLabel(AccessibilityLabels.matchDetailContextLabel(
-            competition: competition, country: country, round: round,
-            value: value, status: status
-        ))
-        .accessibilityIdentifier("\(accessibilityPrefix).context-bar")
-    }
-}

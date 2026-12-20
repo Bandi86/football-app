@@ -385,7 +385,7 @@ struct MatchAdvancedMetricsCard: View {
 
     var body: some View {
         DetailSectionCard(
-            title: "Advanced csapatmetrikák · ligaátlaghoz képest",
+            title: "Fejlett csapatmutatók · ligaátlaghoz képest",
             symbol: "chart.bar.doc.horizontal",
             note: note,
             accessibilityID: "\(accessibilityPrefix).advanced.card"

@@ -26,20 +26,26 @@ struct ReformMatchKpiStrip: View {
 
     private func card<Content: View>(_ title: String, _ symbol: String,
                                     @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 5) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 5) {
                 Image(systemName: symbol).font(.system(size: 9, weight: .semibold)).foregroundStyle(AppTheme.accent)
-                Text(title).sectionLabel()
+                Text(title).sectionLabel().lineLimit(1)
+                Spacer(minLength: 0)
             }
             content()
+            Spacer(minLength: 0)
         }
-        .padding(10)
-        .frame(maxWidth: .infinity, minHeight: 84, maxHeight: 84, alignment: .topLeading)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: 96, alignment: .topLeading)
         .appCard()
     }
 
     private func caption(_ text: String) -> some View {
-        Text(text).font(.appLabel(8)).foregroundStyle(AppTheme.tertiaryText).lineLimit(1)
+        Text(text)
+            .font(.appLabel(9))
+            .foregroundStyle(AppTheme.secondaryText)
+            .lineLimit(2)
+            .fixedSize(horizontal: false, vertical: true)
     }
 
     private var eloCard: some View {
@@ -70,12 +76,24 @@ struct ReformMatchKpiStrip: View {
                 caption("Nincs formaadat")
             } else {
                 HStack(spacing: 6) {
-                    Text(detail.homeName).font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText).frame(width: 42, alignment: .leading).lineLimit(1)
-                    ReformFormDots(outcomes: home, size: 14)
+                    Text(detail.homeName)
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(width: 54, alignment: .leading)
+                        .help(detail.homeName)
+                    ReformFormDots(outcomes: home, size: 15)
                 }
                 HStack(spacing: 6) {
-                    Text(detail.awayName).font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText).frame(width: 42, alignment: .leading).lineLimit(1)
-                    ReformFormDots(outcomes: away, size: 14)
+                    Text(detail.awayName)
+                        .font(.appLabel(9))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .lineLimit(1)
+                        .minimumScaleFactor(0.6)
+                        .frame(width: 54, alignment: .leading)
+                        .help(detail.awayName)
+                    ReformFormDots(outcomes: away, size: 15)
                 }
             }
         }
@@ -86,9 +104,9 @@ struct ReformMatchKpiStrip: View {
         return card(isLeague ? "Tabella" : "Sorozat", isLeague ? "tablecells" : "trophy") {
             if isLeague, let hp = detail.homePosition, let ap = detail.awayPosition {
                 Text("\(hp). – \(ap).")
-                    .font(.system(size: 15, weight: .bold).monospacedDigit())
+                    .font(.system(size: 17, weight: .bold).monospacedDigit())
                     .foregroundStyle(AppTheme.primaryText)
-                caption("\(detail.homeName) \(hp). hely · \(detail.awayName) \(ap). hely")
+                caption("\(detail.homeName): \(hp). hely\n\(detail.awayName): \(ap). hely")
             } else if detail.isKnockoutOrSeries {
                 Text("Kupa / sorozat")
                     .font(.system(size: 13, weight: .semibold))
@@ -155,7 +173,7 @@ struct ReformMatchKpiStrip: View {
         guard let s = detail.h2hSummary, s.matches > 0 else { return "" }
         var parts: [String] = []
         if let goals = s.totalGoals { parts.append("\(goals) gól") }
-        if let btts = s.bttsPct { parts.append("BTTS \(AnalysisDisplay.percent(btts, fractionDigits: 0))") }
+        if let btts = s.bttsPct { parts.append("BTTS \(AnalysisDisplay.percentPoints(btts, fractionDigits: 0))") }
         return parts.joined(separator: " · ")
     }
 

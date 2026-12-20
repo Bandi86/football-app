@@ -178,10 +178,10 @@ struct MatchHeroHeader: View {
         let side = isHome ? "hazai" : "vendég"
         let rank = isHome ? detail.homePosition : detail.awayPosition
         let elo = isHome ? detail.homeElo : detail.awayElo
-        VStack(spacing: 5) {
+        VStack(spacing: 7) {
             // A cimer viseli az osszevont 「oldal」 elemet — igy a nev-gomb
             // kulon AX-elem marad, es a navigacios azonosito elerheto.
-            CrestLogo(name: name, path: logo, store: logos, size: 46)
+            CrestLogo(name: name, path: logo, store: logos, size: 56)
                 .accessibilityElement(children: .combine)
                 .accessibilityLabel("\(side) csapat: \(name)" + (rank.map { ", \($0). hely" } ?? ""))
                 .accessibilityIdentifier("\(accessibilityPrefix).hero.\(isHome ? "home" : "away")")
@@ -192,17 +192,31 @@ struct MatchHeroHeader: View {
                         .foregroundStyle(AppTheme.accent)
                 } else { Text(name) }
             }
-            .font(.appText(14, weight: .semibold))
+            .font(.appText(15, weight: .semibold))
             .lineLimit(2)
+            .minimumScaleFactor(0.75)
             .multilineTextAlignment(.center)
-            .frame(maxWidth: 150, minHeight: 34)
+            .frame(maxWidth: 170, minHeight: 36)
             .accessibilityIdentifier("\(accessibilityPrefix).link.\(isHome ? "home" : "away").team")
-            HStack(spacing: 4) {
-                if let rank { Text("\(rank).") }
-                if let elo { Text("Elo \(Int(elo.rounded()))") }
+            HStack(spacing: 5) {
+                if let rank {
+                    Text("\(rank). hely")
+                        .font(.appLabel(9).monospacedDigit())
+                        .foregroundStyle(.black)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(AppTheme.accent, in: Capsule())
+                        .accessibilityLabel("\(rank). helyezés a tabellán")
+                }
+                if let elo {
+                    Text("Elo \(Int(elo.rounded()))")
+                        .font(.appLabel(9).monospacedDigit())
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .padding(.horizontal, 7)
+                        .padding(.vertical, 2)
+                        .background(AppTheme.surface, in: Capsule())
+                }
             }
-            .font(.appLabel(9))
-            .foregroundStyle(AppTheme.tertiaryText)
         }
         .frame(maxWidth: .infinity)
     }
@@ -264,36 +278,44 @@ struct MatchHeroHeader: View {
                 accessibilityPrefix: accessibilityPrefix
             )
 
-            // Minden ténysor EGYSZER, itt — külön metaGrid már nincs.
-            VStack(spacing: 3) {
-                Text(kickoffDisplay.fullText)
-                    .font(.appLabel(10))
-                    .foregroundStyle(AppTheme.secondaryText)
-                // Chipek két sorban: a hosszú stadion/időjárás szöveg
-                // nem vágódik le a panel szélén.
-                VStack(spacing: 3) {
-                    HStack(spacing: 6) {
-                        if let referee = detail.referee, !referee.isEmpty {
-                            metaChip("jv: \(referee)")
-                        }
-                        if let venue = detail.venue?.displayText {
-                            metaChip(venue)
-                        }
-                    }
-                    if let weather = detail.weather?.displayText {
-                        metaChip(weather)
-                    }
+            // Minden ténysor EGYSZER, itt — a felső blokk már kiírja a
+            // kezdést, ezért az csak a lejátszott meccsnél ismétlődik.
+            VStack(spacing: 5) {
+                if !(isUpcoming || voidNote != nil) {
+                    Text(kickoffDisplay.fullText)
+                        .font(.appLabel(10))
+                        .foregroundStyle(AppTheme.secondaryText)
                 }
-                if let source = DetailPresentation.sourceLabel(detail.statsSource) {
-                    Text("Statisztika: \(source)")
-                        .font(.appLabel(9))
-                        .foregroundStyle(AppTheme.tertiaryText)
+                let hasMeta = (detail.referee?.isEmpty == false)
+                    || detail.venue?.displayText != nil
+                    || detail.weather?.displayText != nil
+                    || DetailPresentation.sourceLabel(detail.statsSource) != nil
+                if hasMeta {
+                    VStack(spacing: 4) {
+                        HStack(spacing: 6) {
+                            if let referee = detail.referee, !referee.isEmpty {
+                                metaChip("jv: \(referee)")
+                            }
+                            if let venue = detail.venue?.displayText {
+                                metaChip(venue)
+                            }
+                        }
+                        if let weather = detail.weather?.displayText {
+                            metaChip(weather)
+                        }
+                        if let source = DetailPresentation.sourceLabel(detail.statsSource) {
+                            Text("Statisztika: \(source)")
+                                .font(.appLabel(9))
+                                .foregroundStyle(AppTheme.tertiaryText)
+                        }
+                    }
                 }
             }
             .frame(maxWidth: .infinity, alignment: .center)
             .accessibilityIdentifier("\(accessibilityPrefix).hero.meta")
         }
-        .padding(AppTheme.Spacing.l)
+        .padding(.top, AppTheme.Spacing.l)
+        .padding(.bottom, AppTheme.Spacing.m)
         .background(
             LinearGradient(colors: [AppTheme.surfaceElevated, AppTheme.surface],
                            startPoint: .top, endPoint: .bottom),
@@ -301,7 +323,7 @@ struct MatchHeroHeader: View {
         )
         .overlay(
             RoundedRectangle(cornerRadius: AppTheme.Radius.card, style: .continuous)
-                .strokeBorder(AppTheme.accent.opacity(0.25), lineWidth: 1)
+                .strokeBorder(AppTheme.hairlineStrong, lineWidth: 1)
         )
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("\(accessibilityPrefix).hero")

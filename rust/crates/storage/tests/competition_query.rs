@@ -218,6 +218,62 @@ async fn standings_are_computed_from_played_matches() {
     assert_eq!(rows[2].goal_diff, -1);
 }
 
+/// A forduló-címke nélküli lezárt szezonmeccsek is beleszámítanak a tabellába
+/// (v1-importált soroknál előfordul, hogy a round_label hiányzik).
+#[tokio::test]
+async fn standings_include_finished_matches_without_round_label() {
+    let pool = test_pool().await;
+    let seed = seed(&pool).await;
+    let team_ids: Vec<Uuid> = sqlx::query_scalar(
+        "SELECT t.id FROM core.team t JOIN core.competition c ON c.country_id = t.country_id
+          WHERE c.id = $1 ORDER BY t.name LIMIT 2",
+    )
+    .bind(seed.competition_id)
+    .fetch_all(&pool)
+    .await
+    .unwrap();
+    let season_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.season WHERE competition_id = $1 LIMIT 1")
+            .bind(seed.competition_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let match_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO core.match
+         (id, competition_id, season_id, round_label, home_team_id, away_team_id,
+          kickoff_at, competition_timezone, status)
+         VALUES ($1,$2,$3,NULL,$4,$5,$6,'Europe/Budapest','finished')",
+    )
+    .bind(match_id)
+    .bind(seed.competition_id)
+    .bind(season_id)
+    .bind(team_ids[0])
+    .bind(team_ids[1])
+    .bind(Utc.with_ymd_and_hms(2026, 11, 10, 18, 0, 0).unwrap())
+    .execute(&pool)
+    .await
+    .unwrap();
+    sqlx::query(
+        "INSERT INTO core.match_result (match_id, home_ft, away_ft, home_ht, away_ht)
+         VALUES ($1, 3, 0, 1, 0)",
+    )
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    let rows = fetch_competition_standings(&pool, seed.competition_id)
+        .await
+        .unwrap();
+    let total_played: i64 = rows.iter().map(|r| r.played).sum();
+    // A seed 3 meccse (6 csapat-szereplés) + az új, címke nélküli meccs (2).
+    assert_eq!(
+        total_played, 8,
+        "a címke nélküli lezárt meccs is beleszámít"
+    );
+}
+
 #[tokio::test]
 async fn competition_players_query_is_valid() {
     let pool = test_pool().await;

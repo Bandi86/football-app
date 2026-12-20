@@ -1,15 +1,26 @@
 import SwiftUI
 import FootballAppCore
 
+/// Bajnoki tabella-részlet a meccs két csapata körül. A két érintett csapat
+/// színes sávval és háttérrel kiemelt; minden sor megmutatja a gólarányt is.
 struct StandingsSlice: View {
     let homeName: String
     let awayName: String
     let rows: [CompetitionStanding]
     let store: LogoStore
 
+    private enum Col {
+        static let rank: CGFloat = 24
+        static let compact: CGFloat = 26
+        static let goals: CGFloat = 56
+        static let diff: CGFloat = 34
+        static let points: CGFloat = 32
+    }
+
     var body: some View {
-        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+        VStack(alignment: .leading, spacing: 2) {
             header
+            Rectangle().fill(AppTheme.hairline).frame(height: 1).padding(.vertical, 2)
             ForEach(rows) { row in
                 rowView(row: row)
             }
@@ -18,64 +29,83 @@ struct StandingsSlice: View {
     }
 
     private var header: some View {
-        HStack(spacing: 8) {
-            Text("#").frame(width: 22, alignment: .leading)
+        HStack(spacing: 6) {
+            Text("#").frame(width: Col.rank, alignment: .leading)
             Text("CSAPAT").frame(maxWidth: .infinity, alignment: .leading)
-            Text("M").frame(width: 22, alignment: .trailing)
-            Text("GY").frame(width: 22, alignment: .trailing)
-            Text("D").frame(width: 22, alignment: .trailing)
-            Text("V").frame(width: 22, alignment: .trailing)
-            Text("GK").frame(width: 30, alignment: .trailing)
-            Text("P").frame(width: 26, alignment: .trailing)
+            Text("M").frame(width: Col.compact, alignment: .trailing)
+            Text("GY").frame(width: Col.compact, alignment: .trailing)
+            Text("D").frame(width: Col.compact, alignment: .trailing)
+            Text("V").frame(width: Col.compact, alignment: .trailing)
+            Text("GÓL").frame(width: Col.goals, alignment: .trailing)
+            Text("GK").frame(width: Col.diff, alignment: .trailing)
+            Text("P").frame(width: Col.points, alignment: .trailing)
         }
         .font(.appLabel(8))
         .tracking(1.1)
         .foregroundStyle(AppTheme.tertiaryText)
+        .padding(.horizontal, 6)
     }
 
     private func rowView(row: CompetitionStanding) -> some View {
         let isHome = row.name == homeName
         let isAway = row.name == awayName
-        return HStack(spacing: 8) {
+        let highlighted = isHome || isAway
+        let tint: Color = isHome ? AppTheme.accent : AppTheme.liveGreen
+        return HStack(spacing: 6) {
             Text("\(row.position).")
-                .font(.appText(11, weight: .semibold))
-                .foregroundStyle(isHome || isAway ? AppTheme.accent : AppTheme.secondaryText)
-                .frame(width: 22, alignment: .leading)
+                .font(.system(size: 11, weight: .semibold).monospacedDigit())
+                .foregroundStyle(highlighted ? tint : AppTheme.secondaryText)
+                .frame(width: Col.rank, alignment: .leading)
             HStack(spacing: 6) {
-                CrestLogo(name: row.name, path: row.logo, store: store, size: 14)
+                CrestLogo(name: row.name, path: row.logo, store: store, size: 16)
                 Text(row.name)
-                    .font(.appText(11, weight: isHome || isAway ? .semibold : .regular))
-                    .foregroundStyle(AppTheme.primaryText)
+                    .font(.appText(11, weight: highlighted ? .semibold : .regular))
+                    .foregroundStyle(highlighted ? AppTheme.primaryText : AppTheme.secondaryText)
                     .lineLimit(1)
+                    .minimumScaleFactor(0.8)
             }
             .frame(maxWidth: .infinity, alignment: .leading)
-            stat("M", row.played)
-            stat("GY", row.wins)
-            stat("D", row.draws)
-            stat("V", row.losses)
-            Text(row.goalDiff > 0 ? "+\(row.goalDiff)" : "\(row.goalDiff)")
-                .font(.appText(11))
+            stat("\(row.played)", width: Col.compact)
+            stat("\(row.wins)", width: Col.compact)
+            stat("\(row.draws)", width: Col.compact)
+            stat("\(row.losses)", width: Col.compact)
+            Text("\(row.goalsFor):\(row.goalsAgainst)")
+                .font(.system(size: 11).monospacedDigit())
                 .foregroundStyle(AppTheme.secondaryText)
-                .frame(width: 30, alignment: .trailing)
+                .frame(width: Col.goals, alignment: .trailing)
+            Text(row.goalDiff > 0 ? "+\(row.goalDiff)" : "\(row.goalDiff)")
+                .font(.system(size: 11, weight: .medium).monospacedDigit())
+                .foregroundStyle(row.goalDiff > 0 ? AppTheme.liveGreen
+                                 : row.goalDiff < 0 ? AppTheme.warning : AppTheme.secondaryText)
+                .frame(width: Col.diff, alignment: .trailing)
             Text("\(row.points)")
-                .font(.appText(12, weight: .semibold))
+                .font(.system(size: 12, weight: .bold).monospacedDigit())
                 .foregroundStyle(AppTheme.primaryText)
-                .frame(width: 26, alignment: .trailing)
+                .frame(width: Col.points, alignment: .trailing)
         }
-        .padding(.vertical, 3)
+        .padding(.vertical, 5)
         .padding(.horizontal, 6)
         .background(
-            (isHome || isAway) ? AppTheme.surfaceElevated : Color.clear,
+            highlighted ? tint.opacity(0.10) : Color.clear,
             in: RoundedRectangle(cornerRadius: AppTheme.Radius.chip, style: .continuous)
         )
+        .overlay(alignment: .leading) {
+            if highlighted {
+                RoundedRectangle(cornerRadius: 1.5)
+                    .fill(tint)
+                    .frame(width: 3)
+                    .padding(.vertical, 4)
+            }
+        }
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel("\(row.position). \(row.name), \(row.played) mérkőzés, \(row.wins) győzelem, \(row.draws) döntetlen, \(row.losses) vereség, \(row.goalsFor):\(row.goalsAgainst), \(row.goalDiff >= 0 ? "+" : "")\(row.goalDiff), \(row.points) pont")
     }
 
-    private func stat(_ label: String, _ value: Int) -> some View {
-        Text("\(value)")
-            .font(.appText(11))
+    private func stat(_ value: String, width: CGFloat) -> some View {
+        Text(value)
+            .font(.system(size: 11).monospacedDigit())
             .foregroundStyle(AppTheme.secondaryText)
-            .frame(width: 22, alignment: .trailing)
-            .accessibilityLabel("\(label) \(value)")
+            .frame(width: width, alignment: .trailing)
     }
 }
 
