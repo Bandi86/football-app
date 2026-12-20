@@ -117,10 +117,12 @@
   0 failed**.
 - `cargo fmt --all --check`: exit 0; `cargo clippy --workspace --all-targets --
   -D warnings`: exit 0.
-- A futó daemon bináris (`~/Library/Application Support/FootballAppV2/agent/bin/footballd`,
-  2026-12-20 10:52:13, PID 29611) már tartalmazza a javítást (a `copa de la
-  reina` marker string jelen van, sha256 egyezik a `rust/target/debug/footballd`
-  binárissal). A következő research refresh `slot-02`, 13:00-kor esedékes.
+- A javított `footballd` bináris telepítve és újraindítva
+  (`scripts/install-footballd-agent.sh`): 2026-12-20 11:04:45, PID 36163;
+  sha256 `b1427111adb2242369450fd1f78d2f788b3f04f7569385b5242111c1de4f7393`
+  egyezik a `rust/target/debug/footballd` binárissal, és a 2.8-as
+  kontextus/verseny-alias javítást is tartalmazza. A következő research
+  refresh `slot-02`, 13:00-kor esedékes.
 
 ### 2.8 További gyökér-ok javítások (második kör)
 
@@ -169,13 +171,12 @@
   152 xG = **53,7%**.
 - [x] `footballctl identity review --status pending`: nincs függő sor.
 - [x] `dedupe fixtures/variants/matches` dry-run: mind 0 (lásd 2.6).
-- [ ] `cargo test --workspace`: a futás lemeztelelés (`No space left on device`)
-  miatt megszakadt, majd a `rust/target/debug/deps` régi generált artefaktjainak
-  törlése (kb. 20 GB felszabadítva, 31 GB szabad) után újraindítva a
-  `football_api` `ai_ask_requires_ops_token` teszt a teszt-DB advisory locknál
-  várakozva megállt; a háttérfolyamat leállítva. Célzott ingest tesztek,
-  fmt és workspace clippy zöldek; a `cargo test --workspace -- --test-threads=1`
-  env betöltéssel újraindítva, eredmény a záró jelentésben.
+- [x] `cargo test --workspace -- --test-threads=1` (env betöltéssel):
+  **exit 0**. (Az első próbálkozás lemeztelelés `No space left on device`
+  miatt szakadt meg; a `rust/target/debug/deps` régi generált artefaktjainak
+  törlése kb. 20 GB-ot szabadított fel, 31 GB szabad. A második, env nélküli
+  próbálkozás csak a `TEST_DATABASE_URL` hiánya miatt bukott; a
+  `check-foundation.sh` és a fenti env-es workspace futás zöld.)
 - [x] `./scripts/check-foundation.sh`: **exit 0** (2026-12-20 10:58 körül;
   db-check, integrity-check match-refs, fmt, domain/storage tesztek
   `--test-threads=1`, domain/storage clippy zöld).
