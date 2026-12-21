@@ -576,3 +576,129 @@ Záró ellenőrzés: `footballctl dedupe fixtures --from 2026-08-01 --to 2027-06
   `ops.dedupe_archive` payloadjai; kód-oldali: a fenti diff visszaállítása
   után `footballd` újraépítése/telepítése (mentés:
   `footballd.bak-20261221-1030`).
+
+### 7.8 K League játékosstata — záró forráskeresés (2026-12-21)
+
+- Helyi források: a `raw.capture` 7 különböző artifactja ugyanahhoz a
+  `fm:6503843` detail-kéréshez (55 859–63 211 byte dekomprimált) mind
+  `player_statistics = null`, `shotmap = null`; a `data/statsinfo/2026/11/29/`
+  feedben a `game-1989336.json` nem létezik. Ugyanígy nincs játékosadat a
+  `~/Library/Application Support/FootballResearch/data` és az agent raw
+  könyvtáraiban sem.
+- Web: a `playerstats.football/fixture/incheon-united/gangwon/2026-11-29`
+  JSON-LDje 18 játékoshoz tartalmaz szórványos metrikákat (pl. Mugoša 4 lövés /
+  2 kapura, Choe 5 lövés / 3 kapura / 3 gól), **de csapatszinten ütközik** a
+  kanonikus FotMob-adattal: labdabirtoklás 57/43 vs 52/48, összes lövés 11/12
+  vs 10/8, vendég kapura lövés 4 vs 5. A pitchlabstats oldalnak nincs
+  játékosstatisztikája; a FutWiz 403, a Sofascore API 403, az ESPN `kor.1`
+  scoreboard HTTP 400, a footypulse HTTP 429.
+- Döntés: **nem importáltuk** az ütköző, részleges adatot (nincs játékosidő,
+  nincs hitelesíthető forrásazonosító a canonical player-entitásokhoz).
+  A `fact.match_player_stats` 0 és `fact.match_shots` 0 tehát véglegesen
+  dokumentált adathézag marad ezen a meccsen.
+
+### 7.9 Duplikátumok tisztítása (2026-12-21, folytatás)
+
+- Kiindulás (`integrity --from 2026-08-01 --to 2026-12-10`):
+  duplikált kickoff **9**, duplikált fixture **20**, feloldatlan cross-source
+  **4** → `FAIL (kemény integritási hiba)`.
+- A 20 fixture-csoport mindegyike ugyanaz a csapatpár + ugyanazon eredmény
+  (v1 `date_only` 08:00/12:00 vs research pontos kickoff); két párt több
+  forrással is ellenőriztünk: Shafa 0–3 Sabah (2026-09-14 — Wikipedia
+  2026–27 Sabah FC season, footzaro, scorelineoracle) és Sabah 2–0 Slavia
+  Prague (2026-10-13 — ESPN gameId 401915436, BBC, Wikipedia). Ezután
+  `footballctl dedupe fixtures --from 2026-08-01 --to 2027-06-30 --apply`:
+  **20 csoport, 20 biztonságos pár, 20 merge, EXIT:0**. Ez a 9 azonos
+  kickoffú párt is lefedte: `dedupe matches --date 2026-08-01 --to
+  2026-12-31 --apply` már 0 párt talált.
+- A maradék 4 feloldatlan cross-source pár mind UCL 3. selejtezőkör volt:
+  Union SG 3–3 Bodø/Glimt és Olympiacos 0–0 NEC (08-04), illetve a
+  visszavágók 08-11 (3–2, illetve 2–1). A research sor pontos kickoffal és
+  a helyes `Champions League Qualification` versenyben szerepelt, a v1 sor
+  12:00 `date_only` volt a `Champions League` alatt. Ellenőrzés: Wikipedia
+  `2026–27 UEFA Champions League qualifying`, ESPN gameId 401898019,
+  Olympiacos hivatalos oldal, scoretable.live, fbref. Négy `dedupe pair`,
+  mindEXIT:0, research túlélővel.
+- Záró mérés ugyanabban az ablakban:
+  duplikált kickoff **0**, duplikált fixture **0**, feloldatlan cross-source
+  **0**, azonos pár azonos pillanatban **0**, árva provenance 0, aktív ref
+  meccs nélkül 0 → **verdict: OK**. A fennmaradó 6 „azonos pár azonos napon”
+  jelzés mind NCAA **férfi vs női** egyetemi labdarúgás (Duquesne–Rhode
+  Island, Longwood–USC Upstate, Grand Canyon–UNLV, Lipscomb–Stetson,
+  Creighton–DePaul): külön gender-verseny, nem duplikátum, nem merge-eltük.
+- `footballctl reverify --from 2026-08-01 --to 2026-12-10`: 46439 meccs,
+  **0 hiba**. `dedupe fixtures` és `dedupe matches` dry-run: 0 csoport.
+  Az ablakban 30 `match_dedupe_merge` audit sor és 30 `ops.dedupe_archive`
+  sor (beleértve a 7.1/7.4-es párokat). Visszaállítás: az archív payloadok.
+
+## 8. Négy további szelet (2026-12-21, felhasználói jóváhagyással)
+
+### 8.1 K League 1 játékosstata — forráskeresés lezárva
+
+Lásd 7.8: a FotMob 7 artifact-változata, a statsinfo feed, a helyi research és
+agent raw könyvtárak, illetve a PitchLabStats/FutWiz/Sofascore/ESPN/footypulse
+sem ad hiteles, nem ütköző játékosstatisztikát. Az egyetlen játékosadatokat
+tartalmazó `playerstats.football` csapatadatai ütköznek a kanonikus FotMobbal
+(57/43 vs 52/48 birtoklás, 11/12 vs 10/8 lövés, 4 vs 5 vendég kapura lövés),
+ezért **nem importáltuk**. Végleges adathézag: `match_player_stats` 0,
+`match_shots` 0.
+
+### 8.2 Duplikátumok — a széles ablak is zöld
+
+- Kiindulás: `integrity 2026-08-01..12-10` FAIL (kickoff 9, fixture 20,
+  cross-source 4). Két pár többforrás-ellenőrzése: Shafa 0–3 Sabah (2026-09-14)
+  és Sabah 2–0 Slavia Prague (2026-10-13) — Wikipedia, ESPN, BBC, footzaro.
+- `dedupe fixtures --from 2026-08-01 --to 2027-06-30 --apply`: 20 csoport,
+  20 merge; ez a 9 azonos kickoffú párt is lefedte.
+- A 4 maradék cross-source pár mind UCL 3. selejtezőkör (Union SG–Bodø/Glimt
+  3–3 / 3–2, Olympiacos–NEC 0–0 / 2–1, 08-04 és 08-11): research túlélő,
+  pontos kickoff + `Champions League Qualification`; 4 `dedupe pair`, mind
+  EXIT:0. Forrás: Wikipedia UCL qualifying, ESPN 401898019, Olympiacos
+  hivatalos oldal, fbref, scoretable.live.
+- Zárás: kickoff 0, fixture 0, cross-source 0, árva provenance 0, aktív ref
+  meccs nélkül 0 → **verdict: OK**. A 6 maradék „azonos pár azonos napon”
+  NCAA férfi/női soccer, nem duplikátum. 30 `match_dedupe_merge` audit sor.
+
+### 8.3 Brazil Tirol-entitás
+
+- `scripts/archive/2026-12/2026-12-21-brazil-tirol-team-create.sql` + rollback
+  (policy `brazil-tirol-team-create-2026-12-21`, dry-run → apply, EXIT:0):
+  új BR/male/senior `Tirol` entitás + alias; az `América Mineiro 1–1 Tirol`
+  (2026-03-05) meccs átkötése az osztrák `Tirol U18`-ról. A v1 source-ref
+  változatlan maradt, mert ugyanaz a ref 36 osztrák Jugendliga U18 meccset
+  is jogosan hordoz. 3 audit sor; a meccs országa BR, eredménye 1–1.
+
+### 8.4 Copa do Brasil — 50 hiányzó korai fordulómeccs
+
+- Összehasonlítás: Wikipédia `2026 Copa do Brasil` 155 meccsfootballbox vs DB
+  107 (a szezon-összevonás után). Teamnév-feloldás aliasokkal + kézi
+  synonymsorral (pl. `Flamengo RJ ↔ Flamengo`, `Operário-PR ↔ Operário
+  Ferroviário`, `América SE ↔ América de Propriá`); 2 klub nem volt a DB-ben:
+  `Ji-Paraná` és `Vasco da Gama-AC` — új BR entitást kaptak.
+- `scripts/archive/2026-12/2026-12-21-copa-do-brasil-early-rounds-fill.sql`
+  + rollback (policy `copa-do-brasil-early-rounds-fill-2026-12-21`): 50 meccs
+  (1–4. forduló, 2026-02-17..03-19), 50 eredmény, 50 CBF-link, 52 audit sor;
+  BRT→UTC kickoff, `kickoff_precision='exact'`. Dry-run → apply, EXIT:0.
+  Két meccset több forrással is ellenőriztünk: Baré 0–3 Madureira (Wikipedia,
+  placar.com.br, footballnation, Transfermarkt) és CRB 6–0 Porto-BA
+  (Wikipedia, CRB hivatalos, Sportsmole, Terra).
+- Közben két v1 sor téves csapatkapcsolata miatt egy rossz `dedupe pair`-t
+  végeztünk (a Caxias-visszavágót a Ji-Paraná–Pantanal sorba.merge-eltük).
+  A téves merge-t az `ops.dedupe_archive` payloadjából visszaállítottuk
+  (`match_dedupe_merge_undo` audit), a Caxias sort a helyes `Caxias do Sul`
+  entitásra kötöttük, majd a helyes párra merge-eltük. Végeredmény:
+  Ypiranga RS 2–0 Ji-Paraná és Caxias do Sul 0–1 Guarany de Bagé egy-egy sora
+  maradt, pontos kickoffal. A rollback script a két v1 sort is visszaállítja.
+- Záró állapot: a `2026` szezon **155 meccs** — pontosan megegyezik a
+  Wikipédia 155 meccséből álló listával; `dedupe fixtures` Copa-szűréssel 0
+  csoport; `integrity 2026-02-17..12-10`: **verdict OK**; `reverify`
+  ugyanabban az ablakban: **77914 meccs, 0 hiba**.
+
+### 8.5 Záró kapuk és visszaállítás
+
+- `cargo fmt --all --check`, `cargo clippy --workspace --all-targets --
+  -D warnings`, `cargo test --workspace -- --test-threads=1` (1008 passed),
+  `./scripts/check-foundation.sh`: mind **exit 0** (a 8. szakaszban nem
+  változott Rust-kód, csak SQL és checkpoint).
+- Visszaállítás: a felsorolt rollback SQL-ek, a 30+ `ops.dedupe_archive`
+  payload, illetve a `brazil-tirol` és `copa-early-rounds` audit sorok.
