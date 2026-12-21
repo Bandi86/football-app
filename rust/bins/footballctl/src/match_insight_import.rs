@@ -50,18 +50,10 @@ pub async fn run(
             .into_iter()
             .flatten()
             .filter_map(|entry| entry.ok().map(|e| e.path()))
-            .filter(|p| {
-                p.extension().and_then(|e| e.to_str()) == Some("json")
-                    && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                        // 2026-12-01 ota a FotMob 403 (xG forras) -> csak az ESPN
-                        // detail 'espn-<id>.json' letezik. A szuro csak a '_fm'-et
-                        // ismerte, ezert 2026-12-01 ota 0 insight sor keszult.
-                        n.contains("_fm")
-                            || n.contains("_espn")
-                            || n.starts_with("fm-")
-                            || n.starts_with("espn-")
-                    })
-            })
+            // Minden napi match detail JSON (espn/fm/livescore/forebet is):
+            // a 2026-12-21-i forebet integráció `forebet:<id>` fájljai is
+            // bekerüljenek, ezért nem szűrünk forrás-prefixre.
+            .filter(|p| p.extension().and_then(|e| e.to_str()) == Some("json"))
             .collect();
         files.sort();
         for path in files {

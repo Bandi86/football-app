@@ -17,6 +17,8 @@ public struct MatchInsight: Codable, Equatable, Sendable {
     public let venueDetails: InsightVenue?
     /// S181: magyar nyelvű, generált meccsriport — tényként nem jeleníthető meg.
     public let matchReportHu: MatchReport?
+    /// Forebet pre-match blokk (10 piac előrejelzés, forma, H2H, tabella, stat).
+    public let forebet: ForebetInsight?
 
     enum CodingKeys: String, CodingKey {
         case capturedAt = "captured_at"
@@ -31,6 +33,7 @@ public struct MatchInsight: Codable, Equatable, Sendable {
         case oddsMarkets = "odds_markets"
         case venueDetails = "venue_details"
         case matchReportHu = "match_report_hu"
+        case forebet
     }
 }
 

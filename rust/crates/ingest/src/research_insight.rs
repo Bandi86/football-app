@@ -12,7 +12,7 @@
 use serde_json::{Map, Value};
 
 /// A szekciók nevei a payloadban és a DB oszlopokban.
-pub const SECTIONS: [&str; 10] = [
+pub const SECTIONS: [&str; 11] = [
     "preview_hu",
     "prediction",
     "h2h_streaks",
@@ -23,6 +23,7 @@ pub const SECTIONS: [&str; 10] = [
     "odds_markets",
     "venue_details",
     "match_report_hu",
+    "forebet",
 ];
 
 fn non_empty(value: Option<Value>) -> Option<Value> {
@@ -40,7 +41,7 @@ pub fn insight_payload(doc: &Value) -> Option<Value> {
     let odds = doc.get("odds");
     let venue = doc.get("match").and_then(|m| m.get("venue"));
 
-    let values: [Option<Value>; 10] = [
+    let values: [Option<Value>; 11] = [
         non_empty(doc.get("preview_hu").cloned()),
         non_empty(doc.get("prediction").cloned()),
         non_empty(
@@ -68,6 +69,7 @@ pub fn insight_payload(doc: &Value) -> Option<Value> {
         })),
         non_empty(venue.cloned()),
         non_empty(doc.get("match_report_hu").cloned()),
+        non_empty(doc.get("forebet").cloned()),
     ];
 
     let mut has_section = false;
@@ -166,6 +168,15 @@ pub fn link_payload(doc: &Value) -> Option<Value> {
         "Tabella forrása",
         doc.get("standings")
             .and_then(|s| s.get("url"))
+            .and_then(Value::as_str),
+    );
+    push(
+        &mut links,
+        &mut seen,
+        "source",
+        "Forebet",
+        doc.get("forebet")
+            .and_then(|f| f.get("source_url"))
             .and_then(Value::as_str),
     );
     if links.is_empty() {
@@ -347,6 +358,43 @@ mod tests {
                 .all(|item| item["url"].as_str().unwrap().starts_with("https://"))
         );
         assert!(link_payload(&json!({"links": {"reference": "/local"}})).is_none());
+    }
+}
+
+#[cfg(test)]
+mod forebet_tests {
+    use super::{insight_payload, link_payload};
+    use serde_json::json;
+
+    #[test]
+    fn forebet_section_is_preserved_and_linked() {
+        let doc = json!({
+            "meta": {"generated_at": "2026-12-20T20:00:00Z"},
+            "forebet": {
+                "match_id": "9001",
+                "captured_at": "2026-12-20T18:00:00Z",
+                "source_url": "https://www.forebet.com/en/football/matches/alpha-beta-9001",
+                "markets": [{"market": "1x2", "pick": "1", "prob_split": [50, 30, 20]}],
+                "form": {"blocks": []}
+            }
+        });
+        let payload = insight_payload(&doc).expect("forebet szekció insight payload");
+        assert_eq!(payload["forebet"]["match_id"], "9001");
+        assert_eq!(payload["forebet"]["markets"][0]["pick"], "1");
+        assert_eq!(payload["captured_at"], "2026-12-20T20:00:00Z");
+        let links = link_payload(&doc).expect("forebet link");
+        let items = links.as_array().unwrap();
+        assert!(items.iter().any(|item| {
+            item["kind"] == "source"
+                && item["label"] == "Forebet"
+                && item["url"] == "https://www.forebet.com/en/football/matches/alpha-beta-9001"
+        }));
+    }
+
+    #[test]
+    fn empty_forebet_is_ignored() {
+        assert!(insight_payload(&json!({"forebet": {}})).is_none());
+        assert!(insight_payload(&json!({"forebet": null})).is_none());
     }
 }
 

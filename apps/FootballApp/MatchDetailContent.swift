@@ -431,21 +431,31 @@ struct MatchDetailContent: View {
 
     @ViewBuilder
     private var prematchContent: some View {
-        LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
-                  alignment: .leading, spacing: 12) {
-            PrematchMetricsBlock(
-                home: detail.homePrematch,
-                away: detail.awayPrematch,
-                homeName: detail.homeName,
-                awayName: detail.awayName,
-                accessibilityPrefix: accessibilityPrefix
-            )
-            if detail.insight?.seasonStats != nil {
-                SeasonComparisonBlock(
-                    stats: detail.insight?.seasonStats,
+        VStack(alignment: .leading, spacing: 12) {
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
+                      alignment: .leading, spacing: 12) {
+                PrematchMetricsBlock(
+                    home: detail.homePrematch,
+                    away: detail.awayPrematch,
                     homeName: detail.homeName,
                     awayName: detail.awayName,
-                    generatedAt: detail.insight?.capturedAt,
+                    accessibilityPrefix: accessibilityPrefix
+                )
+                if detail.insight?.seasonStats != nil {
+                    SeasonComparisonBlock(
+                        stats: detail.insight?.seasonStats,
+                        homeName: detail.homeName,
+                        awayName: detail.awayName,
+                        generatedAt: detail.insight?.capturedAt,
+                        accessibilityPrefix: accessibilityPrefix
+                    )
+                }
+            }
+            if let forebet = detail.insight?.forebet {
+                ForebetInsightView(
+                    insight: forebet,
+                    homeName: detail.homeName,
+                    awayName: detail.awayName,
                     accessibilityPrefix: accessibilityPrefix
                 )
             }

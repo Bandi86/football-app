@@ -213,3 +213,75 @@ a németbe kerültek. A javítás:
 Ellenőrzés: `cargo test -p football-storage --test competition_identity
 -- --test-threads=1` (ország-guard és country_code-only lookup tesztek) és
 `cargo test -p football-ingest --test research` (a payload ref-kulcsa).
+
+## Forebet integráció (2026-12-21)
+
+A `~/Documents/Code/forebet/data/forebet.db` (Forebet projekt, read-only) napi
+adatát a FootballResearch bridge illeszti a `api/v1` JSON-okba; a v2 változatlan
+`research` forrása kapja meg. A részletes design:
+`docs/superpowers/specs/2026-12-21-forebet-research-integracio-design.md`.
+
+### Bridge és merge (FootballResearch)
+
+- `docs/forebet_source.py` + `docs/forebet-import.py <date>`: a forebet.db-t
+  read-only olvassa, a **budapesti kickoff-dátum** szerint kosarazik (a
+  forebet `matches.date` eltérhet a helyi kezdő naptól), és a
+  `<research>/YYYY/MM/DD/raw/forebet-day.json` snapshotot írja (meccsek,
+  eredmény/státusz, 10 piac egységes `markets` listája a `market_picks`/`hits`
+  precedenciával, `prediction_captured_at` = `first_seen`,
+  `detail_captured_at` = `_fetched_at`, `*_after_kickoff` flagek, detail
+  szekciók). A snapshot minden `api-export.py` futáskor frissül, ha a
+  forebet.db frissebb (`refresh_day`).
+- `docs/api-export.py`:
+
+  - ország-mapping (`forebet_country_code` → research ISO3),
+  - verseny-név-mapping csak dokumentált, pontos átnevezésekkel
+    (`docs/forebet-competition-aliases.json`; nincs fuzzy, nincs szint-találgatás),
+  - meccs-egyeztetés a meglévő `_same_fixture`/`_alias_same_row` +
+    `_gender_mismatch_row` szabályokkal, ország-ellenőrzéssel; 1 találat →
+    forrás-hozzáadás, 0 → új `forebet:<id>` sor, 2+ → `forebet_unresolved`
+    (nem olvasztunk, nem hozunk létre újat),
+  - stabil uid: napi `forebet-links.json` link-térkép; egy már exportált uid
+    nem változik (ha egy `forebet:<id>` sorhoz később livescore/espn érkezik,
+    a uid marad `forebet:<id>`, a másik forrás adatai olvadnak bele),
+  - státusz/eredmény mátrix: a meglévő terminális nyer (kivéve hiányzó
+    eredmény pótlása); nyitott + forebet terminális → forebet terminális;
+    forebet `live` csak `scheduled`/`unknown` sorba; ellentmondás a napi meta
+    `forebet_result_conflicts` listájába kerül,
+  - `no_result` → research `unknown`; az `unknown` a stale_no_result számításba
+    tartozik (`--close` mellett a nap zárható), hamis eredmény nélkül,
+  - a detail JSON top-level `forebet` blokkot kap (markets, hits, best_odds,
+    odds_movement, form blokkok, head_to_head, standings, overall_stats,
+    trends, injuries, team_form, intro, idő/flag mezők), és a forebet adat
+    hiánypótlásként bekerül a meglévő szekciókba (forma, H2H, sérültek,
+    tabella/standings, események, időjárás, venue) — meglévő adatot nem ír felül;
+    az `odds` szekció **nem** kap forebet adatot (a forebet nem odds-forrás).
+
+### v2
+
+- `fact.match_insight.forebet jsonb` (migráció `0053_match_insight_forebet.sql`),
+  a `research_insight::SECTIONS` `forebet` szekciója, a `match_insight`
+  repo upsert/fetch_json + dedupe insight-átmozgatás frissítve; a
+  `match-insight-import` minden napi match detail JSON-t feldolgoz (a
+  `forebet:<id>` fájlokat is).
+- A kliens `MatchInsight.forebet` DTO-ja + „Forebet előrejelzés” kártya a
+  pre-match szekcióban (piacok, forma, H2H, tabella, overall stats, trendek,
+  sérültek, intro; forrás/rögzítés és „Nem ellenőrzött előrejelzés” jelöléssel,
+  kezdés utáni rögzítés figyelmeztetéssel).
+
+### As-of és mérés
+
+A visszatöltött napok forebet tippjei (`prediction_captured_after_kickoff=true`)
+nem használhatók as-of kalibrációs mérésre; a mezők ezt jelölik. Új mérési
+rendszer ebben a szeletben nem készült.
+
+### Visszaállítás
+
+- FootballResearch: a módosított scriptek `.bak-20261221-forebet` mentései
+  (`docs/api-export.py.bak-20261221-forebet`, `docs/api-schema.py.bak-...`),
+  a `raw/forebet-day.json` és `forebet-links.json` fájlok törölhetők, az
+  `api/v1` a régi scripttel újragenerálható.
+- v2: `ALTER TABLE fact.match_insight DROP COLUMN IF EXISTS forebet;` és a
+  szelet commitjának revertje. A forebet-only új kanonikus sorok listázhatók
+  (`identity.source_entity_ref` source=`research`, `source_entity_id` like
+  `forebet:%`); eltávolításuk külön, auditált lépés.

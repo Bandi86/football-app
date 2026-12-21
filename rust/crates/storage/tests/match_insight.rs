@@ -77,7 +77,12 @@ async fn insight_upsert_is_idempotent_and_tracks_captured_at() {
         "preview_hu": {"generated": true, "verified": false, "title": "Friss"},
         "prediction": {"model": "poisson_v2"},
         "injuries": [{"player_id": 1, "name": "X"}],
-        "match_report_hu": {"title": "Riport", "generated": true, "verified": false}
+        "match_report_hu": {"title": "Riport", "generated": true, "verified": false},
+        "forebet": {
+            "match_id": "9001",
+            "captured_at": "2026-12-20T18:00:00Z",
+            "markets": [{"market": "1x2", "pick": "1", "prob_split": [50, 30, 20]}]
+        }
     });
     match_insight::upsert(&pool, match_id, source_id, chrono::Utc::now(), &second)
         .await
@@ -97,6 +102,8 @@ async fn insight_upsert_is_idempotent_and_tracks_captured_at() {
     assert!(fetched["standings"].is_null(), "a hiány NULL marad");
     assert_eq!(fetched["source"], "research");
     assert_eq!(fetched["match_report_hu"]["title"], "Riport");
+    assert_eq!(fetched["forebet"]["match_id"], "9001");
+    assert_eq!(fetched["forebet"]["markets"][0]["pick"], "1");
 
     let links = json!([
         {"kind": "source", "label": "Meccs forrása", "url": "https://www.fotmob.com/match/1"},

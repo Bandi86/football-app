@@ -138,6 +138,7 @@ public enum DetailPresentation {
         case "espn": return "ESPN"
         case "openfoot": return "OpenFoot"
         case "clubelo": return "ClubElo"
+        case "forebet": return "Forebet"
         default: return raw
         }
     }

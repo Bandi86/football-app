@@ -1,0 +1,486 @@
+# 2026-12-21 — Kitti Bot felülvizsgálat, döntés-magyarázat, tanulságok, design (K1–K4)
+
+## 1. Induló állapot
+
+- Git: `main`, 2 commit előrébb az origin-nál; a munkakönyvtárban a
+  12-20/21-i adat-rutin SQL-jei (nem ehhez a szelethez).
+- Kérés: a forrásbővítés után vizsgáljuk felül és bővítsük a Kitti Botot,
+  vonjunk le tanulságokat, és javítsuk a design-t.
+- Mért kiindulás (olvasó SQL): 16 szelvény, 14 ledger-nap, 17 tanulság-sor;
+  utolsó két szelvény (12-18, 12-19) vesztes; 12-20/12-21 `no_bet`;
+  a modell 9 piacot számol, a bot csak 1x2/ou-t használt.
+- Terv: `docs/superpowers/plans/2026-12-21-kitti-bot-felulvizsgalat-es-bovites.md`.
+  A felhasználó döntése: sorrend mindegy, design csak a Kitti Bot oldal,
+  piacbővítés csak kísérleti módban.
+
+## 2. Elvégzett munka
+
+### K1 — döntés-magyarázat és tanulási napló
+
+- `SelectionNotes` + `select_slips_detailed` (math.rs): a kiesés okai
+  darabszámban (edge, odds-sáv, nem core piac, tiltott piac, átment, pool,
+  kombináció, legjobb edge).
+- `generate_day`: a `decision_notes` új kulcsai (`pool`, `rej_edge`,
+  `rej_odds`, `rej_market`, `rej_non_core`, `rej_special`, `passed`,
+  `combos`, `best_edge`); `stake_pct` negatív nulla javítva.
+- `generate_day`: minden nap kap tanulság-sort (`scope='döntés'`), a
+  `no_bet` is — a szűk keresztmetszet megnevezésével (ma: 10 láb átment,
+  0 kombináció → kombinált sáv).
+- `settle_day`: a láb-szintű sablon helyett piaconkénti 30 napos
+  összesítés (láb, találat, arány, átlag edge, átlag odds, fedezeti pont).
+- Integrációs teszt erre: `rust/crates/kittybot/tests/settle_lessons.rs`
+  (valódi teszt-DB, lezárt lábakból; lásd a 3. pont mérését).
+
+### K2 — edge-egységesítés
+
+- A kombinált (`home_over`) piac fair mércéje a két láb fair
+  valószínűségének szorzata; a kombinált edge is ehhez mérődik.
+- Az `ah` kikerült a jelölt-SQL-ből (nincs modell rá).
+- `RULE_VERSION`: `kittybot-2026-12-21.1`.
+
+### K3 — kísérleti piacok (experiment only)
+
+- A jelölt-SQL most a `dc`, `dnb`, `odd_even`, `home_clean_sheet`,
+  `away_clean_sheet` piacokat is hozza; a core szelvény továbbra is csak
+  1x2/ou (`is_core_market`).
+- Kísérleti módban legfeljebb 2 egypiaci szelvény, fél Kelly-vel,
+  `experiment` jelöléssel; a `theme` a CHECK miatt `mixed`, a piacot az
+  `experiment_reason` mondja meg (nincs migráció).
+- `settle_leg`: dc/dnb/clean_sheet/odd_even elszámolás a 90 perces
+  eredményből.
+
+### K4 — Kitti Bot oldal design
+
+- `KittiBotView` újraírva az `AppTheme` nyelvvel: kártya-sugár,
+  hajszálvonal, display számok, kapitális címkék.
+- Állapot-sáv: állapot + mért magyarázat + kiesési chipek.
+- KPI-sáv (portfólió kiemelve), döntési panel 4 oszlopos tény-ráccsal
+  (kombináció, legjobb edge), portfólió-görbe rácsvonalakkal, min/max és
+  dátum-tartománnyal.
+- Szelvény-szűrő (Mind/Nyitott/Lezárt), eredmény-színezés, szelvényenkénti
+  P/L sor, tanulság-kártyák, napló drawdown-értékkel.
+- A meglévő AX-azonosítók megmaradtak (`kittibot.slip.*`,
+  `kittibot.decision`, `kittibot.leg.why.*`, „Tét számítása: 100”).
+- `KittiBotPresentation`: kiesési tények, állapot-magyarázat,
+  `slipResult`, új piac-címkék (dc/dnb/odd_even/clean sheet),
+  „nyers implied” a félrevezető „piac” helyett.
+
+## 3. Futtatott ellenőrzések
+
+- [x] `cargo test -p football-kittybot --lib` → **21 passed** (3 új teszt).
+- [x] `cargo clippy -p football-kittybot --all-targets -- -D warnings` → exit 0.
+- [x] `cargo fmt --all --check` → ok.
+- [x] `./scripts/check-foundation.sh` → exit 0.
+- [x] `swift test` (FootballAppCore) → 226 swift-testing + az XCTest esetek
+  zöldek, köztük 6 új Kitti Bot prezentációs teszt.
+- [x] `xcodebuild test -only-testing:FootballAppTests` → **160 teszt, 0 bukás**,
+  `** TEST SUCCEEDED **`.
+- [x] Élő generálás (dev DB, új CLI):
+  `footballctl kitty-bot generate --date 2026-12-21` → 0 szelvény,
+  `rule=kittybot-2026-12-21.1`, notes:
+  `candidates=150 … rej_edge=39 rej_market=65 rej_non_core=36 passed=10 combos=0 best_edge=0.2456`.
+- [x] Tanulság-sor élőben: „no_bet: 150 jelölt … — a legjobb edge 24.6%”,
+  next_action a kombinált sávról (nem a küszöb csökkentéséről).
+- [x] `kitty-bot replay --from 2026-12-13 --to 2026-12-19` (olvasó):
+  12-16 stored=0 → replay=1; a többi nap egyezik (szabályváltozás).
+- [x] Valódi macOS kliens: az app újraépítve/telepítve, a Kitti Bot nézet
+  megnyitva; a képernyőmentésen az állapot-sáv a helyes okkal, a KPI-sáv,
+  a döntési panel és a görbe az új designnal látszik.
+- [x] `cargo test -p football-kittybot --test settle_lessons` → **1 passed**:
+  1X2 (2 láb, 2 talált, 100%, fedezeti pont felett), OU (1 láb, 0 talált,
+  fedezeti pont alatt), a 30 napon kívüli láb kimarad, a `döntés`-sor
+  változatlan, a ledger 5200 → 5200 (400 tét, 400 kifizetés).
+- [x] Teszt után a teszt-DB üres: `kitti_bot` 6/6 tábla 0 sor, a teszt
+  saját `core` seed-lánca is törölve (`core.match/team = 0`),
+  `./scripts/db-check.sh` → `üzleti sorok: 0`; a teszt többszöri
+  újrafuttatása zöld.
+
+## 4. NEM ELLENŐRZÖTT
+
+- K3 kísérleti szelvény élesben: ma nincs experiment-nap (a portfólió az
+  induló érték alatt van, `experiment=false`), ezért csak unit teszt fedi.
+- A `settle_day` új, összesített tanulság-SQL-je éles (dev) adaton nem
+  futott: ma nincs új lezárás. A teszt-DB-s integrációs teszt fedi.
+- A Kitti Bot oldal alsó része (szűrő, szelvény-kártyák, tanulságok,
+  átfedés, napló) képernyőn nem lett megnézve — a mai napon nincs szelvény.
+- `./scripts/run-ui-tests.sh` nem futott (TCC/automation engedély kell).
+- A daemon (launchd) nem lett újratelepítve: a futó `/v1` API a régi
+  binárist futtatja, de a DB-ből olvas, ezért a kliens a friss notes-t
+  kapja. A telepítés külön döntés.
+
+## 5. Visszaállás
+
+- Kód: `git revert` a szelet commitjára (még nincs commit).
+- Adat: a 2026-12-21-i `pick_day.notes` és a `scope='döntés'` tanulság-sor
+  újragenerálható; a régi állapot a `footballctl kitty-bot generate`-nel
+  visszaáll (a régi szabállyal a régi binárisból).
+- App: az előző bináris újratelepíthető a repó előző commitjából.
+
+## 6. Képernyős ellenőrzés 12-19-i szelvényes napon (2026-12-21, folytatás)
+
+A felhasználó kérésére a Kitti Bot oldal 2026-12-19-re megnyitva (szelvényes,
+lezajlott nap), a teljes oldal végiggörgetve.
+
+### Mért hibák és javítások
+
+1. **Portfólió napló rendezetlen volt** (12-19, 12-09, 12-13, 12-18, …): a
+   szerver nem dátum szerint adja a ledger-sorokat, a nézet pedig
+   változatlan sorrendben vágta le 11 sorra. Javítva: a nézet dátum
+   szerint csökkenő sorrendbe teszi, így a legfrissebb nap van felül, és
+   egyezik a görbe utolsó pontjával.
+2. **Tanulságok duplikáltan jelentek meg** (ugyanaz a scope többször, a
+   régi sablon-szöveggel). Javítva: a nézet scope szerint csoportosít;
+   egy kártyán a findingek és a különböző next_action-ök egyszer.
+3. **A Mind/Nyitott/Lezárt szűrő kiválasztott állapota alig látszott.**
+   Javítva: a kiválasztott chip borostyán hátteret és szöveget kap.
+
+### Ellenőrzött működés (képernyőn)
+
+- [x] 12-19: állapot-sáv „Lezárva”, 1 szelvényből 0 nyert, napi −475.
+- [x] Szelvény-kártya: „VESZTETT” chip, 4,48 odds, 475 tét, 0 kifizetés,
+  29,1% esély, két láb (Beveren–Mechelen 1 @1,95; Forfar–Dumbarton 1
+  @2,30), lábanként „nem talált”, „Tét számítása: 475 → miért?”.
+- [x] Szűrő: „Nyitott” → „Ebben a szűrőben nincs szelvény”; „Lezárt” →
+  a szelvény látszik; a kiválasztott chip borostyán.
+- [x] Tanulságok: egy 1x2 kártya, két finding, egy next_action.
+- [x] Napló: 12-19 → 12-18 → 12-13 → 12-09 … sorrend, drawdown piros
+  20% felett.
+- [x] `xcodebuild test -only-testing:FootballAppTests` → **160 teszt, 0 bukás**,
+  `** TEST SUCCEEDED **` (a javítások után újraépítve).
+
+### Nem ellenőrzött
+
+- A régi napok tanulság-szövege angol mezőneveket tartalmaz (tárolt adat a
+  régi szabályból); az új elszámolás magyar, mérőszámos szöveget ír.
+- `run-ui-tests.sh` továbbra sem futott (TCC engedély).
+
+## 7. A napi generáló CLI telepítése (2026-12-21)
+
+A napi Kitti Bot generálás a telepített CLI-vel fut:
+`~/Library/Application Support/FootballAppV2/agent/bin/footballctl`.
+A friss build (a `kittybot-2026-12-21.1` szabály és a kiesési
+diagnosztika) oda került.
+
+- Előtte: 2026-12-18 13:50, sha256 `218b69f5…`.
+- Telepítve: `rust/target/debug/footballctl`, sha256 `1e9375de…`
+  (a telepített és a repó bináris hash-e egyezik).
+- Biztonsági másolat: `footballctl.bak-20261221-1112` ugyanabban a
+  mappában.
+- A `footballd` daemon is frissítve lett (lásd a 7.1 szakaszt).
+
+### Ellenőrzés a telepített binárissal
+
+- [x] `agent/bin/footballctl kitty-bot generate --date 2026-12-21`
+  (az agent `env`-jével és `DATA_DIR`-jével) → 0 szelvény.
+- [x] A notes tartalmazza: `rule=kittybot-2026-12-21.1`, `pool=10`,
+  `rej_edge=39`, `rej_odds=0`, `rej_market=65`, `rej_non_core=36`,
+  `passed=10`, `combos=0`, `best_edge=0.2456`.
+- [x] A nap tanulság-sora a kiesési darabszámokkal íródott.
+
+### 7.1 A `footballd` daemon telepítése (2026-12-21, folytatás)
+
+- Build: `cargo build -p footballd --features obscura` →
+  sha256 `0949fae2…`.
+- Régi bináris: 2026-12-21 10:16, sha256 `85d114ea…`.
+- Biztonsági másolat: `footballd.bak-20261221-1115`.
+- Telepítve `agent/bin/footballd`, `launchctl kickstart -k
+gui/$UID/hu.bandi86.football.v2` → exit 0, a folyamat fut
+  (pid 35507, az `agent/bin/footballd` útról).
+- [x] `GET /v1/health` (127.0.0.1:49372) → **200**, `{"status":"ok"}`.
+- [x] `GET /v1/kittibot/rules` → `rule_version=kittybot-2026-12-21.1`.
+- [x] `POST /v1/kittibot/generate?date=2026-12-21` → **200**, `no_bet`,
+  0 szelvény; a notes tartalmazza: `passed=`, `rej_edge=`, `rej_odds=`,
+  `rej_market=`, `combos=`, `best_edge=`.
+
+### Visszaállítási út
+
+1. Korábbi CLI visszaállítása:
+   `cp "$HOME/Library/Application Support/FootballAppV2/agent/bin/footballctl.bak-20261221-1112" \
+      "$HOME/Library/Application Support/FootballAppV2/agent/bin/footballctl"`
+   (majd `chmod 755`). Ellenőrzés: `shasum -a 256` → `218b69f5…`.
+2. Korábbi daemon visszaállítása:
+   `cp "$HOME/Library/Application Support/FootballAppV2/agent/bin/footballd.bak-20261221-1115" \
+      "$HOME/Library/Application Support/FootballAppV2/agent/bin/footballd"`,
+   `chmod 755`, majd
+   `launchctl kickstart -k gui/$UID/hu.bandi86.football.v2`.
+   Ellenőrzés: `shasum -a 256` → `85d114ea…`, `GET /v1/health` 200.
+3. Adat: a 12-21-i `pick_day.notes` és a `döntés` tanulság-sor a régi
+   binárissal újragenerálható (a szelvény nem változott: 0).
+
+## 7.2 Modell oldal — felülvizsgálat és bővítés (M1–M4)
+
+Terv: `docs/superpowers/plans/2026-12-21-modell-oldal-felulvizsgalat.md`.
+
+### Talált és javított hibák
+
+1. `GET /v1/model/coverage`: `count(*)` három predikció-JOIN mellett →
+   2026-12-19-re 29 778 a valós 514 helyett. Javítás: `count(DISTINCT m.id)`.
+2. `GET /v1/model/value-bets`: az edge a nyers `1/odds`-hoz mért, nem a fair
+   (de-vig) piachoz, és a lejátszott meccsek is bekerültek. Javítás: Kitti Bot
+   de-vig szabály (kanonikus kimenet-készlet, hiányos csoportnál visszaesés a
+   nyers implied-re), `m.kickoff_at > now()`, a Kitti Bot piac-készlete.
+3. A forrásrekordra való kemény JOIN 232 árajánlatból 3 jelöltet hagyott;
+   most `LEFT JOIN`, üres `source_url`, ha nincs valódi forrás-link.
+
+### Ellenőrzés
+
+- [x] `cargo test -p football-api --test model_diagnostics -- --test-threads=1`
+  → 2 passed (lefedettség nem sokszoroz, fair edge 0.103, lejátszott meccs
+  kimarad). A teszteket sorban kell futtatni: a `test_pool` közös
+  tesztadatbázist használ.
+- [x] `cargo fmt --all --check` és `cargo clippy -p football-api --all-targets
+  -- -D warnings` → tiszta.
+- [x] `scripts/check-swift.sh` → 226 teszt, 36 suite, 0 hiba (új
+  `ModelPresentationTests`: 5 teszt).
+- [x] `xcodebuild test -only-testing:FootballAppTests/ModelViewTests` →
+  4 teszt, `TEST SUCCEEDED`.
+- [x] Daemon újratelepítve (backup `footballd.bak-20261221-1201`, sha256
+  `0949fae2…`), új sha256 `fe922800…`, `launchctl kickstart -k` exit 0,
+  `/v1/health` 200.
+- [x] Élő válaszok: coverage 12-18..12-21 → 142 / 514 / 342 / 2;
+  value-bets → 45 jelölt, a legnagyobb edge 27.6%, fair és nyers külön.
+- [x] Képernyős ellenőrzés az új appbuilddal: állapot-sáv („RÉSZBEN”),
+  modell–piac–bázis sávok, kalibrációs görbe + sáv-táblázat, lefedettségi
+  arányok, value bet kártyák magyar címkékkel. A képernyőn néztem meg:
+  a Modell fül a 13-ig futó buildből, 2026-12-21 12:11–12:12.
+
+### Nem ellenőrzött
+
+- A kalibrációs görbe csak az 1X2 piacon néztem meg; a BTTS/OU váltás
+  működését nem.
+- A value bet kártyák forrás-linkjei közül egyiket sem nyitottam meg.
+- A 6 nem mért piac (dc, dnb, odd_even, clean sheetek) mérése továbbra sem
+  készül el; a modell oldal ezekre nem ad verdiktet.
+
+### 7.3 — Hol áll meg a mérés a 6 piacon (felmérés)
+
+Terv: `docs/superpowers/plans/2026-12-21-meres-kiterjesztese-9-piacra.md`.
+
+- [x] Mért adatállapot (dev DB, olvasó SQL): a modell 763 meccsre ad
+  dc/dnb/odd_even/clean sheet predikciót (csak 2026-12-18 – 12-21), a
+  1x2/ou/btts 8 339 meccsre. Kickoff előtti ár a 763-ból: dc 262, dnb 159,
+  home_clean_sheet 162, away_clean_sheet 161, odd_even **0**.
+- [x] Hat blokkoló pont azonosítva: `prediction_market_samples` piac-szűrő
+  (`analytics.rs:379`), a mérés kimenet/eredmény `match` ága
+  (`prediction_measure.rs:260`, `:278`), a piaci minta lekérés üres
+  visszatérése (`analytics.rs:52`), a Tippmix `double_chance` név/​kimenet
+  eltérése, az API `top1_hits`/`calibration`/`coverage` fix 3 piaca.
+- [x] Adathiány kimondva: odd_evenhez egyik forrásban sincs árajánlat, ezért
+  ott piaci Brier nem lesz; dnb és clean sheet csak a tipplap forrásból van
+  (~160 minta / 3 nap).
+- [x] Döntési pontok a terv 4. pontjában (odd_even mérése, lefedettség
+  végpont formája, piaconkénti ablak). Kód még nem változott.
+
+### 7.4 — Mérés kiterjesztése, E1–E2 (kész)
+
+- [x] E1: `rust/crates/prediction/src/market.rs` — kanonikus kimenetek,
+  `settled`/`settled_index` a Kitti Bot elszámolásával egyezően, piac-szintű
+  Brier (a dc-nél a három kiválasztás bináris Brier-átlaga, bázis 0.25).
+  8 egységteszt: `cargo test -p football-prediction market` → 12 passed.
+- [x] E2: `prediction_market_samples` `markets` paraméterrel + `line` mező;
+  a mérés a `market` modult használja, a kézi `match` ágak helyett.
+- [x] Mellékes hiba javítva: az `ou` minta a 2,5 vonalra szűr (előtte
+  612/666 meccsnél over és under más vonalról jött, ezért 530 minta
+  kimaradt).
+- [x] `as_of`-keveredés ellenőrizve és egyértelműre szűrve: a fejlesztői
+  táblában 5 833 (meccs, piac, vonal) csoportnak több `as_of`-ja van, ezért
+  a minta most egyetlen kickoff előtti `as_of`-pillanatból jön (a legtöbb
+  kimenetelt adó, majd a legfrissebb). Új teszt:
+  `prediction_samples_do_not_mix_as_of`. A mért ablakban nem volt kevert
+  csoport, ezért a számok nem változtak.
+- [x] `prediction_measure.rs` a lekérést csak egyszer futtatja: a második
+  `prediction_market_samples` hívás helyett a már megkapott `rows_all`-t
+  használja. A száraz mérés mind a 8 piacon ugyanazt adta (minta, kiszűrve,
+  Brier, `inputs_hash`).
+- [x] Tesztek: `cargo test -p football-storage --test analytics
+  -- --test-threads=1` → 3 passed (új: 8 piac, 18 sor, más vonal kizárva);
+  `cargo fmt --all -- --check` és `cargo clippy --workspace --all-targets
+  -- -D warnings` tiszta.
+- [x] Száraz futás (nem `--apply`): 2026-12-18 – 12-21, 8 piac; 1x2 666,
+  dc 666, dnb 503 (163 döntetlen kizárva), clean sheetek 666, odd_even 666,
+  ou 666, kiszűrve 0. Piaci Brier csak 1x2/ou/btts piacon van (E3).
+
+### 7.5 — E3: piaci ár a de-vighez (kész)
+
+- [x] `observation_market_samples` a 8 mért piacra; a `dc` a Tippmix
+  `double_chance` aliast is olvassa (`1x`/`12`/`2x` → `home_draw`/`home_away`/
+  `draw_away`). Teszt: `market_samples_cover_dc_dnb_and_alias`.
+- [x] `tipplap.rs`: a Kétesély `dc` + kanonikus kimenet; félidő `ht_double_chance`.
+  Teszt: `double_chance_is_the_canonical_dc_market`. `cargo test -p
+  football-ingest --lib tipplap` → 17 passed.
+- [x] `market::fair_probabilities`: dc-nél a félösszeg a normáló (összeg 2).
+  `cargo test -p football-prediction market` → 15 passed.
+- [x] Javított hiba: a dc Brier one-hot y-jel számolt (csak egy igaz
+  kiválasztás), ezért a piac 0.32 > 0.25 bázis lett. Most `outcomes_true` +
+  `brier(.., truth)`; a dc pontszám két igaz kiválasztással számol.
+- [x] Száraz futás: dc piac 0.1981, dnb 0.1845, home cs 0.1362, away cs 0.1746;
+  odd_even piaci minta nélkül (nincs forrás-ár).
+- [x] Javítva az író: `calibration::expected_sum(market)` (dc 2, más piac 1)
+  és `renormalize_to`; a `prediction_fit.rs` kalibrálás után a dc-t 2-re, a
+  többi piacot változatlanul 1-re renormálja. Teszt:
+  `cargo test -p football-prediction calibration` → 4 passed.
+- [x] `prediction-fit --apply --calibrate --fit-rho` a 4 napra: 12-18/19/20
+  „nincs jövőbeli meccs” (a parancs csak kickoff utáni meccsre ír), 12-21-re
+  1998 sor, 54 meccs; ezeken a dc összeg már 2. A mért múltbeli sorokat a
+  parancs nem tudja újraírni.
+- [x] Ezért a tárolt dc sorok visszaállítása visszajátszható revízióval:
+  `scripts/2026-12-21-dc-probability-scale-fix.sql` (alapból száraz futás,
+  `-v apply=1` ír; visszaállítás `-v apply=1 -v scale=0.5`; őr: csak
+  összeg=1 meccseket érint, a kickoff előtti `as_of`-ot nézi). Futtatva:
+  2142 sor (714 meccs), így 768/770 meccs dc összege 2. A maradék 2 meccs
+  `as_of`-ja kickoff UTÁN van, ezért a mérés eleve kizárja őket.
+- [x] Száraz mérés: **dc modell Brier 0.2043** (< 0.25 bázis), piac 0.1981.
+  A többi piac száma bitre ugyanaz (1x2 0.2054 / 666, ou 0.2466 / 666,
+  btts 0.2473 / 666, dnb 0.2166 / 503, clean sheetek 0.1943 és 0.1610 /
+  666, odd_even 0.2499 / 666, piaci minta nélkül).
+
+### 7.6 — Mérés rögzítése és API-ellenőrzés (kész)
+
+- [x] `prediction-measure --apply` (2026-12-18 – 12-21,
+  `dixon-coles-eb-v2-temp-opp-rho`): 8 mérési sor íródott. dc 0.2043 /
+  piac 0.1981, dnb 0.2166 / 0.1845, home cs 0.1943 / 0.1362, away cs 0.1610 /
+  0.1746, odd_even 0.2499 piaci minta nélkül.
+- [x] `GET /v1/model/markets` (élő daemon, 8 piac): a dc, dnb és a két clean
+  sheet `brier_market` értéke szám, az odd_even `brier_market: null` és
+  `verdict: no_skill`. A dc verdikt `beats_baseline_loses_to_market`.
+- [ ] **E4-re marad:** a négy új piacon `top1_hits: 0` (a végpont még nem
+  számolja). Az `ou` `top1_hits` élőben 378, a tárolt Wilson 360-ból jön —
+  a két számítás nem egyezik. A dc `log_loss` (0.3285) nem értelmezhető,
+  mert a dc valószínűségek összege 2.
+
+### 7.7 — dc log-loss és találatszám (kész)
+
+- [x] `market::log_loss(market, probabilities, truth)`: a dc-nél a három
+  kiválasztás **bináris** log-lossának átlaga (mint a Brier); kizáró piacokon
+  a régi `metrics::log_loss`. A dc log-loss 0.3285 → **0.5955**.
+- [x] `market::top1_hit`: a dc-nél a legvalószínűbb **kiválasztás** találata
+  számít (a dc-nél ketten nyernek, ezért a régi „az első igaz index a maximum”
+  félrevezető volt). A kizáró piacokon a régi viselkedés marad.
+- [x] Új mérés (672 minta; 6 meccs eredménye azóta beérkezett): 1x2 0.2051 /
+  top1 329, ou 0.2463 / 364, btts 0.2472 / 366, dc 0.2039 / **514**, dnb 0.2162
+  / 329 (509), home cs 0.1934 / 487, away cs 0.1617 / 536, odd_even 0.2500 /
+  336. A dc top1 76.5%, de ez három kiválasztásból a legjobb, nem hasonlítható
+  a kétkimenetelű piacokhoz.
+- [ ] **E4-re marad:** az API `top1_hits` a 4 új piacon 0 (nem számolja). Az
+  `ou` élő találatszám 383, a mért 364 — az API a gólszám minden vonalát
+  egyben veszi (`max(probability)` vonal-szűrő nélkül).
+
+### Nem ellenőrzött (7.4)
+
+- `--apply` még nem futott, tehát az `analytics.measurement` tábla nem
+  tartalmaz új piacot; az API és a Modell oldal továbbra is 3 mért piacot mutat.
+- A piaci ár (de-vig) a dc/dnb/odd_even/clean sheet piacokra az E3 feladata.
+
+## 8. Handoff / következő döntési pont
+
+- **SZELET:** Kitti Bot K1–K4 (döntés-magyarázat, tanulságok, fair edge,
+  kísérleti piacok, Kitti Bot oldal design) — **ZÖLD** a fenti kapukkal.
+- **MODELL OLDAL (M1–M4):** `rust/crates/api/src/routes/model.rs`,
+  `rust/crates/api/tests/model_diagnostics.rs` (új), `ModelModels.swift`,
+  `ModelPresentation.swift` (új) + tesztek, `ModelView.swift`, a modell-terv
+  és ez a checkpoint.
+- **VÁLTOZOTT:** `rust/crates/kittybot/src/{math,repository}.rs`,
+  `apps/FootballApp/KittiBotView.swift`,
+  `apps/FootballAppCore/Sources/FootballAppCore/KittiBotPresentation.swift`,
+  a prezentációs tesztek, `rust/crates/kittybot/tests/settle_lessons.rs`
+  (+ `Cargo.toml` dev-dependency), a felülvizsgálati terv és ez a checkpoint.
+- **MÉRÉS-KITERJESZTÉS:** csak felmérés és terv készült
+  (`docs/superpowers/plans/2026-12-21-meres-kiterjesztese-9-piacra.md`);
+  kód nem változott, a 6 piac mérése továbbra sem fut.
+- **KÖVETKEZŐ DÖNTÉSI PONT:** K5 (teljes app design) külön program;
+  a daemon újratelepítése külön döntés; a K3 éles mérése az első
+  experiment-napon; a kezelőfelület alsó részének kézi ellenőrzése egy
+  olyan napon, ahol van szelvény.
+
+## 9. Forebet → FootballResearch → v2 integráció (2026-12-21)
+
+Terv: `docs/superpowers/plans/2026-12-21-forebet-research-integracio.md`;
+design: `docs/superpowers/specs/2026-12-21-forebet-research-integracio-design.md`.
+
+### Elvégzett munka
+
+- **FootballResearch bridge**: `docs/forebet_source.py` + `docs/forebet-import.py`
+  (forebet.db read-only; budapesti kickoff-dátum szerinti kosár; napi
+  `raw/forebet-day.json`; 10 piac egységes `markets` a `market_picks`/`hits`
+  precedenciával; idő/flag mezők; `refresh_day` minden api-exportnál).
+- **Research merge** (`docs/api-export.py`, backup `.bak-20261221-forebet`):
+  ország- és dokumentált verseny-alias mapping
+  (`docs/forebet-competition-aliases.json`), meccs-egyeztetés a meglévő
+  fixture/gender szabályokkal, stabil uid link-térkép
+  (`YYYY/MM/DD/forebet-links.json`), státusz/eredmény mátrix
+  (`forebet_result_conflicts`), `forebet_unresolved`, `no_result → unknown`
+  stale kezelés, `source_ids.forebet`/`coverage.forebet`, attribution, top-level
+  `forebet` blokk + hiánypótlás a meglévő szekciókba (forma, H2H, sérültek,
+  tabella/standings, események, időjárás, venue; az `odds` érintetlen).
+  `docs/api-schema.py` (backup `.bak-20261221-forebet`) bővítve.
+- **v2**: migráció `0053_match_insight_forebet.sql`
+  (`fact.match_insight.forebet jsonb`); `research_insight::SECTIONS` +
+  `insight_payload` + `link_payload`; `match_insight` upsert/fetch_json;
+  `dedupe.rs` insight-átmozgatás; `match_insight_import` minden napi detail
+  JSON-t feldolgoz; kliens `ForebetInsightModels` + `ForebetPresentation` +
+  `MatchInsight.forebet` + `ForebetInsightView` a pre-match szekcióban,
+  `sourceLabel("forebet")`, `MarketDisplay` forebet kulcsok.
+- **Adat**: FootballResearch export 12-18…12-22:
+  - 12-18: 230 meccs (forebet 206, forebet-only 94, 1 unresolved, 0 conflict)
+  - 12-19: 846 meccs (forebet 715, forebet-only 321, 6 unresolved, 4 conflict)
+  - 12-20: 667 meccs (forebet 631, forebet-only 309, 0 unresolved, 2 conflict)
+  - 12-21: 105 meccs (forebet 89, forebet-only 41)
+  - 12-22: 88 meccs (forebet 82, forebet-only 48)
+  - `api-schema.py --validate`: **16645/16645** dokumentum átmegy.
+  - v2 12-20: 403 → **650** kanonikus meccs; 290/309 forebet-only
+    materializálódott; `fact.match_insight.forebet` 523 meccsen (627 insight
+    sorból); a hiányzó 19 forebet meccs oka a meglévő identitás-szabály:
+    forebet-csapat fuzzy/többjelölt review-ban (22 fuzzy + 4 multiple
+    pending review a 12-20-i futás idején), a meccs a review döntéséig kimarad.
+    3 v1 `date_only` placeholder + forebet pár a `dedupe variants
+    --allow-loose --cross-competition --apply`-jal merge-elve (3 merge).
+  - v2 12-20 `integrity`: **OK — de ADATHIÁNY** (0 cross-source, 0 same-pair
+    azonos napon, 0 azonos pillanat, 25 lejárt scheduled, 0 lezárt eredmény
+    nélkül, 2532 withheld gate, 0 failed job). `dedupe matches/variants/
+    fixtures` 12-20: 0 további duplikátum.
+  - 12-18/19/22 v2 backfill jobok a futó daemonon még feldolgozás alatt
+    (a backfill-day 10 perces várakozása a 12-20-nál lejárt, a job folytatódott
+    és befejeződött; a scriptet kézzel folytattuk: match-insight-import).
+- **Teszt / ellenőrzés**:
+  - [x] research unittest: `docs.test_forebet_source` 6, `..._merge_helpers` 5,
+    `..._daily_merge` 10, `..._detail` 4 → **25 passed**.
+  - [x] `cargo fmt --all --check` tiszta; `cargo clippy --workspace
+    --all-targets -- -D warnings` tiszta; `cargo test --workspace --
+    --test-threads=1` (`.env` betöltve) → **EXIT=0**.
+  - [x] `./scripts/check-foundation.sh` (db-reset után) → **exit 0**.
+  - [x] Swift Core `swift test` → **226 swift-testing** + ForebetInsightTests
+    5 XCTest zöld; `xcodebuild test -only-testing:FootballAppTests` →
+    **162 teszt, 0 bukás** (`TEST SUCCEEDED`).
+  - [x] Új footballd példány izolált HOME-mal, 127.0.0.1:49373-on (a futó
+    launchd daemon érintése nélkül): `GET /v1/match/{id}` a
+    Stellenbosch–Mamelodi meccsre `insight.forebet`-et ad (11 piac, 4 forma
+    blokk, 22 H2H sor, tabella, sérült); `GET /v1/day/2026-12-20` → 620
+    publikálható meccs (a napi feed nőtt, a forebet-only sorok megjelennek).
+
+### NEM ELLENŐRZÖTT / nyitott
+
+- A futó launchd `footballd` még a régi bináris: a live 49372 API nem ad
+  `insight.forebet`-et, amíg a daemon nincs újratelepítve/restartolva (külön
+  döntés). Ezért a **valódi macOS app képernyős ellenőrzése nem történt meg**;
+  az app build + unit tesztek zöldek, az API-t izolált új footballd-del
+  ellenőriztük.
+- 12-18/12-19/12-22 v2 backfill jobok a daemonon feldolgozás alatt; ezek
+  lefedettsége és integritása a jobok befejezése után ellenőrizendő.
+- 26 forebet-csapat pending review-ban (22 fuzzy, 4 többjelölt) → 19 forebet
+  meccs még nem kanonikus a v2-ben; a döntés a meglévő review-folyamaté.
+- A visszatöltött napok forebet tippjei `prediction_captured_after_kickoff=true`
+  jelölést kapnak; as-of kalibrációs mérésre nem használhatók, mérés nem készült.
+- `scripts/backfill-day.sh` 10 perces worker-várakozása nem elég egy 600+
+  meccses forebet naphoz (a job tovább fut); a script jövőbeli használatához
+  hosszabb timeout vagy inkább közvetlen job-várakozás javasolt.
+
+### Visszaállítás
+
+- FootballResearch: `docs/api-export.py.bak-20261221-forebet`,
+  `docs/api-schema.py.bak-20261221-forebet`; a `raw/forebet-day.json` és
+  `forebet-links.json` fájlok törölhetők, `api/v1` a régi scripttel
+  újragenerálható.
+- v2: `ALTER TABLE fact.match_insight DROP COLUMN IF EXISTS forebet;` és a
+  szelet commitjának revertje; a forebet-only új sorok listázhatók
+  (`identity.source_entity_ref` source=`research`, `source_entity_id` like
+  `forebet:%`), eltávolításuk külön auditált lépés.

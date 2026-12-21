@@ -64,6 +64,13 @@ public enum MarketDisplay {
         case "exact_score": return "Pontos végeredmény"
         case "ht_1x2": return "Félidő — 1X2"
         case "ht_double_chance": return "Félidő — Kétesély"
+        case "ou25": return "Over/Under 2.5"
+        case "htft": return "Félidő/végeredmény"
+        case "asian_handicap": return "Ázsiai hendikep"
+        case "cards": return "Kártyák"
+        case "corners": return "Szögletek"
+        case "goalscorers": return "Gólszerzők"
+        case "score": return "Pontos eredmény"
         default:
             if market.hasPrefix("handicap_") {
                 let raw = market.dropFirst("handicap_".count)

@@ -1426,10 +1426,11 @@ pub async fn merge_duplicate(
         "INSERT INTO fact.match_insight
            (match_id, source_id, captured_at, preview_hu, prediction, h2h_streaks,
             standings, season_stats, injuries, fan_poll, odds_markets, venue_details,
-            match_report_hu)
+            match_report_hu, forebet)
          SELECT $2, mi.source_id, mi.captured_at, mi.preview_hu, mi.prediction,
                 mi.h2h_streaks, mi.standings, mi.season_stats, mi.injuries,
-                mi.fan_poll, mi.odds_markets, mi.venue_details, mi.match_report_hu
+                mi.fan_poll, mi.odds_markets, mi.venue_details, mi.match_report_hu,
+                mi.forebet
            FROM fact.match_insight mi
           WHERE mi.match_id = $1
          ON CONFLICT (match_id, source_id) DO NOTHING",
