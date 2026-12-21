@@ -228,3 +228,171 @@
   audit események hordozzák az áldozat- és túlélő-azonosítókat.
 - Kód: `rust/crates/ingest/src/research.rs` visszaállítása a javítás előtti
   verzióra; a futó daemon újraindítása a korábbi binárissal szükséges.
+
+## 6. Folytatás (2026-12-20 este – 12-21 délelőtt): óránkénti refresh, ligatáblák, MLS, K League 2
+
+### 6.1 Óránkénti research refresh és daemon-telepítés
+
+- `ops.source_policy` research `refresh` intervallum 60 percre állítva:
+  `scripts/archive/2026-12/2026-12-20-research-refresh-hourly.sql` + rollback
+  (`source_policy_update` audit 1). A `ops.job` 2026-12-21-i óránkénti slotjai:
+  00:00–09:00 `done`, 10:00-tól `pending`; discovery 06:31, 07:12, 08:12,
+  09:12 `done`; legfrissebb research megfigyelés 2026-12-21 09:05:54
+  (Europe/Budapest).
+- Óránkénti fallback kód: `rust/crates/storage/src/repositories/day.rs` és
+  `rust/crates/api/src/routes/day.rs`; dokumentáció:
+  `docs/operations/research-source.md`, `scripts/seed-research-source.sh`.
+- A `footballctl`/`footballd` újraépítve és telepítve
+  (`scripts/install-footballd-agent.sh`): PID 18388, indult 2026-12-21
+  09:54:29; a telepített bináris sha256 eleje `758b6b9bb1b8aa97e8211dee`
+  megegyezik a `rust/target/debug/footballd` binárissal, és már tartalmazza a
+  `competition.rs` állás-fixet (a tabella kizárja a `canceled` /
+  `duplicate_placeholder` meccseket).
+
+### 6.2 Ligatáblák ellenőrzése (aktuális online táblák ellen)
+
+- **Egyezik, 0 eltérés:** Premier League, La Liga, Serie A, Bundesliga,
+  2. Bundesliga, Ligue 2, Primeira Liga, NB I (aliasok csak), Osztrák
+  Bundesliga, Swiss Super League, LaLiga 2, Cseh (16/16), Horvát (10/10),
+  Szaúdi Pro League (18/18), A-League Men (12/12), Allsvenskan (16/16),
+  Eliteserien (16/16), J1 League (380 meccs, csapatonként 38, 0 duplikátum),
+  K League 1 (12 csapat × 38 lezárt, FC Seoul 74, Gwangju 29, 0 eltérés),
+  Ukrajna Premier League (221 meccs: 123 finished, 4 postponed, 93 scheduled,
+  1 abandoned; 16/16), Super League GR (14 csapat, 104 lezárt, 0 eltérés),
+  Brazil Serie A (20 csapat, 380 lezárt, 38/csapat, 0 duplikátum),
+  Brazil Serie B (20 csapat, 380 lezárt, 38/csapat, 0 duplikátum),
+  MLS (30 csapat × 34 = 510 lezárt, 0 eltérés), K League 2 (17 csapat × 32 =
+  272 meccs, 34 forduló, 0 duplikátum, 0 eltérés), Szerb SuperLiga (14/14),
+  Dán Superliga, Belga Pro League.
+- **K League 2 2026 pótlás:** a szezonban csak 193 meccs volt (73 v1-import
+  korai + 120 research 20–34. forduló); a hivatalos K League menetrend
+  (`https://www.kleague.com/schedule.do?leagueId=2`, 2026.02–11, KST→UTC)
+  alapján 79 hiányzó 1–19. fordulós, lezárt meccs került be:
+  `scripts/archive/2026-12/2026-12-21-kleague2-missing-matches-fill.sql` +
+  rollback (79 `match_create_fill`, 79 `core.match_result`, 79
+  `fact.match_link`, 79 audit). Eredmény: 272 meccs, 34 forduló, 0 duplikátum,
+  a Wikipedia `Template:2026 K League 2 table` ellen 17/17 csapat, 0 eltérés.
+- **K League 2 szezonkonszolidáció:** a 2026/27 címkével importált 120 meccs
+  átkötve a kanonikus 2026 szezonba:
+  `2026-12-20-kleague2-season-consolidation.sql` + rollback.
+- **Dokumentált eltérések (nem adathiba):**
+  - Eredivisie: a Wikipedia eredmény-mátrixa (Telstar–Willem II 2–0) és a wiki
+    összesítő ellentmond; a DB a több forrás által megerősített értéket tartja.
+  - Liga I RO: 14/16 csapat pontos; a wiki belső GF/GA ellentmondása
+    Csikszereda (12 vs 11) és UTA Arad (GA 32 vs 31) során; a DB-ben az
+    UTA–Csikszereda 5–1 helyes (GSP/DigiSport/footzaro/futwiz megerősítés).
+  - Championship: Southampton −4 pontlevonás nincs modellezve (39 vs 35);
+    extra Leeds csak `canceled` demo-sor.
+  - Serie B IT: Juve Stabia −4 (23 vs 19); Palermo/Sampdoria 39 meccs a
+    `canceled` demo-sorok miatt.
+  - Ligue 1 FR: Marseille −1 (27 vs 26); extra PSG csak `canceled` demo-sor.
+  - Super League GR: Volos −3 (5 vs 2); Panetolikos 15 lejátszott meccs,
+    a 11 visszavágó jövőbeli meccs még nincs forrásban dátumozva.
+  - Liga I RO: Petrolul −8, CFR Cluj −11 pontlevonás nincs modellezve.
+  - NB I női 2026/27: a DB-ben 1 meccs (2026-11-18 Ferencváros 0–3 Győri ETO);
+    a Codex szelete külön untracked SQL-lel dolgozik rajta, azt nem módosítottuk.
+  - 2026-11-11-i `canceled` demo-seed meccsek (`20000000-0000-7000-8000-
+    000000000xxx`, `demo_day_a`/`demo_day_b`) érintetlenül maradtak; a tabellát
+    nem érintik, csak hamis csapatokat és összesítő sorokat adnak.
+
+### 6.3 Adatjavítások és dedupe/merge-ek (2026-12-20/21)
+
+- **Auditált SQL-ek** (mind a `scripts/archive/2026-12/` alatt, rollback párral):
+  - `2026-12-20-liga-f-marker-fix.sql`: „liga f” marker csak önálló `Liga F`
+    tokenre illeszkedik (24 `team_context_fix`), + `research.rs` tesztek.
+  - `2026-12-20-research-team-identity-fix.sql`: 8 `team_context_fix`,
+    3 `entity_create`, 2 `identity_ref_link`, 1 `identity_ref_move`.
+  - `2026-12-20-creteil-fixture-fix.sql`, `2026-12-20-st-maur-unmerge.sql`:
+    Créteil/Thionville/St Maur identitás- és eredményjavítás.
+  - `2026-12-20-a-liga-move-unmatched.sql`: A-Liga Kolding–Fortuna áthelyezés.
+  - `2026-12-20-serie-b-placeholder-cancel.sql`: Serie B TBD placeholder
+    `canceled`.
+  - `2026-12-20-season-label-consolidation.sql`: 7 verseny, 946 meccs
+    szezoncímke-konszolidálása (Swiss, Allsvenskan, Eliteserien, Brazil A/B,
+    MLS, K League 1).
+  - `2026-12-20-table-result-fill-fix.sql`: Paris FC–Angers 2–1→4–0,
+    Granada–Girona 3–1→0–0, LASK–Grazer AK 3–0 és Lugano–Vaduz 2–1 pótlás.
+  - `2026-12-20-allsvenskan-playoff-move.sql`: Östersunds–Varberg 0–2 az
+    Allsvenskan - Osztályozó 2026/27-be.
+  - `2026-12-20-serbia-missing-matches-fill.sql`: 2 hiányzó nyitófordulós
+    szerb meccs.
+  - `2026-12-20-brazil-a-orientation-fix.sql`: 6 felcserélt második leg
+    orientáció + 2 `date_only` kickoff.
+  - `2026-12-20-mls-country-fix.sql` (2 csapat XX→US),
+    `2026-12-20-wellington-country-fix.sql` (1 csapat AU→NZ).
+  - `2026-12-20-j1-jef-missing-fixtures-fill.sql`: 18 JEF United jövőbeli
+    meccs (J1 2026/27).
+  - `2026-12-20-kleague1-playoff-move.sql`: 2 K League 1 rájátszás-meccs a
+    K-League 2 Playoff 2026/27-be.
+  - `2026-12-20-upl-lnz-kha-result-fix.sql`: LNZ–Kharkiv 2026-11-01 0–1
+    eredmény törlése (halasztott meccs).
+  - `2026-12-20-mls-playoff-move.sql`: 3 MLS rájátszás-meccs átkötése a
+    Major League Soccer Playoff 2026/27-be; utána 3 `dedupe pair` a Playoff
+    verseny javára (MLS 2026 = 510 lezárt, 30×34, 0 duplikátum; Playoff 28).
+  - `2026-12-21-kleague2-missing-matches-fill.sql`: 79 K League 2 meccs
+    (lásd 6.2).
+- **Dedupe/merge összesítés:** Dán Superliga 13 pár + 8 entitás; Belga Pro
+  League 9 pár + 5 entitás; Eliteserien 15 pár + Sarpsborg FK→Sarpsborg 08;
+  Allsvenskan 1 pár + 3 entitás; Cseh 2 pár + 1 entitás; Horvát 5 pár + 2
+  entitás; Szaúdi 4 pár + 1 entitás; A-League 3 entitás; Szerb 12 pár + 4
+  entitás; Liga I RO 16 pár + 9 entitás; Brazil A 19 pár + 8 entitás;
+  Brazil B 73 pár + 3 entitás; MLS 19 pár + 9 entitás; J1 8 entitás;
+  K League 1 3 pár + 7 entitás; K League 2 7 pár + 5 entitás; Ukrajna 18 pár
+  + 9 entitás; Görög/Svájci/Skót/Süper Lig merges a korábbi körből; továbbá
+  4 záró pár: Cupa României Petrolul–Sepsi, Superliga Horsens–København,
+  Liga 3 Belenenses–Sernache, Super League 2 Niki Volou–Athens Kallithea.
+- **K League 1 baleset és helyreállítás:** egy `dedupe pair` tévesen valós
+  meccset törölt (2026-11-29 Incheon–Gangwon 1–4); visszaállítva
+  `2026-12-21-kleague1-dedupe-restore.sql` + `2026-12-21-kleague1-micro-restore.sql`
+  + `2026-12-21-kleague1-seoul-eland-restore.sql` scriptekkel (meccs, 1
+  environment, 1 official, 20 incident visszaállítva). A
+  `fact.match_lineups`, `match_player_stats`, `match_shots`,
+  `match_team_stats` sorok nem voltak visszaállíthatók (archívumban/stage
+  observationben nem lelhetők fel) — dokumentált hiány.
+
+### 6.4 Záró ellenőrzések (mért)
+
+- [x] `cargo fmt --all --check`: exit 0.
+- [x] `cargo clippy --workspace --all-targets -- -D warnings`: exit 0.
+- [x] `cargo test --workspace -- --test-threads=1`: **exit 0**, 1004 passed,
+  0 failed, 0 ignored (147 test-binary/doc-test eredmény sor).
+- [x] `scripts/db-reset.sh` (csak test DB) után `./scripts/check-foundation.sh`:
+  **exit 0** (db-check, integrity-check match-refs, fmt, domain/storage
+  tesztek, domain/storage clippy).
+- [x] `footballctl audit --from 2026-11-20 --to 2026-12-20`: **TISZTA,
+  exit 0** — 9999 meccs, dupla szereplés 0, verseny-duplikátum 0,
+  konzisztencia: lezárt eredmény nélkül 0, eredmény nem terminális státusszal
+  0, visszatartva 10, ország nélküli csapattal 0.
+- [x] `footballctl integrity --from 2026-12-19 --to 2026-12-22`: **OK,
+  exit 0** — duplikált kickoff/fixture 0, feloldatlan cross-source 0, lejárt
+  scheduled 55, lezárt eredmény nélkül 0, azonos páros azonos pillanatban/napon
+  0, árva provenance 0, aktív ref összevont entitásra 0, aktív match-ref meccs
+  nélkül 0, függő review 2, withheld gate 2535, failed job 0, nyitott breaker 0
+  („OK — de ADATHIÁNY”).
+- [x] `footballctl reverify --from 2026-11-20 --to 2026-12-22`: 10098 meccs,
+  0 hiba (verified 4537, provisional 5514, withheld 13).
+- [x] `footballctl reverify --from 2026-07-25 --to 2026-08-03`: 1867 meccs,
+  0 hiba (924 / 935 / 7).
+- [x] `footballctl reverify --from 2026-02-28 --to 2026-07-27`: 28858 meccs,
+  0 hiba (15775 / 13018 / 65); a 79 új K League 2 meccs mind
+  `verified_publish`.
+- [x] `footballctl dedupe variants --date 2026-12-20`: 0; `dedupe matches
+  --date 2026-12-20`: 0; `dedupe fixtures --from 2026-08-01 --to 2027-06-30`
+  dry-run: 24 csoport, 24 biztonságos, 8 kockázatos, 0 merge (nem alkalmazva;
+  a kockázatos párok külön, ligánkénti ellenőrzést igényelnek).
+- [x] Célzott SQL-ellenőrzés a 79 új K League 2 meccsre: cross-competition
+  azonos csapatpár azonos napon 0, 6 órán belüli dupla szereplés 0, azonos
+  kickoffú páros-duplikátum 0. (A 10 hónapos `audit --from 2026-02-01 --to
+  2026-12-21` széles ablak a futás közben leállításra került, mert a
+  széles ablakú audit több mint 11 percig futott; a 2026-11-20–12-20 ablak és a
+  K League 2 célzott ellenőrzése zöld.)
+
+### 6.5 Visszaállítási út (kiegészítés)
+
+- A 6.3-ban felsorolt SQL-ek mindegyike dry-run után `-v apply=true`-val futott,
+  és a `scripts/archive/2026-12/rollback-2026-12-20-*.sql` /
+  `rollback-2026-12-21-*.sql` párokkal visszafordítható.
+- Dedupe/merge: `ops.dedupe_archive`, `ops.entity_merge_archive`,
+  `ops.audit_event` (`match_dedupe_merge`, `team_merge`, `match_dedupe_restore`).
+- Kód: a 6.1-es fallback és `competition.rs` változtatások visszaállítása
+  után a `footballd` újraépítése és újratelepítése szükséges.

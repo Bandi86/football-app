@@ -919,14 +919,18 @@ pub async fn fetch_day_gaps(pool: &PgPool, filter: &DayFilter) -> Result<DayGaps
     Ok(gaps)
 }
 
+/// A research policy alapértelmezett refresh-intervalja percben (óránkénti
+/// belső frissítés; a DB policy ettől eltérhet, pl. régi 360 perces telepítés).
+pub const DEFAULT_RESEARCH_REFRESH_INTERVAL_MINUTES: i64 = 60;
+
 /// A scheduler UTC-éjféltől számolt sávjai közül a következő jövőbeli slot.
 /// Az `interval_minutes` a policy `refresh` eseményéből jön (a jelenlegi
-/// research policy 360 perc → 01:00/07:00/13:00/19:00 Budapest).
+/// research policy 60 perc → óránkénti sávok, Budapesten :00-kor).
 pub fn next_slot_after(now: DateTime<Utc>, interval_minutes: i64) -> DateTime<Utc> {
     let interval = if (30..1440).contains(&interval_minutes) && 1440 % interval_minutes == 0 {
         interval_minutes
     } else {
-        360
+        DEFAULT_RESEARCH_REFRESH_INTERVAL_MINUTES
     };
     let today = now.date_naive();
     let Some(midnight) = today.and_hms_opt(0, 0, 0) else {
@@ -947,7 +951,7 @@ pub fn next_slot_after(now: DateTime<Utc>, interval_minutes: i64) -> DateTime<Ut
         .unwrap_or(now)
 }
 
-/// A research policy refresh-intervalja percben (ha hiányzik, 360).
+/// A research policy refresh-intervalja percben (ha hiányzik, 60).
 pub async fn research_refresh_interval_minutes(pool: &PgPool) -> Result<Option<i64>> {
     sqlx::query_scalar(
         "SELECT (e->>'interval_minutes')::bigint
@@ -968,7 +972,7 @@ pub async fn research_refresh_interval_minutes(pool: &PgPool) -> Result<Option<i
 pub async fn next_research_refresh_at(pool: &PgPool, now: DateTime<Utc>) -> Result<DateTime<Utc>> {
     let interval = research_refresh_interval_minutes(pool)
         .await?
-        .unwrap_or(360);
+        .unwrap_or(DEFAULT_RESEARCH_REFRESH_INTERVAL_MINUTES);
     Ok(next_slot_after(now, interval))
 }
 
@@ -990,9 +994,18 @@ mod refresh_slot_tests {
     }
 
     #[test]
-    fn invalid_interval_falls_back_to_360() {
+    fn invalid_interval_falls_back_to_hourly_default() {
         let t = Utc.with_ymd_and_hms(2026, 12, 15, 8, 12, 0).unwrap();
-        assert_eq!(next_slot_after(t, 0), next_slot_after(t, 360));
+        assert_eq!(next_slot_after(t, 0), next_slot_after(t, 60));
+    }
+
+    #[test]
+    fn hourly_slots_are_every_full_hour_utc() {
+        let t = Utc.with_ymd_and_hms(2026, 12, 15, 8, 12, 0).unwrap();
+        assert_eq!(
+            next_slot_after(t, 60),
+            Utc.with_ymd_and_hms(2026, 12, 15, 9, 0, 0).unwrap()
+        );
     }
 }
 

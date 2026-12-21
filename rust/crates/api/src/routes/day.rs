@@ -159,8 +159,10 @@ pub async fn day(
         AppError::internal("A napi frissítés-idő lekérdezése sikertelen.")
     })?;
     let next_refresh_at = next_refresh_at.unwrap_or_else(|e| {
-        tracing::warn!(error=%e, "következő refresh számítása, 360 perces fallback");
-        football_storage::repositories::day::next_slot_after(chrono::Utc::now(), 360)
+        let interval =
+            football_storage::repositories::day::DEFAULT_RESEARCH_REFRESH_INTERVAL_MINUTES;
+        tracing::warn!(error=%e, interval, "következő refresh számítása, alapértelmezett sávos fallback");
+        football_storage::repositories::day::next_slot_after(chrono::Utc::now(), interval)
     });
 
     Ok(Json(DayResponse {

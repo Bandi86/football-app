@@ -1227,7 +1227,6 @@ fn team_context(competition_name: &str) -> (&'static str, &'static str, &'static
         "wsl",
         "swpl",
         "we league",
-        "liga f",
         "toppserien",
         "ncaaw",
         "primera division femenina",
@@ -1246,7 +1245,16 @@ fn team_context(competition_name: &str) -> (&'static str, &'static str, &'static
     ]
     .iter()
     .any(|marker| lower.contains(marker));
-    if women {
+    // A spanyol női Liga F pontos névforma: a puszta „liga f" részstring
+    // korábban a férfi Liga FPD (Costa Rica) és Liga FUTVE (Venezuela)
+    // versenyeket is nőiként jelölte meg. Csak önálló „liga" + „f" token
+    // számít, így a Liga FPD / Liga FUTVE férfi marad.
+    let tokens: Vec<&str> = lower
+        .split(|c: char| !c.is_alphanumeric())
+        .filter(|part| !part.is_empty())
+        .collect();
+    let liga_f = tokens.windows(2).any(|pair| pair == ["liga", "f"]);
+    if women || liga_f {
         return ("female", "senior", "women");
     }
     // A kanonikus age_group csak `senior` / `youth`: a forrás U15–U21 tokenjei
@@ -1608,6 +1616,12 @@ mod tests {
 
     #[test]
     fn team_name_markers_and_femenil_override_default_male_context() {
+        // A spanyol Liga F pontos névforma női, de a „liga f" részstring
+        // nem ragadhat a férfi Liga FPD / Liga FUTVE versenyekre.
+        assert_eq!(team_context("Liga F").0, "female");
+        assert_eq!(team_context("Liga FPD").0, "male");
+        assert_eq!(team_context("Liga FUTVE").0, "male");
+        assert_eq!(team_context("Liga FUTVE Femenina").0, "female");
         assert_eq!(team_context("Liga MX Femenil").0, "female");
         assert_eq!(
             team_context_with_name("Coupe de France", "Arsenal W").0,

@@ -326,11 +326,15 @@ pub async fn fetch_competition_standings(
              FROM core.match m
              JOIN current_season s ON s.season_id = m.season_id
              WHERE m.competition_id = $1
+               AND m.status <> 'canceled'
+               AND NOT m.duplicate_placeholder
              UNION
              SELECT m.away_team_id
              FROM core.match m
              JOIN current_season s ON s.season_id = m.season_id
              WHERE m.competition_id = $1
+               AND m.status <> 'canceled'
+               AND NOT m.duplicate_placeholder
          )
          SELECT
             row_number() OVER (

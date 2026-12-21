@@ -156,10 +156,12 @@ szerepel. A napi envelope akkor frissül, amikor a research gyűjtő lefut; a
 launchd ágens jelenleg **le van tiltva** (a plistek `.disabled`
 utótaggal élnek), ezért a napközben lezárult meccsek eseményei csak kézi vagy
 külső ütemezésű gyűjtés után kerülnek be. A v2 worker ettől függetlenül
-naponta discovery + 4 órás refresh-sávokat futtat a `research` policy-ra
-(`ops.source_policy.events`: discovery 1440 perc, refresh 360 perc), és a
+naponta discovery + óránkénti refresh-sávokat futtat a `research` policy-ra
+(`ops.source_policy.events`: discovery 1440 perc, refresh 60 perc), és a
 `scripts/research-sync.sh` egy idempotens belépőpontot ad a gyűjtés +
-discovery job indításához.
+discovery job indításához. A Hermes cron napközben 8–18 között óránként :05-kor
+frissíti a research JSON-t (live tick), :12-kor pedig discovery jobot ad a
+v2-nek (`v2-research-sync-hourly.sh`).
 
 Kézi frissítés egy napra (a repón kívül, a research gyökérből):
 

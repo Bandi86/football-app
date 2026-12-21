@@ -2,7 +2,7 @@
 # S38: a football-research helyi JSON API forrás regisztrálása az adatbázisban.
 #
 # Idempotens: a `research` forrást create-on-miss identitásmódban, `local_file`
-# transzporttal, napi 1 discovery + 4 óránkénti refresh sávval veszi fel.
+# transzporttal, napi 1 discovery + óránkénti refresh sávval veszi fel.
 # Nincs hálózat, nincs robots, nincs kvóta (a tick ezt a transzportnál kikapcsolja).
 #
 # Használat: scripts/seed-research-source.sh [adatbázis-URL]
@@ -39,7 +39,7 @@ INSERT INTO ops.source_policy (
     5, 60, '1.0.0', '1.0.0',
     '["day"]'::jsonb,
     '[{"event_type":"discovery","offset_minutes":null,"interval_minutes":1440},
-      {"event_type":"refresh","offset_minutes":null,"interval_minutes":360}]'::jsonb,
+      {"event_type":"refresh","offset_minutes":null,"interval_minutes":60}]'::jsonb,
     true, 8388608
 ) ON CONFLICT (source_slug) DO UPDATE SET
     transport = EXCLUDED.transport,
