@@ -271,11 +271,17 @@ pub struct CompetitionStandingRow {
     pub goals_against: i64,
     pub goal_diff: i64,
     pub points: i64,
+    /// A szezonban erre a csapatra alkalmazott pontlevonások összege (nettó
+    /// pontszám = wins*3 + draws - points_deduction). 0, ha nincs levonás.
+    pub points_deduction: i64,
 }
 
 /// A verseny legfrissebb (legkésőbbi meccsű) szezonjának tabellája. Csak lejátszott,
 /// érvényes eredménnyel rendelkező meccsekből számol (as-of: a szezon eddigi
-/// állása), a pont 3–1–0, a sorrend pont → gólkülönbség → lőtt gól → név.
+/// állása), a pont 3–1–0, a sorrend nettó pont (bruttó pont - pontlevonás) →
+/// gólkülönbség → lőtt gól → név. A pontlevonásokat a core.point_deduction
+/// tárolja szezononként és csapatonként; a levonás a played/wins/draws/losses
+/// értékeket nem érinti.
 /// Minden érvényes, lezárt szezonmeccs számít, akkor is, ha a `round_label`
 /// hiányzik (a v1-importált fordulók egy részének nincs címkéje; korábban ez
 /// kihagyta a meccseket és hibás tabellát adott, pl. az NB I 2026/27-ben).
@@ -321,6 +327,12 @@ pub async fn fetch_competition_standings(
                 COALESCE(sum(a.goals_against), 0)::bigint AS goals_against
              FROM appearances a
              GROUP BY a.team_id
+         ), deductions AS (
+             SELECT pd.team_id,
+                    COALESCE(sum(pd.points), 0)::bigint AS points_deducted
+             FROM core.point_deduction pd
+             JOIN current_season s ON s.season_id = pd.season_id
+             GROUP BY pd.team_id
          ), season_teams AS (
              SELECT m.home_team_id AS team_id
              FROM core.match m
@@ -338,7 +350,8 @@ pub async fn fetch_competition_standings(
          )
          SELECT
             row_number() OVER (
-                ORDER BY (COALESCE(t.wins, 0) * 3 + COALESCE(t.draws, 0)) DESC,
+                ORDER BY (COALESCE(t.wins, 0) * 3 + COALESCE(t.draws, 0)
+                          - COALESCE(d.points_deducted, 0)) DESC,
                          (COALESCE(t.goals_for, 0) - COALESCE(t.goals_against, 0)) DESC,
                          COALESCE(t.goals_for, 0) DESC,
                          tm.name
@@ -353,9 +366,12 @@ pub async fn fetch_competition_standings(
             COALESCE(t.goals_for, 0)::bigint AS goals_for,
             COALESCE(t.goals_against, 0)::bigint AS goals_against,
             (COALESCE(t.goals_for, 0) - COALESCE(t.goals_against, 0))::bigint AS goal_diff,
-            (COALESCE(t.wins, 0) * 3 + COALESCE(t.draws, 0))::bigint AS points
+            (COALESCE(t.wins, 0) * 3 + COALESCE(t.draws, 0)
+             - COALESCE(d.points_deducted, 0))::bigint AS points,
+            COALESCE(d.points_deducted, 0)::bigint AS points_deduction
          FROM season_teams st
          LEFT JOIN standing_calc t ON t.team_id = st.team_id
+         LEFT JOIN deductions d ON d.team_id = st.team_id
          JOIN core.team tm ON tm.id = st.team_id
          LEFT JOIN LATERAL (
              SELECT CASE WHEN ass.storage_key IS NOT NULL

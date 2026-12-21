@@ -77,7 +77,7 @@ pub async fn test_pool() -> PgPool {
         "TRUNCATE ops.asset, fact.club_elo, fact.odds_quote, fact.match_stats, fact.odds_snapshot,
          fact.season_team_stats, fact.season_player_stats, fact.player_availability,
          fact.match_team_stats, fact.match_player_stats, fact.match_lineups,
-         fact.match_shots, fact.match_incidents, core.standing,
+         fact.match_shots, fact.match_incidents, core.standing, core.point_deduction,
          ops.publish_gate, fact.verification, fact.conflict, fact.provenance,
          identity.review_queue, identity.alias, identity.crosswalk,
          identity.source_entity_ref, core.match_result, core.match, core.team,

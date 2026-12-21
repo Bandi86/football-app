@@ -396,3 +396,183 @@
   `ops.audit_event` (`match_dedupe_merge`, `team_merge`, `match_dedupe_restore`).
 - Kód: a 6.1-es fallback és `competition.rs` változtatások visszaállítása
   után a `footballd` újraépítése és újratelepítése szükséges.
+
+## 7. Folytatás (2026-12-21): kockázatos párok, pontlevonások, K League 1 részletek, Copa do Brasil
+
+### 7.1 A 8 kockázatos `dedupe fixtures` pár (mindegyik külön forrásellenőrzéssel)
+
+A 6.4-ben kimaradt 8 kockázatos párt ligánként, legalább két-két forrással
+ellenőriztük, majd `footballctl dedupe pair`-vel archiváltuk. A research/openfoot
+sor volt mindegyiknél a túlélő (ellenőrzött pontos időpont, helyes orientáció,
+meglévő eredmény); a v1 `date_only`/tükörzött sor az áldozat. Mind a 8 parancs
+**EXIT:0**, a merge-ek `ops.dedupe_archive`-ba kerültek (2026-12-21 10:12 körül).
+
+| # | Pár | Túlélő (research) | Áldozat (v1) | Bizonyíték |
+|---|-----|-------------------|--------------|------------|
+| 1 | 1. SNL Celje–Maribor 2026-08-01 18:15Z 1–1 | `01a21327-5311-…` (fm:5833542) | `01a26464-4f97-…` (07-31) | Maribor hivatalos, FotMob, alexbetting |
+| 2 | Copa do Brasil Vasco–Fluminense 2026-08-01 20:30Z 0–0 | `01a21327-5c7b-…` (fm:1000012451) | `01a2501f-a076-…` (07-31) | ESPN, BBC; visszavágó 08-06 Fluminense 1–3 Vasco |
+| 3 | Liga 3 Vitória de Sernache–Louletano 2026-10-10 14:00Z 1–0 | `01a20dcf-ee59-…` (fm:5991313) | `01a25f1c-e812-…` (10-11 date_only) | footzaro, sportpremi, uniquescores |
+| 4 | Super League 2 Niki Volou–Panionios 2026-10-19 11:45Z 1–1 | `01a20d75-e154-…` (fm:6140232) | `01a2503d-70d4-…` (10-18 date_only) | ligatable, sportytrader, tigerscores |
+| 5 | Liga II Comunal Șelimbăr–ASA Târgu Mureș 2026-10-25 09:00Z 1–0 | `01a20d3f-5532-…` (fm:5976936) | `01a25074-4dd2-…` (10-24 date_only) | Digisport, FotMob, romania-actualitati |
+| 6 | Super League 2 Niki Volou–Anagennisi Karditsas 2026-10-31 12:45Z 2–1 | `01a20d18-eef6-…` (fm:6140249) | `01a2503d-7867-…` (11-01 date_only) | predictstats, sport-fm, dailysports |
+| 7 | UPL Shakhtar–Livyi Bereh 2026-11-20 16:00Z 1–1 | `01a1fb22-26e9-…` (fm:5909336) | `01a245b8-baa6-…` (11-21 tükör, scheduled) | Shakhtar hivatalos meccsoldala (nov. 20., Arena Lviv), statz.ai, Wikipedia eredménymátrix |
+| 8 | Cupa României FCSB–Csikszereda 2026-12-01 18:00Z 4–0 | `01a2304d-5458-…` (openfoot+fm:6093747) | `01a25034-5c24-…` (12-02 scheduled) | ligatable, livesoccertv, flashsport |
+
+Záró ellenőrzés: `footballctl dedupe fixtures --from 2026-08-01 --to 2027-06-30`
+→ **kockázatos: 0** (a későbbi futásnál 20 biztonságos pár, 0 merge, dry-run).
+
+### 7.2 Pontlevonások modellje (gyökér-ok, kód + migráció + adat)
+
+- `db/migrations/0052_point_deductions.sql`: `core.point_deduction`
+  (`season_id`, `team_id`, `points > 0`, `reason`, `source_url`,
+  UNIQUE(season_id, team_id, reason), index). Visszaállítás: `DROP TABLE`.
+- `rust/crates/storage/src/repositories/competition.rs`: a tabella-számítás
+  `deductions` CTE-vel egészül ki; `points = wins*3 + draws - összes levonás`,
+  és a rendezés is a **nettó** pont szerint megy. A hozzáadott
+  `CompetitionStandingRow.points_deduction` mező az API-válaszban is megjelenik;
+  a Swift `CompetitionStanding` a ismeretlen JSON-mezőket tolerálja.
+- A kontrakt-fixture (`tests/fixtures/contract/match-detail-response.json`)
+  4 tabella-sorát `points_deduction: 0`-val bővítettük; a
+  `match_detail_response_round_trips_the_contract_fixture` teszt újra zöld.
+- Új integrációs teszt: `standings_apply_point_deductions_and_reorder`
+  (2 indok összeadódik 3+1=4, Újpest 4→0, átrendezés, played/wins/draws változatlan).
+- `scripts/archive/2026-12/2026-12-21-point-deductions.sql` + rollback: 6 sor,
+  mindegyikhez `ops.audit_event` (`point_deduction_add`, policy
+  `point-deductions-2026-12-21`). Dry-run → `-v apply=true` → 6+6 sor, EXIT:0.
+
+| Verseny | Csapat | Levonás | Forrás |
+|---------|--------|---------|--------|
+| Championship 2026/27 | Southampton | −4 | BBC / Wikipedia `adjust_points_SOU` |
+| Serie B 2026/27 | Juve Stabia | −4 | FIGC (2 adminisztratív + 2 adóügyi) |
+| Ligue 1 2026/27 | Marseille | −1 | AP (2026-12-18) |
+| Super League 2026/27 | NFC Volos | −3 | sdna.gr (2024/25 bundagyanú) |
+| Liga I 2026/27 | CFR Cluj | −11 | Wikipedia `adjust_points_CFR` |
+| Liga I 2026/27 | Petrolul Ploiești | −8 | Wikipedia `adjust_points_PET` |
+
+- Dev DB-n a nettó pontok: Southampton 35 (39−4), Juve Stabia 19 (23−4),
+  Marseille 26 (27−1), NFC Volos 2 (5−3), CFR Cluj 13 (24−11),
+  Petrolul 25 (33−8) — a Liga I kettős pontszáma megegyezik a Wikipédia
+  sablonjával (CFR 6 győzelem + 6 döntetlen −11 = 13; PET 10+3−8 = 25).
+- Éles API ellenőrzés (olvasási tokennel, újratelepített `footballd`):
+  Liga I: Petrolul 8. (25, −8), CFR 14. (13, −11); Super League: Volos 14.
+  (2, −3); Championship: Southampton 6. (35, −4); Serie B: Juve Stabia 17.
+  (19, −4); Ligue 1: Marseille 2. (26, −1). Mind az 5 versenynél a
+  `points_deduction` mező is visszajött.
+- A `footballd` újraépítve (`cargo build -p footballd --features obscura`),
+  telepítve (`install` helyett bináris csere + `launchctl kickstart -k`),
+  PID 22647, `/v1/health` → `{"status":"ok","service":"footballd"}`;
+  sha256 `85d114ea…` a repó és a telepített binárisra azonos.
+  Visszaállítás: `footballd.bak-20261221-1030` és az 0052 migráció visszafordítása.
+
+### 7.3 K League 1 — Incheon United–Gangwon FC (2026-11-29)
+
+- Archivált FotMob-részlet (`/tmp/kl1_restore/...fm6503843.json`) alapján:
+  `player-import --apply` → 40 lineup sor (home/away 11 kezdő + 9 csere,
+  mindegyik `player_entity_id`-vel), `team-stats-import --apply` → 8 stat sor
+  (labdabirtoklás 52/48, szöglet 7/2, kapura lövés 5/5, összes lövés 10/8).
+  Mindkét import auditált (`player_import`, `team_stats_import`).
+- **Nem pótolt adat:** `fact.match_player_stats` 0 sor, `fact.match_shots` 0 sor.
+  Az archivált JSON-ben `player_statistics`, `shotmap`, `goalkeeping`,
+  `match_report` mind `null`; a `data_quality.missing_fields` is ezeket jelzi.
+  A statsinfo `feed.json`-je a meccset `1989336`-ként, `status: "-"`,
+  0–0 eredménnyel tartalmazza, de `game-1989336.json` nem létezik — tehát
+  onnan sem nyerhető játékos-statisztika/lövés. Ez **dokumentált adathézag**,
+  nem „kész” állapot.
+- A korábbi cascade során elveszett részletek kontextusa:
+  `scripts/archive/2026-12/2026-12-21-kleague1-micro-restore.sql`.
+
+### 7.4 Copa do Brasil — széttöredezett szezon + 6 újabb duplikátum
+
+- A 7.1-es 2. pár nyomán derült ki: a v1 a naptári évi kupát a `2026`, a
+  research a `2026/27` szezonba importálta. A Wikipédia `2026 Copa do Brasil`
+  oldala (ötödik kör április/május, nyolcaddöntő augusztus, negyeddöntő
+  augusztus/szeptember, elődöntő november, döntő december) egyetlen 2026-os
+  szezont igazol.
+- Hat újabb pár `footballctl dedupe pair`-vel (mind EXIT:0, research túlélővel;
+  a v1 12:00Z `date_only` sorok áldozatok):
+  Atlético Mineiro–Juventude 08-01, Juventude–Atlético Mineiro 08-04,
+  Athletico-PR–Vitoria 08-03, Vitoria–Athletico-PR 08-06,
+  Cruzeiro–Atlético Mineiro 08-25, Atlético Mineiro–Cruzeiro 09-01.
+  A Pontos időket/eredményeket a Wikipédia footballbox-bejegyzései igazolják
+  (pl. Cruzeiro 1–1 Atlético Mineiro: 25 August 2026 21:00 BRT = 08-26 00:00Z).
+- Két v1 soron a brazil Vitória helyett tévesen a portugál Vitória Guimarães
+  (PT) volt csatolva (04-23 Flamengo 2–1, 05-15 Vitória 2–0); ezt az auditált
+  `2026-12-21-copa-do-brasil-season-and-team-fix.sql` javította (+ rollback).
+- Ugyanaz a script 29 meccs `season_id`-ját sorolta át `2026/27 → 2026`.
+  Záró állapot: a verseny **107 meccs, mind a `2026` szezonban**
+  (2026-02-18 … 2026-12-06 UTC), `2026/27` üres; 3 audit sor;
+  `Vitória Guimarães` kapcsolat 0 darab.
+- Visszaállítás: `rollback-2026-12-21-copa-do-brasil-season-and-team-fix.sql`
+  + a 6 dedupe pár `ops.dedupe_archive` payloadja.
+
+### 7.5 Nem ellenőrzött / nyitott maradt
+
+- K League 1 Incheon–Gangwon játékos-statisztika és lövések: külső forrásból
+  sem sikerült pótolni (lásd 7.3).
+- Copa do Brasil korai fordulói: a v1-import a Wikipédia 155 meccséből csak
+  107-et tartalmaz (a február–márciusi fordulókban ~48 hiányzik). Ezt a szelet
+  nem pótoltuk; külön adatfelvételi döntés kell hozzá.
+- Ugyanitt egy `América Mineiro–Tirol U18` (2026-03-05 1–1) sor tévesen az
+  osztrák U18-as entitásra van kötve; a Wikipédia szerint a brazil
+  `Centro de Formação de Atletas Tirol` volt az ellenfél. Új, BR besorolású
+  csapatentitás létrehozása identitás-döntés, ezért nem módosítottuk.
+- `footballctl dedupe matches --date 2026-08-01 --to 2026-12-31` dry-run:
+  9 további azonos kickoffú pár (Premyer Liqa 5, Champions League 1,
+  Europa League 2, J3 League 1) — ezek nem a mai változásokból erednek,
+  külön forrás-ellenőrzés nélkül nem merge-eltük.
+- `dedupe fixtures` dry-run: 20 biztonságos pár, 0 kockázatos; ezeket sem
+  alkalmaztuk ebben a szeletben.
+
+### 7.6 Záró ellenőrzések (mért, 2026-12-21)
+
+- [x] `cargo fmt --all --check` (workspace): **FMT_OK, exit 0**.
+- [x] `cargo clippy --workspace --all-targets -- -D warnings`: **exit 0**.
+- [x] `cargo test --workspace -- --test-threads=1`: **exit 0**, 147 tesztcsoport,
+  **1008 passed / 0 failed / 0 ignored** (előző alapállapot 1004; +1 új
+  pontlevonás-teszt és a párhuzamos ág további tesztjei).
+- [x] `scripts/db-reset.sh`: 0001–0052 migrációk zöld, `52/migrate point
+  deductions` alkalmazva; `scripts/db-check.sh` elvárt táblaszám **67 → 68**
+  (0052: `core.point_deduction`) és `rust/crates/storage/tests/connection.rs`
+  elvárt **67 → 68** frissítve.
+- [x] `./scripts/check-foundation.sh`: **exit 0** (db-check mindkét DB-re,
+  `integrity-check match-refs`, fmt, domain/storage tesztek, storage clippy).
+- [x] `footballctl integrity --from 2026-12-19 --to 2026-12-22`:
+  **OK — de ADATHIÁNY, exit 0** — duplikált kickoff/fixture 0, feloldatlan
+  cross-source 0, lejárt scheduled 55, lezárt eredmény nélkül 0, azonos pár
+  azonos pillanatban/napon 0, árva provenance 0, aktív ref összevont entitásra
+  0, aktív match-ref meccs nélkül 0, withheld gate 2535, failed job 0.
+- [ ] `footballctl integrity --from 2026-08-01 --to 2026-12-10`:
+  **FAIL (kemény integritási hiba), exit 1** — duplikált kickoff 9, duplikált
+  fixture 20, feloldatlan cross-source 4. Ezek a 7.5-ben felsorolt,
+  **a mai változások előtt is létező** párok (Premyer Liqa, BL, EL, J3 stb.);
+  a mai dedupe-ek és a szezon-összevonás után sem Copa do Brasil, sem
+  K League 1 pár nincs köztük. A széles ablakú audit ezért nem zöld, a
+  napi ablak és a `check-foundation` viszont igen. A 9+20 pár külön,
+  forrásonkénti ellenőrzést és merge-döntést igényel.
+- [x] `footballctl audit --from 2026-08-01 --to 2026-09-05`: verseny-duplikátum
+  0, lezárt eredmény nélkül 0; 148 „javítandó találat” döntően a fenti
+  előzőleg ismert dupla szereplések (pl. külön ligák azonos csapatai),
+  ezeket a szelet nem érintette.
+
+### 7.7 Visszaállítás és commit-hatókör
+
+- Új/módosított fájlok ebben a szeletben:
+  `db/migrations/0052_point_deductions.sql`,
+  `rust/crates/storage/src/repositories/competition.rs`,
+  `rust/crates/storage/src/repositories/match_detail.rs`,
+  `rust/crates/storage/src/test_support.rs`,
+  `rust/crates/storage/tests/competition_query.rs`,
+  `rust/crates/storage/tests/connection.rs`,
+  `tests/fixtures/contract/match-detail-response.json`,
+  `scripts/db-check.sh`,
+  `scripts/archive/2026-12/2026-12-21-point-deductions.sql` + rollback,
+  `scripts/archive/2026-12/2026-12-21-copa-do-brasil-season-and-team-fix.sql`
+  + rollback, `docs/checkpoints/2026-12-20/data-check.md`.
+- Nem érintettük a Codex-ág fájljait:
+  `docs/superpowers/plans/2026-12-21-kitti-bot-felulvizsgalat-es-bovites.md`,
+  `scripts/archive/2026-12/2026-12-20-nb1-women-2026-27-mlsz-prep.sql`,
+  `rust/crates/kittybot/*`, `apps/.../KittiBotPresentation.swift`.
+- Adat-oldali visszaállítás: a felsorolt rollback SQL-ek és a
+  `ops.dedupe_archive` payloadjai; kód-oldali: a fenti diff visszaállítása
+  után `footballd` újraépítése/telepítése (mentés:
+  `footballd.bak-20261221-1030`).

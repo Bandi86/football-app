@@ -218,6 +218,52 @@ async fn standings_are_computed_from_played_matches() {
     assert_eq!(rows[2].goal_diff, -1);
 }
 
+/// A pontlevonás a nettó pontszámba számít és átrendezi a tabellát, de a
+/// played/wins/draws/losses mezőket nem módosítja; több indok összeadódik.
+#[tokio::test]
+async fn standings_apply_point_deductions_and_reorder() {
+    let pool = test_pool().await;
+    let seed = seed(&pool).await;
+    let season_id: Uuid =
+        sqlx::query_scalar("SELECT id FROM core.season WHERE competition_id = $1 LIMIT 1")
+            .bind(seed.competition_id)
+            .fetch_one(&pool)
+            .await
+            .unwrap();
+    let ujpest_id: Uuid = sqlx::query_scalar("SELECT id FROM core.team WHERE name = 'Újpest'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+    for (points, reason) in [(3, "első indok"), (1, "második indok")] {
+        sqlx::query(
+            "INSERT INTO core.point_deduction (id, season_id, team_id, points, reason, source_url)
+             VALUES ($1,$2,$3,$4,$5,'https://example.test')",
+        )
+        .bind(Uuid::now_v7())
+        .bind(season_id)
+        .bind(ujpest_id)
+        .bind(points)
+        .bind(reason)
+        .execute(&pool)
+        .await
+        .unwrap();
+    }
+    let rows = fetch_competition_standings(&pool, seed.competition_id)
+        .await
+        .unwrap();
+    // Eredeti: Újpest 4, Vasas 2, Győr 1. Levonás után: Vasas 2, Győr 1, Újpest 0.
+    assert_eq!(rows[0].name, "Vasas");
+    assert_eq!(rows[0].points, 2);
+    assert_eq!(rows[0].points_deduction, 0);
+    assert_eq!(rows[1].name, "Győr");
+    assert_eq!(rows[1].points, 1);
+    let ujpest = rows.iter().find(|r| r.name == "Újpest").unwrap();
+    assert_eq!(ujpest.points, 0);
+    assert_eq!(ujpest.points_deduction, 4);
+    assert_eq!((ujpest.played, ujpest.wins, ujpest.draws), (2, 1, 1));
+    assert_eq!(ujpest.position, 3);
+}
+
 /// A forduló-címke nélküli lezárt szezonmeccsek is beleszámítanak a tabellába
 /// (v1-importált soroknál előfordul, hogy a round_label hiányzik).
 #[tokio::test]

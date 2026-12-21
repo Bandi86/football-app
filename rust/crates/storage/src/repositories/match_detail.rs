@@ -1462,6 +1462,7 @@ mod table_slice_tests {
             goals_against: 9,
             goal_diff: 6,
             points: 18,
+            points_deduction: 0,
         }
     }
 

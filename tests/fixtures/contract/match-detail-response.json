@@ -133,7 +133,8 @@
       "goals_for": 1,
       "goals_against": 0,
       "goal_diff": 1,
-      "points": 3
+      "points": 3,
+      "points_deduction": 0
     },
     {
       "position": 2,
@@ -147,7 +148,8 @@
       "goals_for": 2,
       "goals_against": 2,
       "goal_diff": 0,
-      "points": 1
+      "points": 1,
+      "points_deduction": 0
     },
     {
       "position": 3,
@@ -161,7 +163,8 @@
       "goals_for": 2,
       "goals_against": 2,
       "goal_diff": 0,
-      "points": 1
+      "points": 1,
+      "points_deduction": 0
     },
     {
       "position": 4,
@@ -175,7 +178,8 @@
       "goals_for": 0,
       "goals_against": 1,
       "goal_diff": -1,
-      "points": 0
+      "points": 0,
+      "points_deduction": 0
     }
   ],
   "incidents": [
