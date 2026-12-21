@@ -702,3 +702,37 @@ ezért **nem importáltuk**. Végleges adathézag: `match_player_stats` 0,
   változott Rust-kód, csak SQL és checkpoint).
 - Visszaállítás: a felsorolt rollback SQL-ek, a 30+ `ops.dedupe_archive`
   payload, illetve a `brazil-tirol` és `copa-early-rounds` audit sorok.
+
+## 9. A két maradék pont lezárása (2026-12-21)
+
+### 9.1 Bragantino-entitások egyesítése
+
+- Két BR/male/senior entitás élt: `Bragantino`
+  (`01a1ea25-af98-…`, reviewed aliasok `RB Bragantino`, `Red Bull Bragantino`,
+  research ref `fm:109705`, ~975 meccs) és `Red Bull Bragantino`
+  (`01a23aa7-8bf6-…`, kutatói ref `espn:6079`, **0 meccs**, 1 alias, 1 ref).
+  A Wikipédia `2026 Copa do Brasil` és a csapat aliasai alapján ugyanaz a klub.
+- `footballctl identity merge-team --from 01a23aa7-… --to 01a1ea25-… --via-alias
+  ...` dry-run: meccsek 0, duplikált meccs 0, alias 1, ref 1, spell 0,
+  tabella 0 → `--apply`: merge kész, EXIT:0. Az áldozat entitás
+  `merged_into_id`a a túlélőre mutat; aktív ref összevont entitásra 0,
+  meccs az áldozaton 0.
+- Ellenőrzés: `integrity 2026-02-17..12-10` verdict **OK**; `dedupe fixtures
+  --competition 'Copa do Brasil'` 0 csoport. Visszaállítás:
+  `ops.entity_merge_archive` + az `identity_merge` audit esemény.
+
+### 9.2 K League 1 játékosadatai — végső döntés
+
+- A K League hivatalos oldal (`kleague.com/schedule.do?leagueId=1`) HTML-je
+  csak SPA-váz, meccs-/játékosadat nélkül; a korábban ellenőrzött FotMob,
+  statsinfo, research, ESPN, Sofascore, PitchLabStats, FutWiz és
+  playerstats.football eredményei alapján hiteles, nem ütköző forrás nincs.
+- Döntés: **nem írunk adatot**. A meccs (2026-11-29 Incheon–Gangwon)
+  lineupja (40) és csapatstatja (8) megvan; `fact.match_player_stats` 0,
+  `fact.match_shots` 0 — ez a végleges, dokumentált adathézag.
+
+### 9.3 Záró kapu
+
+- `integrity 2026-02-17..12-10`: verdict **OK**, exit 0; `dedupe fixtures
+  (Copa do Brasil)`: 0 csoport. Új Rust-kód, build vagy daemon-telepítés
+  ebben a szeletben nem volt, a futó `footballd` változatlan.
