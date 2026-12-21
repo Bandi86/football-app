@@ -39,7 +39,10 @@ public enum ForebetPresentation {
 
     private static func number(_ value: Double) -> String {
         if value == value.rounded() { return String(Int(value)) }
-        return String(format: "%.1f", value)
+        var text = String(format: "%.2f", value)
+        while text.hasSuffix("0") { text.removeLast() }
+        if text.hasSuffix(".") { text.removeLast() }
+        return text
     }
 
     public static func marketSummary(_ market: ForebetMarket) -> String {
@@ -59,7 +62,11 @@ public enum ForebetPresentation {
             parts.append("Forebet szorzó: \(number(coef))")
         }
         if let hit = market.hit {
-            parts.append(hit ? "talált" : "nem talált")
+            var label = hit ? "talált" : "nem talált"
+            if let actual = market.actual ?? market.actualScore, !actual.isEmpty {
+                label += " · \(actual)"
+            }
+            parts.append(label)
         }
         return parts.isEmpty ? "–" : parts.joined(separator: " · ")
     }

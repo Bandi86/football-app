@@ -113,6 +113,14 @@ final class ForebetInsightTests: XCTestCase {
         XCTAssertTrue(summary.contains("Tipp: 1"), summary)
         XCTAssertTrue(summary.contains("50/30/20"), summary)
         XCTAssertTrue(summary.contains("Forebet szorzó"), summary)
+        XCTAssertTrue(summary.contains("talált · 2-1"), summary)
+        let missed = ForebetMarket(
+            market: "1x2", pick: "1", probSplit: [50, 30, 20], probPct: nil,
+            predictedScore: nil, avgGoals: nil, coef: 1.85, oddsDetail: nil,
+            line: nil, odd: nil, actualScore: "0-1", hit: false, actual: nil)
+        let missedSummary = ForebetPresentation.marketSummary(missed)
+        XCTAssertTrue(missedSummary.contains("nem talált · 0-1"), missedSummary)
+        XCTAssertTrue(missedSummary.contains("Forebet szorzó: 1.85"), missedSummary)
         let empty = ForebetMarket(
             market: "cards", pick: nil, probSplit: nil, probPct: nil,
             predictedScore: nil, avgGoals: nil, coef: nil, oddsDetail: nil,

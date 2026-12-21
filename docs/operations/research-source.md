@@ -285,3 +285,21 @@ rendszer ebben a szeletben nem készült.
   szelet commitjának revertje. A forebet-only új kanonikus sorok listázhatók
   (`identity.source_entity_ref` source=`research`, `source_entity_id` like
   `forebet:%`); eltávolításuk külön, auditált lépés.
+
+### Review utáni pontosítások (2026-12-21)
+
+- Korosztály-guard: U19/U23/Primavera forebet sor nem olvad senior research
+  sorba; a forebet-egyeztetés csak a stabil ≥0,82 kétoldalú hasonlóságot vagy
+  a szigorú alias-szabályt használja (a gyenge 1 órás szabály nem).
+- A link-térkép (`forebet-links.json`) kulcsa a bare forebet `match_id`
+  (`"9001"`, reverse: uid → `"9001"`), csak bővül; ambiguous/eltűnő cél esetén
+  `forebet_unresolved` (reason: `ambiguous`, `claimed`, `link_uid_changed`,
+  `prior_target_missing`), nem jön létre új sor és nem íródik át kulcs.
+- Uid-stabil sor megőrzi a forebet `detail_status="ok"`-t; az odds/raw detail a
+  `detail_uid` alatt keresendő (`_detail_lookup_uid`), a `source_ids.livescore`
+  is abból jön.
+- A `markets` a `market_picks`-et részesíti előnyben (pick/prob_split), a detail
+  a `coef`/`odds_detail`/fallback forrása; a `"-"`/`"_"` placeholder `null`.
+- A H2H számítás `_team_key`-alapú; ha nincs egyező sor, `null` (nem `[0,0,0]`).
+- A forebet.db saját duplikátumait a snapshot `dropped_duplicates` listája őrzi
+  és kiszűri (`SNAPSHOT_VERSION=2`); ismeretlen/minutes nélküli esemény kimarad.

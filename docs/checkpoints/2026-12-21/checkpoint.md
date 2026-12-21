@@ -365,6 +365,45 @@ Terv: `docs/superpowers/plans/2026-12-21-meres-kiterjesztese-9-piacra.md`.
   `ou` élő találatszám 383, a mért 364 — az API a gólszám minden vonalát
   egyben veszi (`max(probability)` vonal-szűrő nélkül).
 
+### 7.8 — E4a: API találatszám (kész)
+
+- [x] `top1_hits` a dc, dnb, odd_even, home/away_clean_sheet piacokra is
+  számol; az `ou` csak a 2,5 vonalat veszi.
+- [x] `cargo test -p football-api --test model_diagnostics -- --test-threads=1`
+  → 3 passed (új: `top1_hits_cover_new_markets_and_ou_uses_the_25_line`).
+  `cargo fmt --all -- --check` → 0, `cargo clippy --workspace --all-targets
+  -- -D warnings` → 0.
+- [x] A dev DB-n a lekérdezés a mért számokat adja: dc 514, dnb 329, home cs
+  487, away cs 536, odd_even 336, ou 364.
+- [x] Daemon újraindítva (`cargo build -p footballd --features obscura` +
+  `scripts/install-footballd-agent.sh`, új PID 58346, 14:44). Az élő
+  `/v1/model/markets` (49372) most valódi találatszámot ad: dc 514, dnb 329,
+  odd_even 336, home clean sheet 487, away clean sheet 536, ou **364**
+  (a 2,5 vonal). A 1x2 329, a btts 366 változatlan.
+- [x] E4b: `calibration` `actual_expr` a dc, dnb, odd_even, home/away
+  clean sheet piacokra (ismeretlen marad 400); `coverage` 5 új mezőt ad
+  (`pred_dc`, `pred_dnb`, `pred_odd_even`, `pred_home_clean_sheet`,
+  `pred_away_clean_sheet`), a régi mezők és a kliens DTO változatlan. A SQL
+  egy join + `FILTER` a három join helyett.
+- [x] Teszt: `cargo test -p football-api --test model_diagnostics
+  -- --test-threads=1` → 4 passed (új: `coverage_and_calibration_count_the_new_markets`).
+  `cargo fmt --all -- --check` → 0, `cargo clippy --workspace --all-targets
+  -- -D warnings` → 0.
+- [x] Dev DB (12-18 – 12-21): a napi lefedettség mind a 8 piacon ugyanaz
+  (130 / 496 / 36 / 11 meccs). A dc kalibráció közel egyenes (0.553 jósolt →
+  0.551 tényleges, 0.750 → 0.761).
+- [ ] A futó daemon a régi binárist használja; a `/v1/model/coverage` és
+  `/v1/model/calibration` új mezőit/piacait csak újratelepítés után adja.
+
+### 7.9 — E6 dokumentáció (kész)
+
+- [x] `docs/operations/predikcio-meres.md`: a `prediction-measure` futtatása
+  (száraz és `--apply`, a 4 kapcsoló), a 8 mért piac és a minta forrása, a
+  dc/double_chance piac-alias és a miértje (összeg 2, bináris Brier/log-loss,
+  top-1), ellenőrzés SQL-lel és `/v1/model/markets`-csel, ismert korlátok.
+- [x] A dokumentum a futó kódot írja le: a kapcsolók a `main.rs`-ből, a
+  kimenet szövegei („nincs piaci minta”, „kiszűrve”) a `prediction_measure.rs`-ből.
+
 ### Nem ellenőrzött (7.4)
 
 - `--apply` még nem futott, tehát az `analytics.measurement` tábla nem
@@ -473,6 +512,66 @@ design: `docs/superpowers/specs/2026-12-21-forebet-research-integracio-design.md
 - `scripts/backfill-day.sh` 10 perces worker-várakozása nem elég egy 600+
   meccses forebet naphoz (a job tovább fut); a script jövőbeli használatához
   hosszabb timeout vagy inkább közvetlen job-várakozás javasolt.
+### 9.1 Független review és javítás (2026-12-21)
+
+A friss reviewer **BLOCK** verdiktje után egy javító kör készült (RED→GREEN
+tesztekkel); a 9. szakasz fenti számait a 9.1-es végleges számok váltják:
+
+- **C1 korosztály-guard**: a forebet matching (`_age_group_mismatch_row`)
+  kizárja a senior ↔ U19/U23/Primavera párosítást; a gyenge 1 órás
+  másodlagos szabály forebetnél nem él (`_forebet_same_fixture`), csak a
+  mindkét oldalon ≥0,82 hasonlóság vagy a szigorú alias-szabály. A 12-19-i
+  téves U19→senior merge-ek (Palermo U19, Padova U19, Perugia U19) megszűntek,
+  a senior sorok forebet blokkja a helyes senior forebet meccsé; a 3 U19 meccs
+  külön `forebet:<id>` sorként és kanonikus meccsként él.
+- **I1/I2/I6**: ambiguous forebet sor nem kerül be új sort a jelöltek mellé;
+  a link-térkép csak bővül (kulcs nem íródik át, eltűnő cél → unresolved,
+  nincs új sor); két forebet sor nem claimelheti ugyanazt a meglévő sort
+  (`claimed`, reason a `forebet_unresolved`-ben). A link-térkép kulcsa a bare
+  forebet `match_id` (dokumentált).
+- **I3**: uid-stabil sor megőrzi a forebet `detail_status="ok"`-t, a
+  `detail_uid` alól olvassa az oddsot/raw detailt, és a `source_ids.livescore`
+  a `detail_uid`-ből jön; normál merge-nél is `detail_status="ok"` lesz, ha a
+  forebet detail megvan.
+- **I4**: a `market_picks` a hivatalos a `pick`/`prob_split`/`predicted_score`
+  körben (a detail csak fallback); a `"-"`/`"_"` placeholderek `null`-lá
+  válnak. A 12-22-i `ou25 [100,0]` hiba megszűnt (pick-row 55/45).
+- **I5**: a H2H `computed_summary`/`streaks` `_team_key`-alapú névegyeztetést
+  használ; ha egy sor sem egyezik, `null` (nem hamis `[0,0,0]`).
+- **I7**: a snapshot a forebet.db saját duplikátumait kiszűri
+  (`dropped_duplicates`: 12-20: 2512076/2512168 párból 1 eldobva; 12-18:
+  2568294/2568607 párból 1 eldobva), így a napi kimenetben 0 forebet-duplikátum.
+  A snapshot `SNAPSHOT_VERSION=2`-t hordoz, a `refresh_day` verzióváltásnál
+  újragenerál.
+- **I8/M5**: a kliens `marketSummary` kiírja a tényleges értéket
+  (`talált · 2-1` / `nem talált · 0-1`), a szám-formázás 2 tizedesig trimmingel.
+- **M1**: ismeretlen típusú vagy perc nélküli forebet esemény kimarad.
+- A stale `deep_merge`-ből maradt `source_ids.forebet` a napi kimenetben
+  nullázva (ha a sor nem forebet-forrású).
+
+Végleges mért állapot (javítás után, link-térkép újragenerálva):
+
+- Research napi sorok: 12-18 **238** (forebet 205, forebet-only 102, unres 1,
+  conf 0); 12-19 **865** (719/340, unres 5, conf 1); 12-20 **680**
+  (630/322, unres 0, conf 1); 12-21 **114** (89/50); 12-22 **92** (82/52).
+  Forebet-duplikátum a kimenetben 0/nap; stale `source_ids.forebet` 0;
+  `api-schema.py --validate`: **16700/16700**; research unittest: **35 passed**.
+- v2 kanonikus meccs: 12-18 **212** (144→212), 12-19 **821** (533→821),
+  12-20 **651** (403→651), 12-21 **107** (74→107), 12-22 **89** (26→89).
+  `fact.match_insight.forebet`: 12-18 153, 12-19 688, 12-20 521 (629 insight
+  sorból), 12-21 69, 12-22 77.
+- forebet-only materializálódás: 93/102, 322/340, 304/322, 43/50, 50/52;
+  a kimaradók a meglévő identitás-review miatt (57 pending: 51 fuzzy,
+  5 többjelölt, 1 foreign_entity_in_domestic_context).
+- `dedupe variants --allow-loose --cross-competition --apply`: 12-19 5 merge
+  (4 JFL + FAR Rabat v1 placeholder pár), 12-20 3 merge (JFL v1 placeholder);
+  utána `dedupe variants` dry-run 0 naponta.
+- `integrity` 12-18…12-21: **OK — de ADATHIÁNY** (0 cross-source, 0 azonos
+  csapatpár azonos napon/pillanatban, 0 lezárt eredmény nélkül; lejárt
+  scheduled 4/7/24/1, withheld 2532); 12-22: **OK**.
+- Új javítás-tesztek: research 10 új regressziós teszt (összesen 35); Swift
+  ForebetInsightTests bővítve (5 XCTest), `check-swift.sh` 226 swift-testing
+  zöld.
 
 ### Visszaállítás
 
