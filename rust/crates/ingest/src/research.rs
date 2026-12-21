@@ -1196,7 +1196,7 @@ pub(crate) fn team_context_with_name(
         return base;
     }
     let lower = team_name.to_lowercase();
-    for group in ["u19", "u21", "u20", "u18", "u17", "u16", "u15"] {
+    for group in ["u23", "u21", "u20", "u19", "u18", "u17", "u16", "u15"] {
         if lower.contains(group) {
             return ("male", "youth", "youth");
         }
@@ -1260,7 +1260,7 @@ fn team_context(competition_name: &str) -> (&'static str, &'static str, &'static
     // A kanonikus age_group csak `senior` / `youth`: a forrás U15–U21 tokenjei
     // nem kerülhetnek be önálló értékként, mert azok párhuzamos (XX/u17 stb.)
     // csapatentitásokat hoznak létre a meglévő youth entitások mellett.
-    for group in ["u19", "u21", "u20", "u18", "u17", "u16", "u15"] {
+    for group in ["u23", "u21", "u20", "u19", "u18", "u17", "u16", "u15"] {
         if lower.contains(group) {
             return ("male", "youth", "youth");
         }
@@ -1705,6 +1705,18 @@ mod tests {
     /// Döntés (2026-12-03): az `Int.` (interrupted / félbeszakított) NEM
     /// terminális címke. A meccs folytatódhat, ezért a kód (`live`) marad az
     /// irányadó, és nem gyártunk `abandoned`/`awarded` állapotot eredmény nélkül.
+    #[test]
+    fn u23_team_name_is_youth_context() {
+        assert_eq!(
+            team_context_with_name("Premier League 2", "Aston Villa U23s"),
+            ("male", "youth", "youth")
+        );
+        assert_eq!(
+            team_context_with_name("Premier League 2", "West Brom U23s"),
+            ("male", "youth", "youth")
+        );
+    }
+
     #[test]
     fn interrupted_label_is_not_terminal() {
         let interrupted: Status =

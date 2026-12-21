@@ -573,6 +573,56 @@ Végleges mért állapot (javítás után, link-térkép újragenerálva):
   ForebetInsightTests bővítve (5 XCTest), `check-swift.sh` 226 swift-testing
   zöld.
 
+### 9.2 Daemon-telepítés, review-lezárás és appos ellenőrzés (2026-12-21 este)
+
+- **Daemon + CLI telepítés** (a futó launchd agent frissítése, felhasználói
+  kérésre): `cargo build -p footballd --features obscura` →
+  sha256 `7cf534ccdcb3b6940b1ad9a1d58523c93a2a38ee398a27e16d4730664846da2e`;
+  `cargo build -p footballctl` → sha256 `d788c14f3816e32ebf9e3eff5ba085c9ed9b4bf22ccac95653cd9549c689ddd4`.
+  Backup: `footballd.bak-20261221-1500` (`ca9b5e24…`),
+  `footballctl.bak-20261221-1500` (`1e9375de…`). Telepítve az
+  `agent/bin/` alá, `launchctl kickstart -k gui/$UID/hu.bandi86.football.v2`
+  → exit 0, pid 60718, `GET /v1/health` 200.
+  - [x] Live API: `GET /v1/match/01a26449-…` (Stellenbosch–Mamelodi) →
+    `insight.forebet` (11 piac, 4 forma blokk, 22 H2H sor, tabella, sérült);
+    `GET /v1/day/2026-12-20` → 622 meccs.
+  - [x] `research.rs`: a `u23` bekerült a youth névmarkerek közé
+    (`team_context_with_name`/`team_context`); teszt
+    `u23_team_name_is_youth_context` zöld; fmt/clippy tiszta; a két U23
+    forebet csapat (Aston Villa U23s, West Brom U23s) youth kontextussal
+    oldódott fel, majd `identity merge-team --via-alias --apply`-jal az
+    Aston Villa U21 / West Brom U21 entitásba olvadt (1-1 meccs, 0 duplikátum).
+- **Review-lezárás** (57 research pending review → **0**):
+  - 48 approve (név-variáns / ismert azonos klub; pl. Al Ahli Manama→Al Ahli,
+    Celta de Vigo B→Celta Fortuna, GD Chaves B→Chaves II, Dubba Al Fujairah→
+    Dibba Al Fujairah, SG Sonnenhof→Sonnenhof Großaspach, Dong Thap FC→
+    Đồng Tháp, ISPE/Police Tero/Uttaradit/Waterhouse FC→a nagyobb entitás),
+  - 7 approve-create (külön csapat: Hoffenheim II W, Hapoel Ihud Bnei Jatt,
+    Ittihad Al Ramtha, Real Unión II, Santa Clara II, SS Reyes II,
+    UCAM Murcia B), 2 reject (U23s, majd youth kontextussal újraoldva és
+    merge-elve), 1 további Al Hilal Al Sudani (SD) approve a sudani entitásra.
+  - 5+1 `forebet-review-fix` / `forebet-alhilal-fix` discovery job a friss
+    daemonnal; utána `match-insight-import --from 2026-12-18 --to 2026-12-22
+    --apply` → **2134** insight sor írva.
+  - [x] Minden forebet-only meccs kanonikus: 12-18 102/102, 12-19 340/340,
+    12-20 322/322, 12-21 50/50, 12-22 52/52 (a DB-ben 1-1 extra forrás-ref a
+    korábban merge-elt duplikátumokra mutat, ugyanarra a kanonikus meccsre).
+  - [x] Végső v2 kanonikus meccs: 12-18 **220**, 12-19 **836**, 12-20 **664**,
+    12-21 **112**, 12-22 **90**. `fact.match_insight.forebet`: 162 / 704 / 540 /
+    75 / 79 (a 12-19-i 1 duplikátum-merge után). Pending research review: **0**.
+  - [x] `integrity` 12-18…12-22: **OK — de ADATHIÁNY** (12-22 OK; 0 cross-source,
+    0 azonos csapatpár azonos napon/pillanatban, 0 failed job); a 12-19-i FAR
+    Rabat duplikátum a `dedupe variants --allow-loose --cross-competition
+    --apply`-jal merge-elve.
+- **Valódi macOS app ellenőrzés**:
+  - `scripts/install-football-app.sh` → BUILD SUCCEEDED, app telepítve;
+    a kliens újraindítva; 2026-12-21, Chinland FC–Shan United meccs
+    részletező → Pre-match fül → „Forebet előrejelzés” kártya látszik:
+    „Forebet · rögzítve 2026.12.21. 10:47”, „Nem ellenőrzött előrejelzés”,
+    PIACOK (1X2: Tipp 2 · 12/17/1 · várható 1-2 · Forebet szorzó 1.11,
+    Pontos eredmény, Over/Under 2.5 …). Képernyőmentés: `/tmp/forebet-prematch.png`.
+  - [x] `db-reset.sh` + `db-check.sh`: dev OK, teszt DB 0 üzleti sor.
+
 ### Visszaállítás
 
 - FootballResearch: `docs/api-export.py.bak-20261221-forebet`,
