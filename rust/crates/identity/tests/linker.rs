@@ -1218,6 +1218,122 @@ async fn male_ref_is_not_used_in_women_context() {
     }
 }
 
+/// S318 + S259: ha az aktív ref egy másik országú csapatra mutat, ÉS a
+/// kért (hazai) országban nincs azonos nevű entitás, a ref-et kell elfogadni.
+/// A stabil forrás-ID ugyanarra a csapatra mutat (pl. sudani klub ruandai
+/// versenysorban); a country-eltérés miatti ref-kihagyás minden catchupnál
+/// új duplikált csapatot hozna létre.
+#[tokio::test]
+async fn foreign_country_active_ref_is_trusted_without_domestic_namesake() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    seed_country(&pool, "RW", "Rwanda").await;
+    let sd = seed_country(&pool, "SD", "Sudan").await;
+    let sudanese = seed_team(
+        &pool,
+        "Al Hilal Al Sudani",
+        Some(sd),
+        "male",
+        "senior",
+        "senior",
+    )
+    .await;
+    seed_ref(
+        &pool,
+        source_id,
+        "forebet:7533",
+        sudanese,
+        "fixture_seed",
+        "active",
+    )
+    .await;
+
+    let ctx = IdentityContext {
+        country_code: Some("RW".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "forebet:7533",
+        "Al Hilal Al Sudani",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Exact { entity_id, .. } => assert_eq!(entity_id, sudanese),
+        other => panic!("az aktív ref entitását várnánk, kapott: {other:?}"),
+    }
+}
+
+/// S259: ha az aktív ref idegen országú entitásra mutat, de a kért
+/// országban létezik azonos nevű entitás, továbbra sem linkelünk csendben
+/// a külföldire — review nyílik, a hazai entitás jelölttel.
+#[tokio::test]
+async fn foreign_country_ref_opens_review_when_domestic_namesake_exists() {
+    let pool = test_pool().await;
+    let source_id = seed_source(&pool, "demo-synthetic").await;
+    let rw = seed_country(&pool, "RW", "Rwanda").await;
+    let sd = seed_country(&pool, "SD", "Sudan").await;
+    let sudanese = seed_team(
+        &pool,
+        "Al Hilal Al Sudani",
+        Some(sd),
+        "male",
+        "senior",
+        "senior",
+    )
+    .await;
+    let rwandan = seed_team(
+        &pool,
+        "Al Hilal Al Sudani",
+        Some(rw),
+        "male",
+        "senior",
+        "senior",
+    )
+    .await;
+    seed_ref(
+        &pool,
+        source_id,
+        "forebet:7533",
+        sudanese,
+        "fixture_seed",
+        "active",
+    )
+    .await;
+
+    let ctx = IdentityContext {
+        country_code: Some("RW".into()),
+        gender: Some("male".into()),
+        age_group: Some("senior".into()),
+        branch: Some("senior".into()),
+    };
+    let res = resolve(
+        &pool,
+        source_id,
+        "demo-synthetic",
+        "team",
+        "forebet:7533",
+        "Al Hilal Al Sudani",
+        &ctx,
+    )
+    .await
+    .unwrap();
+    match res {
+        Resolution::Candidates { candidates, .. } => {
+            assert_eq!(candidates.len(), 1);
+            assert_eq!(candidates[0].entity_id, rwandan);
+        }
+        other => panic!("review-t várnánk a hazai jelölttel, kapott: {other:?}"),
+    }
+}
+
 /// S328: ugyanaz a védelem a manual_review módszerű aktív refre is. A tipplap
 /// slugjai férfi és női csapatra is ugyanazok (pl. `napoli`, `tenerife`), és
 /// a korábban létrehozott manual_review ref férfi entitásra mutat; női

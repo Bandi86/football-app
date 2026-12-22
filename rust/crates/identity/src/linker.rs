@@ -127,10 +127,23 @@ pub async fn resolve_with_options(
     // csapatra (pl. `granada`, `manchester-city`), ezért a ref önmagában
     // férfi entitásra mutat a női ligában. Ilyenkor a refet kihagyjuk, és a
     // név+kontextus lépés dönt (női entitás vagy review).
+    // Az ország NEM része ennek az ellenőrzésnek: az ország-ütközést a fenti
+    // S259 `force_review` kezeli (csak hazai azonos nevű entitás esetén), különben
+    // egy stabil forrás-ID külföldi versenysorban (pl. sudani csapat ruandai
+    // ligában) minden catchupnál új duplikált csapatot hozna létre.
     if let Some((entity_id, _method)) = &active
         && entity_kind == "team"
         && let Ok(Some(entity_ctx)) = repo::entity_context(pool, *entity_id).await
-        && !context_matches(ctx, &entity_ctx)
+        && !context_matches(
+            &IdentityContext {
+                country_code: None,
+                ..ctx.clone()
+            },
+            &IdentityContext {
+                country_code: None,
+                ..entity_ctx
+            },
+        )
     {
         // Csak a refet hagyjuk ki; a név+kontextus lépés dönthet (női
         // entitás vagy review). A force_review a country-ütközésre marad.
