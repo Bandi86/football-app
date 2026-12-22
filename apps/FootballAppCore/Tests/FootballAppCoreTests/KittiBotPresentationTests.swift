@@ -65,6 +65,72 @@ final class KittiBotPresentationTests: XCTestCase {
         XCTAssertTrue(facts.contains { $0.label == "Forrás" && $0.value == "3" })
     }
 
+    func testRejectionFactsAreParsedFromDecisionNotes() {
+        let notes = "candidates=123 portfolio=8550.00 slips=0 pool=6 combos=0 rej_edge=108 rej_odds=4 rej_market=9 rej_non_core=2 best_edge=0.0412 rule=kittybot-2026-12-21.1"
+        let decision = KittiBotDecision(notes: notes)
+        XCTAssertEqual(decision.pool, 6)
+        XCTAssertEqual(decision.combos, 0)
+        XCTAssertEqual(decision.rejectedEdge, 108)
+        XCTAssertEqual(decision.rejectedOdds, 4)
+        XCTAssertEqual(decision.bestEdge, 0.0412)
+        let facts = decision.rejectionFacts
+        XCTAssertEqual(facts.count, 4)
+        XCTAssertEqual(facts.first?.label, "edge a küszöb alatt")
+        XCTAssertEqual(facts.first?.count, 108)
+    }
+
+    func testOldNotesHaveNoRejectionFacts() {
+        // A régi daemon notes-e nem tartalmazza a kiesési kulcsokat.
+        XCTAssertTrue(KittiBotDecision(notes: todayNotes).rejectionFacts.isEmpty)
+        XCTAssertNil(KittiBotDecision(notes: todayNotes).bestEdge)
+    }
+
+    func testNoBetStatusExplanationNamesTheMeasuredReason() {
+        let notes = "candidates=123 portfolio=8550.00 last_profit=-475.00 drawdown=0.100 stake_mult=0.50 max_slips=1 exposure=0.20 experiment=false slips=0 rej_edge=108 rej_odds=4 best_edge=0.0412 rule=x"
+        let text = KittiBotPresentation.statusExplanation(
+            status: "no_bet", decision: KittiBotDecision(notes: notes), slips: [], dayProfit: 0)
+        XCTAssertTrue(text.contains("nincs fogadás"), text)
+        XCTAssertTrue(text.contains("edge a küszöb alatt (108 db)"), text)
+        XCTAssertTrue(text.contains("+4,1%"), text)
+    }
+
+    func testNoBetExplanationNamesTheCombinationBandWhenLegsPassed() {
+        // Mért eset 2026-12-21: 10 láb átment, de nem lett kombináció.
+        let notes = "candidates=150 slips=0 rej_edge=39 rej_odds=0 rej_market=65 rej_non_core=36 passed=10 combos=0 best_edge=0.2456 rule=x"
+        let text = KittiBotPresentation.statusExplanation(
+            status: "no_bet", decision: KittiBotDecision(notes: notes), slips: [], dayProfit: 0)
+        XCTAssertTrue(text.contains("10 láb átment"), text)
+        XCTAssertTrue(text.contains("3,00–5,00"), text)
+        // A tiltott piac nem lép a magyarázat helyére.
+        XCTAssertFalse(text.contains("tiltott piac (BTTS) (65"), text)
+    }
+
+    func testSlipResultIsHonestAboutOpenAndVoid() {
+        let open = KittiBotSlipWithSettlementDTO(
+            slipId: "id-1", slip: slip(stake: 313, kellyRaw: 0.14, kellyFraction: 0.03),
+            status: "open", payout: 0, effectiveOdds: nil, settledAt: nil, legs: [])
+        XCTAssertEqual(KittiBotPresentation.slipResult(open), "nyitott")
+        let lost = KittiBotSlipWithSettlementDTO(
+            slipId: "id-2", slip: slip(stake: 313, kellyRaw: 0.14, kellyFraction: 0.03),
+            status: "settled", payout: 0, effectiveOdds: 0, settledAt: nil, legs: [])
+        XCTAssertEqual(KittiBotPresentation.slipResult(lost), "vesztett")
+        let won = KittiBotSlipWithSettlementDTO(
+            slipId: "id-3", slip: slip(stake: 313, kellyRaw: 0.14, kellyFraction: 0.03),
+            status: "settled", payout: 900, effectiveOdds: 2.9, settledAt: nil, legs: [])
+        XCTAssertEqual(KittiBotPresentation.slipResult(won), "nyert")
+    }
+
+    func testExperimentalMarketLabelsAreHumanReadable() {
+        XCTAssertEqual(KittiBotPresentation.marketLabel(leg(market: "dc", outcome: "home_draw", line: 0)),
+                       "Hazai vagy döntetlen (1X)")
+        XCTAssertEqual(KittiBotPresentation.marketLabel(leg(market: "dnb", outcome: "away", line: 0)),
+                       "Vendég győzelem, döntetlen nélkül")
+        XCTAssertEqual(KittiBotPresentation.marketLabel(leg(market: "odd_even", outcome: "even", line: 0)),
+                       "Páros számú gól")
+        XCTAssertEqual(KittiBotPresentation.marketLabel(leg(market: "home_clean_sheet", outcome: "yes", line: 0)),
+                       "Hazai kapott gól nélkül")
+    }
+
     // MARK: - Segédek
 
     private func leg(market: String, outcome: String, line: Double) -> KittiBotLegDTO {

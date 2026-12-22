@@ -13,3 +13,5 @@ sqlx.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
+football-storage = { path = "../storage" }
+tokio.workspace = true

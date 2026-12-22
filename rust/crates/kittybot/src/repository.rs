@@ -103,7 +103,11 @@ pub async fn fetch_candidates(
         WHERE m.kickoff_at::date = $1
           AND p.quality = 'ok'
           AND p.as_of <= m.kickoff_at
-          AND p.market IN ('1x2', 'ou', 'ah') -- BTTS kizárva (Kitti 2026-11-30.2 B)
+          -- BTTS kizárva (Kitti 2026-11-30.2 B). 2026-12-21: a modell
+          -- által számolt kísérleti piacok is bekerülnek a jelöltek közé, de
+          -- a napi core szelvény csak 1x2/ou lehet (lásd math::is_core_market).
+          AND p.market IN ('1x2', 'ou', 'dc', 'dnb', 'odd_even',
+                           'home_clean_sheet', 'away_clean_sheet')
           AND q.price BETWEEN 1.30 AND 5.00
           AND (NOT $4 OR m.kickoff_at > now())
           AND o.observed_at > now() - ($2::integer * interval '1 hour')
@@ -226,7 +230,8 @@ pub async fn generate_day(
     let (model_brier, market_brier) = last_30d_1x2_brier(pool).await?;
     let brier_trend = brier_trend_1x2(pool).await?;
     let config = crate::math::apply_measurement_safety_gate(config, model_brier, market_brier);
-    let slips = select_slips(&candidates, date, portfolio, config);
+    let (slips, selection) =
+        crate::math::select_slips_detailed(&candidates, date, portfolio, config);
     let status = if slips.is_empty() { "no_bet" } else { "ready" };
     let brier_note = if model_brier.is_finite() && market_brier.is_finite() {
         let trend_note = if brier_trend.is_finite() {
@@ -244,8 +249,14 @@ pub async fn generate_day(
     let core_count = slips.iter().filter(|s| s.kind == "core").count();
     let experiment_count = slips.iter().filter(|s| s.kind == "experiment").count();
     let total_stake: f64 = slips.iter().map(|s| s.stake).sum();
+    // 2026-12-21: a `no_bet` napnak is látható oka legyen — a kiesési okok
+    // mért darabszámai a decision_notes-ban (a kliens ezt jeleníti meg).
+    let best_edge_note = selection
+        .best_edge
+        .map(|e| format!(" best_edge={:.4}", e))
+        .unwrap_or_default();
     let notes = format!(
-        "candidates={} portfolio={:.2} last_profit={:.2} drawdown={:.3} stake_mult={:.2} max_slips={} exposure={:.2} experiment={} slips={} core={} exp={} staked={:.2} stake_pct={:.2} rule={}{}",
+        "candidates={} portfolio={:.2} last_profit={:.2} drawdown={:.3} stake_mult={:.2} max_slips={} exposure={:.2} experiment={} slips={} core={} exp={} staked={:.2} stake_pct={:.2} rule={}{} pool={} rej_edge={} rej_odds={} rej_market={} rej_non_core={} rej_special={} passed={} combos={}{}",
         candidates.len(),
         portfolio,
         last_profit,
@@ -257,14 +268,27 @@ pub async fn generate_day(
         slips.len(),
         core_count,
         experiment_count,
-        total_stake,
-        if portfolio > 0.0 {
+        if total_stake.abs() < 0.005 {
+            0.0
+        } else {
+            total_stake
+        },
+        if portfolio > 0.0 && total_stake.abs() >= 0.005 {
             total_stake / portfolio
         } else {
             0.0
         },
         RULE_VERSION,
-        brier_note
+        brier_note,
+        selection.pool,
+        selection.rejected_edge,
+        selection.rejected_odds,
+        selection.rejected_market,
+        selection.rejected_non_core,
+        selection.rejected_special,
+        selection.eligible,
+        selection.combos,
+        best_edge_note
     );
 
     let mut tx = pool.begin().await?;
@@ -285,6 +309,75 @@ pub async fn generate_day(
         .bind(date)
         .execute(&mut *tx)
         .await?;
+
+    // 2026-12-21: a fogadás nélküli nap is döntés, ezért tanulság-sort kap.
+    // A saját korábbi sorát cseréljük (idempotens újrafuttatás).
+    sqlx::query("DELETE FROM kitti_bot.lesson WHERE date=$1 AND scope='döntés'")
+        .bind(date)
+        .execute(&mut *tx)
+        .await?;
+    let (finding, next_action) = if slips.is_empty() {
+        let summary = format!(
+            "no_bet: {} jelölt, 0 szelvény — edge alatt {}, odds-sávon kívül {}, nem core piac {}, tiltott piac {} (átment {}, pool {}, kombináció {})",
+            selection.candidates,
+            selection.rejected_edge,
+            selection.rejected_odds,
+            selection.rejected_non_core,
+            selection.rejected_market,
+            selection.eligible,
+            selection.pool,
+            selection.combos
+        );
+        // A kiesés oka akkor is pontos, ha van átmenő láb: ha nincs
+        // kombináció, a szűk keresztmetszet a kombinált sáv, nem az edge.
+        let (finding, next_action) = if selection.eligible > 0 && selection.combos == 0 {
+            (
+                format!(
+                    "{summary} — a legjobb edge {:.1}%",
+                    selection.best_edge.unwrap_or(0.0) * 100.0
+                ),
+                format!(
+                    "{} láb átment az edge/odds kapun, de nem lett belőlük érvényes kombináció (kombinált odds 3.00–5.00, legalább 2 láb). A kombinált sáv felülvizsgálata indokolt — a küszöb csökkentése nem.",
+                    selection.eligible
+                ),
+            )
+        } else {
+            (
+                format!(
+                    "{summary} — a legjobb edge {:.1}%",
+                    selection.best_edge.unwrap_or(0.0) * 100.0
+                ),
+                "A jelöltek edge-e a fair piac alatt van: ez helyes no_bet, nem hiba. A modell javítása (új bemenet) a következő lépés, nem a küszöb csökkentése.".to_string(),
+            )
+        };
+        (finding, next_action)
+    } else {
+        (
+            format!(
+                "fogadás: {} szelvény, {} láb, tét {:.2} — {} jelöltből, {} kombinációból",
+                slips.len(),
+                slips.iter().map(|s| s.legs.len()).sum::<usize>(),
+                total_stake,
+                selection.candidates,
+                selection.combos
+            ),
+            format!(
+                "A döntés a {} szabállyal született; a kiesési okok: edge {} db, odds {} db. Az elszámolás után a piaconkénti találati arány külön tanulság-sorba kerül.",
+                RULE_VERSION, selection.rejected_edge, selection.rejected_odds
+            ),
+        )
+    };
+    sqlx::query(
+        r#"INSERT INTO kitti_bot.lesson (id, date, scope, finding, evidence_url, next_action)
+           VALUES ($1,$2,'döntés',$3,$4,$5)"#,
+    )
+    .bind(Uuid::new_v4())
+    .bind(date)
+    .bind(&finding)
+    .bind(format!("/v1/kittibot/day/{date}"))
+    .bind(&next_action)
+    .execute(&mut *tx)
+    .await?;
 
     for slip in &slips {
         let slip_id = Uuid::new_v4();
@@ -475,7 +568,6 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
     let mut stake_total = 0.0;
     let mut payout_total = 0.0;
     let mut settled_count = 0usize;
-    let mut lessons: Vec<(String, String, String)> = Vec::new();
 
     // Részleges lezárás (2026-12-01): egy nap több szelvénye külön időpontban
     // zárulhat. A ledgernek a NAP ÖSSZES zárt szelvényét kell könyvelnie, nem
@@ -568,13 +660,6 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
             .bind(&s.explanation)
             .execute(&mut *tx)
             .await?;
-            if s.result_kind == "graded" && !s.correct {
-                lessons.push((
-                    row.market.clone(),
-                    format!("{}: {}", row.outcome, s.explanation),
-                    row.source_url.clone(),
-                ));
-            }
         }
         sqlx::query(
             r#"UPDATE kitti_bot.pick_slip SET status='settled', payout=$2,
@@ -625,41 +710,74 @@ pub async fn settle_day(pool: &PgPool, date: NaiveDate) -> Result<usize> {
     .bind(RULE_VERSION)
     .execute(&mut *tx)
     .await?;
-    // Csak újonnan zárt lábak esetén írjuk felül a tanulságokat; a ledger
-    // újraszámolása nem törölheti a korábban már rögzített lesson sorokat.
+    // 2026-12-21: a tanulság a láb-szintű szöveg helyett piaconkénti
+    // ÖSSZESÍTÉS a lezárt lábakból (30 nap): darabszám, találati arány,
+    // átlag edge és átlag odds. A döntés-sort (scope='döntés') nem töröljük.
     if settled_count > 0 {
-        sqlx::query("DELETE FROM kitti_bot.lesson WHERE date=$1")
+        sqlx::query("DELETE FROM kitti_bot.lesson WHERE date=$1 AND scope <> 'döntés'")
             .bind(date)
             .execute(&mut *tx)
             .await?;
-    }
-    for (scope, finding, url) in lessons {
-        // 2026-12-13: a régi sablon ("review: piac, odds-forrás és
-        // modellkonfidencia") minden vesztesnél ugyanaz volt, ezért nem
-        // tanulható belőle. AScope a piac: OU 12 lábból 6 (50%), 1X2
-        // 11-ből 3 (27%) talált — mérve a settlement_leg táblából.
-        let next_action = match scope.as_str() {
-            "ou" => {
-                "OU: a kalibrált under/over valószínűséget és a vonalat (2.5) ellenőrizd; az OU 50%-os találati aránya jobb az 1X2-nél."
-            }
-            "1x2" => {
-                "1X2: a hazai/vendég fair odds és a modellkonfidencia eltérését vizsgáld; az 1X2 27%-os találati aránya a leggyengébb."
-            }
-            "btts" => "BTTS: kizárt piac (nincs mérhető tudás), a szelvényben nem szerepelhet.",
-            _ => "Ismeretlen piac: csak mért kalibrációval engedélyezett.",
-        };
-        sqlx::query(
-            r#"INSERT INTO kitti_bot.lesson (id, date, scope, finding, evidence_url, next_action)
-               VALUES ($1,$2,$3,$4,$5,$6)"#,
+        let market_rows: Vec<(String, i64, i64, f64, f64)> = sqlx::query_as(
+            r#"SELECT l.market,
+                      count(*)::bigint AS n,
+                      count(*) FILTER (WHERE s.correct)::bigint AS hit,
+                      COALESCE(avg(l.edge),0)::double precision AS avg_edge,
+                      COALESCE(avg(l.odds),0)::double precision AS avg_odds
+                 FROM kitti_bot.settlement_leg s
+                 JOIN kitti_bot.pick_leg l ON l.id = s.leg_id
+                 JOIN kitti_bot.pick_slip p ON p.id = l.slip_id
+                WHERE s.result_kind = 'graded'
+                  AND p.day_date BETWEEN $1 - 29 AND $1
+                GROUP BY l.market
+                ORDER BY count(*) DESC"#,
         )
-        .bind(Uuid::new_v4())
         .bind(date)
-        .bind(&scope)
-        .bind(&finding)
-        .bind(&url)
-        .bind(next_action)
-        .execute(&mut *tx)
+        .fetch_all(&mut *tx)
         .await?;
+        for (market, n, hit, avg_edge, avg_odds) in market_rows {
+            if n == 0 {
+                continue;
+            }
+            let hit_rate = hit as f64 / n as f64;
+            // A fedezeti pont a befogadott átlag-oddsból: 1/odds.
+            let break_even = if avg_odds > 1.0 { 1.0 / avg_odds } else { 0.0 };
+            let finding = format!(
+                "{}: {} láb, {} talált ({:.0}%), átlag edge {:.1}%, átlag odds {:.2} — 30 napos összesítés",
+                market,
+                n,
+                hit,
+                hit_rate * 100.0,
+                avg_edge * 100.0,
+                avg_odds
+            );
+            let next_action = if break_even > 0.0 && hit_rate < break_even {
+                format!(
+                    "{}: a találati arány a fedezeti pont ({:.0}%) alatt van — ezen a piacon ne nyiss core lábat, amíg a modell mérése nem javul; a kísérleti láb maradhat fél Kelly-vel.",
+                    market,
+                    break_even * 100.0
+                )
+            } else {
+                format!(
+                    "{}: a találati arány a fedezeti pont felett van ({:.0}%); tartsd a szabályt, de figyeld a mintát ({} láb).",
+                    market,
+                    break_even * 100.0,
+                    n
+                )
+            };
+            sqlx::query(
+                r#"INSERT INTO kitti_bot.lesson (id, date, scope, finding, evidence_url, next_action)
+                   VALUES ($1,$2,$3,$4,$5,$6)"#,
+            )
+            .bind(Uuid::new_v4())
+            .bind(date)
+            .bind(&market)
+            .bind(&finding)
+            .bind(format!("/v1/kittibot/day/{date}"))
+            .bind(&next_action)
+            .execute(&mut *tx)
+            .await?;
+        }
     }
     tx.commit().await?;
     Ok(settled_count)

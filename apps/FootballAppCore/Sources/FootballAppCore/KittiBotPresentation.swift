@@ -15,11 +15,24 @@ public struct KittiBotDecision: Equatable, Sendable {
     public let modelBrier: Double?
     public let marketBrier: Double?
     public let ruleVersion: String?
+    /// Kiesési okok darabszámban (2026-12-21). Régi napokon nil.
+    public let pool: Int?
+    public let rejectedEdge: Int?
+    public let rejectedOdds: Int?
+    public let rejectedMarket: Int?
+    public let rejectedNonCore: Int?
+    /// Hány láb ment át az edge/odds kapun.
+    public let passed: Int?
+    public let combos: Int?
+    public let bestEdge: Double?
 
     public init(
         candidates: Int?, portfolio: Double?, lastProfit: Double?, drawdown: Double?,
         stakeMultiplier: Double?, maxSlips: Int?, exposure: Double?, experiment: Bool,
-        modelBrier: Double?, marketBrier: Double?, ruleVersion: String?
+        modelBrier: Double?, marketBrier: Double?, ruleVersion: String?,
+        pool: Int? = nil, rejectedEdge: Int? = nil, rejectedOdds: Int? = nil,
+        rejectedMarket: Int? = nil, rejectedNonCore: Int? = nil, passed: Int? = nil,
+        combos: Int? = nil, bestEdge: Double? = nil
     ) {
         self.candidates = candidates
         self.portfolio = portfolio
@@ -32,6 +45,14 @@ public struct KittiBotDecision: Equatable, Sendable {
         self.modelBrier = modelBrier
         self.marketBrier = marketBrier
         self.ruleVersion = ruleVersion
+        self.pool = pool
+        self.rejectedEdge = rejectedEdge
+        self.rejectedOdds = rejectedOdds
+        self.rejectedMarket = rejectedMarket
+        self.rejectedNonCore = rejectedNonCore
+        self.passed = passed
+        self.combos = combos
+        self.bestEdge = bestEdge
     }
 
     public init(notes: String) {
@@ -56,6 +77,25 @@ public struct KittiBotDecision: Equatable, Sendable {
         self.modelBrier = double("model_brier")
         self.marketBrier = double("market_brier")
         self.ruleVersion = fields["rule"]
+        self.pool = int("pool")
+        self.rejectedEdge = int("rej_edge")
+        self.rejectedOdds = int("rej_odds")
+        self.rejectedMarket = int("rej_market")
+        self.rejectedNonCore = int("rej_non_core")
+        self.passed = int("passed")
+        self.combos = int("combos")
+        self.bestEdge = double("best_edge")
+    }
+
+    /// A nap kiesési okai emberi sorrendben, csak a nem nulla darabszámmal.
+    /// Üres lista, ha a szerver a régi notes-formátumot küldi.
+    public var rejectionFacts: [(label: String, count: Int)] {
+        var facts: [(String, Int)] = []
+        if let n = rejectedEdge, n > 0 { facts.append(("edge a küszöb alatt", n)) }
+        if let n = rejectedOdds, n > 0 { facts.append(("odds a sávon kívül", n)) }
+        if let n = rejectedNonCore, n > 0 { facts.append(("nem core piac (kísérleti)", n)) }
+        if let n = rejectedMarket, n > 0 { facts.append(("tiltott piac (BTTS)", n)) }
+        return facts
     }
 
     /// Melyik kockázati ág döntött. A drawdown és a mérési kapu megelőzi
@@ -136,6 +176,31 @@ public enum KittiBotPresentation {
             if outcome.contains("yes") { return "Gól mindkét csapatnál: igen" }
             if outcome.contains("no") { return "Gól mindkét csapatnál: nem" }
         }
+        // 2026-12-21: a modell által számolt piacok emberi neve.
+        if market == "dc" || market.contains("double") {
+            switch outcome {
+            case "home_draw", "1x": return "Hazai vagy döntetlen (1X)"
+            case "draw_away", "x2": return "Döntetlen vagy vendég (X2)"
+            case "home_away", "12": return "Hazai vagy vendég (12)"
+            default: break
+            }
+        }
+        if market == "dnb" {
+            if outcome == "home" { return "Hazai győzelem, döntetlen nélkül" }
+            if outcome == "away" { return "Vendég győzelem, döntetlen nélkül" }
+        }
+        if market == "odd_even" {
+            if outcome == "odd" { return "Páratlan számú gól" }
+            if outcome == "even" { return "Páros számú gól" }
+        }
+        if market == "home_clean_sheet" {
+            if outcome == "yes" { return "Hazai kapott gól nélkül" }
+            if outcome == "no" { return "Hazai kap be gólt" }
+        }
+        if market == "away_clean_sheet" {
+            if outcome == "yes" { return "Vendég kapott gól nélkül" }
+            if outcome == "no" { return "Vendég kap be gólt" }
+        }
         let base = "\(leg.market) · \(leg.outcome)"
         return leg.line > 0 ? "\(base) \(line)" : base
     }
@@ -144,7 +209,78 @@ public enum KittiBotPresentation {
     public static func selectionSummary(_ leg: KittiBotLegDTO) -> String {
         let p = percent(leg.modelProbability)
         let edge = leg.edge >= 0 ? "+\(percent(leg.edge))" : percent(leg.edge)
-        return "Modell \(p) · piac \(percent(1 / leg.odds)) · edge \(edge)"
+        // A `piac` itt a nyers implied (a bukméker marginját is tartalmazza);
+        // az edge már a fair, margin nélküli p-hoz mért érték.
+        return "Modell \(p) · nyers implied \(percent(1 / leg.odds)) · edge \(edge)"
+    }
+
+    /// A nap állapota emberi címként.
+    public static func statusTitle(_ status: String) -> String {
+        switch status {
+        case "ready": return "Fogadás van"
+        case "no_bet": return "Nincs fogadás"
+        case "settled": return "Lezárva"
+        case "no_day": return "Nincs döntés"
+        default: return status
+        }
+    }
+
+    /// Miért ez a napállapot — a szerver döntési láncából, nem kitalált szöveg.
+    public static func statusExplanation(
+        status: String,
+        decision: KittiBotDecision,
+        slips: [KittiBotSlipWithSettlementDTO],
+        dayProfit: Double
+    ) -> String {
+        switch status {
+        case "no_bet":
+            var text = "A modell a piac alatt van, ezért ma nincs fogadás — ez helyes döntés, nem hiba."
+            let facts = decision.rejectionFacts
+            let actionable = facts.filter {
+                $0.label.hasPrefix("edge") || $0.label.hasPrefix("odds")
+            }
+            if let passed = decision.passed, passed > 0, decision.combos == 0 {
+                // Ez a mai mért eset: van átmenő láb, de nincs érvényes
+                // kombináció — a szűk keresztmetszet a kombinált sáv.
+                text += " \(passed) láb átment az edge/odds kapun, de nem lett érvényes kombináció (3,00–5,00 sáv)."
+            } else if let top = actionable.max(by: { $0.count < $1.count }) {
+                text += " A legtöbb jelölt kiesett: \(top.label) (\(top.count) db)."
+            }
+            if let best = decision.bestEdge {
+                text += " A nap legjobb edge-e \(signedPercent(best)) — a küszöb 6%."
+            }
+            return text
+        case "ready":
+            let stake = slips.reduce(0.0) { $0 + $1.slip.stake }
+            return "\(slips.count) szelvény, össztét \(money(stake)), a nap exponálása a szabályon belül."
+        case "settled":
+            let settled = slips.filter { $0.status == "settled" }
+            let won = settled.filter { $0.payout > 0 }.count
+            return "A nap lezárva: \(settled.count) szelvényből \(won) nyert, napi eredmény \(signedMoney(dayProfit))."
+        case "no_day":
+            return "Erre a napra még nem futott a generálás, ezért nincs döntés."
+        default:
+            return "A nap állapota: \(status)."
+        }
+    }
+
+    /// Egy szelvény eredménye szövegesen: nyert / vesztett / nyitott / érvénytelen.
+    public static func slipResult(_ item: KittiBotSlipWithSettlementDTO) -> String {
+        if item.status != "settled" {
+            return "nyitott"
+        }
+        if item.effectiveOdds == 1.0 && item.payout > 0 {
+            return "érvénytelen (tét vissza)"
+        }
+        return item.payout > 0 ? "nyert" : "vesztett"
+    }
+
+    public static func signedMoney(_ value: Double) -> String {
+        (value >= 0 ? "+" : "−") + money(abs(value))
+    }
+
+    public static func signedPercent(_ value: Double) -> String {
+        (value >= 0 ? "+" : "−") + percent(abs(value))
     }
 
     public struct StakeStep: Equatable, Sendable {

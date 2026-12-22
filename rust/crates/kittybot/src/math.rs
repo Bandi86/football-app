@@ -1,6 +1,6 @@
 use crate::model::{Candidate, PickLeg, PickSlip, SettlementLeg};
 
-pub const RULE_VERSION: &str = "kittybot-2026-12-15.1";
+pub const RULE_VERSION: &str = "kittybot-2026-12-21.1";
 /// Kalibrált edge küszöb. 2026-12-03: 0.05 mellett a 34 lábból egyetlen
 /// 2-lábas kombináció sem fért az 3.00–5.00 odds-sávba (0 szelvény), míg
 /// 0.03 mellett 4 kombináció jön létre (legjobb edge 0.126, odds 4.35).
@@ -273,6 +273,42 @@ pub fn is_btts_market(market: &str) -> bool {
 pub const OU_MIN_CALIBRATED_P: f64 = 0.55;
 
 /// A piac engedélyezett-e + küszöb ellenőrzés. BTTS sosem. OU kalibrált p>=0.55.
+/// A core (nem kísérleti) piacok: a napi szelvény csak ezekből épül.
+/// 2026-12-21: a modell 9 piacot számol, de a modell minden piacon a piac
+/// ALATT van; ezért a bővebb piacok csak kísérleti módban kerülnek szelvénybe.
+pub const CORE_MARKETS: [&str; 2] = ["1x2", "ou"];
+
+pub fn is_core_market(market: &str) -> bool {
+    CORE_MARKETS.iter().any(|m| market.eq_ignore_ascii_case(m))
+}
+
+/// Kísérleti piacok: a modell és az odds is adja, de külön mérés kell hozzá.
+pub const EXPERIMENTAL_MARKETS: [&str; 5] = [
+    "dc",
+    "dnb",
+    "odd_even",
+    "home_clean_sheet",
+    "away_clean_sheet",
+];
+
+pub fn is_experimental_market(market: &str) -> bool {
+    EXPERIMENTAL_MARKETS
+        .iter()
+        .any(|m| market.eq_ignore_ascii_case(m))
+}
+
+/// A piac fair (devigolt) valószínűsége; hiányában a nyers `1/odds` a
+/// visszaesés. Ugyanaz a szabály, mint a `Candidate::edge`-ben.
+pub fn fair_probability(candidate: &Candidate) -> f64 {
+    if (0.0..=1.0).contains(&candidate.fair_probability) && candidate.fair_probability > 0.0 {
+        candidate.fair_probability
+    } else if candidate.odds > 1.0 {
+        1.0 / candidate.odds
+    } else {
+        0.0
+    }
+}
+
 pub fn market_allowed(market: &str, calibrated_p: f64) -> bool {
     let m = market.to_ascii_lowercase();
     if is_btts(&m) {
@@ -336,22 +372,83 @@ pub fn kelly_stake(odds: f64, probability: f64, portfolio: f64) -> (f64, f64, f6
 /// A legjobb lábakból szelvényeket állít össze. Egy meccs csak egyszer
 /// szerepelhet egy szelvényben; a szelvények nem fedik át egymás lábait.
 /// A kombinált valószínűség a lábak szorzata (függetlenségi feltételezés).
+/// A napi döntés kiesési okai (2026-12-21). A `generate_day` ezt írja a
+/// `decision_notes`-ba, hogy a `no_bet` napnak is látható oka legyen — a
+/// számok mért darabszámok, nem becslések.
+#[derive(Debug, Clone, Copy, Default, PartialEq)]
+pub struct SelectionNotes {
+    /// Összes jelölt sor (meccs × piac × kimenetel).
+    pub candidates: usize,
+    /// Speciális piac (hosszabbítás/továbbjutás).
+    pub rejected_special: usize,
+    /// BTTS vagy más tiltott piac.
+    pub rejected_market: usize,
+    /// Nem core piac (kísérleti).
+    pub rejected_non_core: usize,
+    /// Edge a küszöb alatt.
+    pub rejected_edge: usize,
+    /// Odds az engedélyezett sávon kívül.
+    pub rejected_odds: usize,
+    /// Minden kapun átjutott láb.
+    pub eligible: usize,
+    /// A rövidített pool mérete (amiből a kombinációk épülnek).
+    pub pool: usize,
+    /// Érvényes kombinációk száma.
+    pub combos: usize,
+    /// A nap legjobb edge-e (ha van).
+    pub best_edge: Option<f64>,
+}
+
 pub fn select_slips(
     candidates: &[Candidate],
     date: chrono::NaiveDate,
     portfolio: f64,
     config: SelectionConfig,
 ) -> Vec<PickSlip> {
+    select_slips_detailed(candidates, date, portfolio, config).0
+}
+
+/// Ugyanaz, mint a `select_slips`, de visszaadja a kiesési okokat is.
+pub fn select_slips_detailed(
+    candidates: &[Candidate],
+    date: chrono::NaiveDate,
+    portfolio: f64,
+    config: SelectionConfig,
+) -> (Vec<PickSlip>, SelectionNotes) {
+    let mut notes = SelectionNotes {
+        candidates: candidates.len(),
+        ..SelectionNotes::default()
+    };
     let mut by_match: std::collections::HashMap<uuid::Uuid, Candidate> =
         std::collections::HashMap::new();
     for c in candidates {
-        if is_special_market(&c.market)
-            || !market_allowed(&c.market, c.calibrated_probability())
-            || c.edge() < MIN_EDGE
-            || !(MIN_ODDS..=MAX_ODDS).contains(&c.odds)
-        {
+        if is_special_market(&c.market) {
+            notes.rejected_special += 1;
             continue;
         }
+        if !market_allowed(&c.market, c.calibrated_probability()) {
+            notes.rejected_market += 1;
+            continue;
+        }
+        if !is_core_market(&c.market) {
+            notes.rejected_non_core += 1;
+            continue;
+        }
+        // Az odds-sáv előbb: ha az ár nem választható, az edge ok már nem
+        // értelmezhető a felhasználónak.
+        if !(MIN_ODDS..=MAX_ODDS).contains(&c.odds) {
+            notes.rejected_odds += 1;
+            continue;
+        }
+        if c.edge() < MIN_EDGE {
+            notes.rejected_edge += 1;
+            continue;
+        }
+        notes.eligible += 1;
+        notes.best_edge = Some(match notes.best_edge {
+            Some(best) if best >= c.edge() => best,
+            _ => c.edge(),
+        });
         let keep = by_match
             .get(&c.match_id)
             .is_none_or(|best| c.edge() > best.edge());
@@ -381,8 +478,11 @@ pub fn select_slips(
         }
     }
     pool = shortlist;
+    notes.pool = pool.len();
     if pool.len() < 2 {
-        return Vec::new();
+        let mut out = theme_slips(candidates, date, portfolio, config, 0.0);
+        out.truncate(config.max_slips.max(1));
+        return (out, notes);
     }
 
     let mut combos: Vec<(f64, f64, Vec<&Candidate>)> = Vec::new();
@@ -397,7 +497,7 @@ pub fn select_slips(
             let prob = legs
                 .iter()
                 .fold(1.0, |acc, c| acc * c.calibrated_probability());
-            let edge = prob - 1.0 / odds;
+            let edge = prob - fair_product(&legs);
             two_leg_edges.push(edge);
             if (MIN_COMBINED_ODDS..=MAX_COMBINED_ODDS).contains(&odds) && edge >= MIN_EDGE * 0.5 {
                 combos.push((edge, odds, legs));
@@ -423,7 +523,7 @@ pub fn select_slips(
             let prob = legs
                 .iter()
                 .fold(1.0, |acc, c| acc * c.calibrated_probability());
-            let edge = prob - 1.0 / odds;
+            let edge = prob - fair_product(&legs);
             if (MIN_COMBINED_ODDS..=MAX_COMBINED_ODDS).contains(&odds)
                 && edge >= MIN_EDGE * 0.5
                 && multi_leg_allowed(edge, best_two_leg_edge, size)
@@ -435,11 +535,20 @@ pub fn select_slips(
             }
         }
     }
+    notes.combos = combos.len();
     let base = build_slips(combos, date, portfolio, config);
     let spent: f64 = base.iter().map(|s| s.stake).sum();
     let mut all = base;
     all.extend(theme_slips(candidates, date, portfolio, config, spent));
-    all
+    (all, notes)
+}
+
+/// A lábak fair (devigolt) valószínűségének szorzata. A kombináció fair
+/// mércéje ugyanaz a szabály, mint az egylábas edge-nél (2026-12-15).
+fn fair_product(legs: &[&Candidate]) -> f64 {
+    legs.iter()
+        .map(|c| fair_probability(c))
+        .fold(1.0, |acc, p| acc * p)
 }
 
 fn next_combination(idx: &mut [usize], n: usize) -> bool {
@@ -600,6 +709,36 @@ pub fn settle_leg(
             "away" => (h as f64) + line < (a as f64),
             _ => return (false, format!("unknown_outcome: {outcome}")),
         },
+        // 2026-12-21: a modell által számolt, kísérleti piacok elszámolása.
+        "dc" => match outcome {
+            "home_draw" => h >= a,
+            "draw_away" => h <= a,
+            "home_away" => h != a,
+            _ => return (false, format!("unknown_outcome: {outcome}")),
+        },
+        "dnb" => match outcome {
+            "home" => h > a,
+            "away" => h < a,
+            _ => return (false, format!("unknown_outcome: {outcome}")),
+        },
+        "home_clean_sheet" => match outcome {
+            "yes" => a == 0,
+            "no" => a > 0,
+            _ => return (false, format!("unknown_outcome: {outcome}")),
+        },
+        "away_clean_sheet" => match outcome {
+            "yes" => h == 0,
+            "no" => h > 0,
+            _ => return (false, format!("unknown_outcome: {outcome}")),
+        },
+        "odd_even" => {
+            let odd = (h + a) % 2 != 0;
+            match outcome {
+                "odd" => odd,
+                "even" => !odd,
+                _ => return (false, format!("unknown_outcome: {outcome}")),
+            }
+        }
         // Speciális piacok: a hosszabbítás utáni állás (`et`) számít.
         "et_1x2" | "extra_time_1x2" => match outcome {
             "home" => h > a,
@@ -685,7 +824,10 @@ pub fn combined_candidates(candidates: &[Candidate]) -> Vec<Candidate> {
         let p = c
             .calibrated_probability()
             .min(other.calibrated_probability());
-        if !(MIN_ODDS..=MAX_ODDS).contains(&odds) || p - 1.0 / odds < MIN_EDGE {
+        // A kombinált piac fair mércéje is devigolt: a két láb fair
+        // valószínűségének szorzata (2026-12-21, ugyanaz a szabály).
+        let fair = fair_probability(c) * fair_probability(other);
+        if !(MIN_ODDS..=MAX_ODDS).contains(&odds) || p - fair < MIN_EDGE {
             continue;
         }
         let mut combined = c.clone();
@@ -693,6 +835,7 @@ pub fn combined_candidates(candidates: &[Candidate]) -> Vec<Candidate> {
         combined.outcome = new_outcome.into();
         combined.odds = odds;
         combined.probability = p;
+        combined.fair_probability = fair;
         combined.model_version = format!("min-bound({}+{})", c.market, other.market);
         combined.source_url = format!("{} | {}", c.source_url, other.source_url);
         out.push(combined);
@@ -747,9 +890,30 @@ pub fn theme_slips(
         match theme {
             "home_over" => "home_over = hazai győzelem ÉS 2,5 gól felett, ugyanazon a meccsen (kombinált piac; p = a két modellvalószínűség kisebbike)".into(),
             "draw" => "draw = 1X2 döntetlen (egypiaci kísérlet)".into(),
+            other if other.starts_with("piac:") => format!(
+                "kísérleti piac: {} — a modell ezen a piacon a piac alatt van, ezért fél Kelly-vel, külön mérve",
+                other.trim_start_matches("piac:")
+            ),
             other => format!("{other} téma kísérlete"),
         }
     };
+
+    // Kísérleti egypiaci szelvények (2026-12-21): a modell 9 piacot számol,
+    // de a modell a piac alatt van — ezért ezek csak `experiment` módban,
+    // fél Kelly-vel, külön mérve kerülhetnek a naplóba.
+    let mut extra: Vec<&Candidate> = candidates
+        .iter()
+        .filter(|c| {
+            is_experimental_market(&c.market)
+                && c.edge() >= MIN_EDGE
+                && (MIN_ODDS..=MAX_ODDS).contains(&c.odds)
+        })
+        .collect();
+    extra.sort_by(|a, b| b.edge().total_cmp(&a.edge()));
+    extra.dedup_by_key(|c| c.match_id);
+    for c in extra.into_iter().take(2) {
+        themed.push((format!("piac:{}", c.market), c));
+    }
 
     for (theme, c) in themed {
         if out.len() >= 2 || current_spent >= cap {
@@ -790,7 +954,14 @@ pub fn theme_slips(
             rule_version: RULE_VERSION.into(),
             kind: "experiment".into(),
             experiment_reason: theme_explanation(&theme),
-            theme,
+            // A `theme` oszlop CHECK-je csak a régi értékeket engedi
+            // (mixed/draw/btts_over/home_over), ezért a kísérleti piac
+            // `mixed` marad, a piacot az `experiment_reason` mondja meg.
+            theme: if theme.starts_with("piac:") {
+                "mixed".into()
+            } else {
+                theme
+            },
         });
     }
     out
@@ -1132,6 +1303,67 @@ mod tests {
         let ok = apply_measurement_safety_gate(base, 0.19, 0.21);
         assert_eq!(ok.max_slips, base.max_slips);
         assert!((ok.stake_multiplier - base.stake_multiplier).abs() < 1e-9);
+    }
+
+    #[test]
+    fn detailed_selection_reports_why_candidates_were_rejected() {
+        // Egy nap, amikor nincs fogadás: a kiesési okok darabszámban.
+        let cs = vec![
+            cand(1, "1x2", "home", 2.00, 0.50),
+            cand(2, "ou", "over", 1.20, 0.80),
+            cand(3, "btts", "yes", 1.90, 0.55),
+            cand(4, "dc", "home_draw", 1.50, 0.70),
+        ];
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        let (slips, notes) = select_slips_detailed(&cs, date, 5_000.0, SelectionConfig::default());
+        assert!(slips.is_empty(), "slips={slips:?}");
+        assert_eq!(notes.candidates, 4);
+        // A 1.20-as OU az odds-sávon kívül; az 1x2 home (p=0.5, fair=0.5)
+        // edge-e a küszöb alatt; a dc nem core; a BTTS tiltott piac.
+        assert_eq!(notes.rejected_odds, 1, "notes={notes:?}");
+        assert_eq!(notes.rejected_edge, 1, "notes={notes:?}");
+        assert_eq!(notes.rejected_non_core, 1, "notes={notes:?}");
+    }
+
+    #[test]
+    fn experimental_markets_are_only_bet_in_experiment_mode() {
+        let cs = vec![cand(30, "dc", "home_draw", 2.50, 0.80)];
+        let date = chrono::NaiveDate::from_ymd_opt(2026, 12, 21).unwrap();
+        // Alap mód: nincs kísérleti szelvény, a piac kimarad.
+        let (base, notes) = select_slips_detailed(&cs, date, 5_000.0, SelectionConfig::default());
+        assert!(base.is_empty(), "base={base:?}");
+        assert_eq!(notes.rejected_non_core, 1);
+        // Kísérleti mód: egy szelvény, experiment jelöléssel, mixed témával.
+        let (exp, _) = select_slips_detailed(&cs, date, 6_000.0, config_for(6_000.0, 500.0, 0.0));
+        assert_eq!(exp.len(), 1, "exp={exp:?}");
+        assert_eq!(exp[0].kind, "experiment");
+        assert_eq!(exp[0].theme, "mixed");
+        assert!(
+            exp[0].experiment_reason.contains("dc"),
+            "reason={}",
+            exp[0].experiment_reason
+        );
+    }
+
+    #[test]
+    fn experimental_markets_settle_from_the_90_minute_result() {
+        let r = MatchResultView {
+            home_ft: Some(2),
+            away_ft: Some(1),
+            home_et: None,
+            away_et: None,
+            status: None,
+        };
+        assert!(settle_leg("dc", "home_draw", 0.0, r).0);
+        assert!(settle_leg("dc", "home_away", 0.0, r).0);
+        assert!(!settle_leg("dc", "draw_away", 0.0, r).0);
+        assert!(settle_leg("dnb", "home", 0.0, r).0);
+        assert!(!settle_leg("dnb", "away", 0.0, r).0);
+        assert!(settle_leg("home_clean_sheet", "no", 0.0, r).0);
+        assert!(!settle_leg("home_clean_sheet", "yes", 0.0, r).0);
+        assert!(settle_leg("away_clean_sheet", "no", 0.0, r).0);
+        assert!(settle_leg("odd_even", "odd", 0.0, r).0);
+        assert!(!settle_leg("odd_even", "even", 0.0, r).0);
     }
 
     #[test]
