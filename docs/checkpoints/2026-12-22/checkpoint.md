@@ -294,6 +294,63 @@ szándékolt viselkedés.
   2 F2 + 2 S37e auto-dedupe), `ops.entity_merge_archive` 57 sor;
   `core.match` 1 234 766; 68 tábla, 54 migráció.
 
+### Same-day review és javítás (2026-12-22)
+
+- A 2026-12-22-i globális `dedupe same-day` lista **55** csoportjából 42
+  bizonyult false positive-nak (különböző csapatok azonos napon, név-variáns
+  nélkül); **13** valódi gyanús pár maradt (26 meccs). Mind a 13 pár
+  emberi/source-ellenőrzéssel lezárva; a globális lista **42** csoportra
+  csökkent (`/tmp/same-day-after.txt`), a 13 javított csapatra 0 találat.
+- Belga 3 pár (2011-08-20, 2011-08-27, 2013-08-24): a `Cup` alá tévedt
+  footballdata-sorok a valódi `Belgian Pro League` 2011/12 ill. 2013/14
+  meccsek (a 2026-12-15-i S331 bleed-move miatt kerültek a Cup alá);
+  `dedupe pair` a footballdata-survivorra, majd a
+  `2026-12-22-belgian-bleed-revert.sql` visszahelyezte mindhármat
+  (`ops.audit_event` 3 `match_competition_reassign`, policy
+  `belgian-bleed-revert-2026-12-22`).
+- Mervue United: `identity merge-team --via-alias --apply`
+  (`Mervue` → `Mervue United`, 2 meccs), 2 `dedupe pair` (a `First Division`
+  2013-10-18 és 2013-10-25 sor a helyes; a Premier Division sor a rossz
+  versenybesorolású duplikátum, a 2013-10-25-i 3:2-t az extratime.com
+  igazolta), majd `kickoff-select` a duplikátum megfigyeléséből 18:45Z exact.
+- Tokushima Vortis: `identity merge-team --via-alias --apply`
+  (`Tokushima` → `Tokushima Vortis`, 75 meccs); a 2019-12-01 és 2019-12-08
+  J2 promotion playoff meccsek a `J2 League` alatt maradtak (a `Japanese J1
+  League` sorok tévesek), 2 `dedupe pair` + `kickoff-select` 04:05Z exact.
+  A merge első próbáját a 2016-08-27-i Emperor Cup
+  `Tokushima Vortis–Tokushima` önmaga elleni sor `match_check` hibája
+  blokkolta; a valós ellenfél az akkori FC Tokushima Celeste (2018-tól FC
+  Tokushima), ezért a `2026-12-22-tokushima-celeste-relink.sql` auditáltan
+  átkötötte a vendég oldalt a meglévő `FC Tokushima` entitásra
+  (`ops.audit_event` 1 `match_team_relink`, policy
+  `tokushima-celeste-relink-2026-12-22`), utána sikeres lett a merge.
+- 2026-os 6 pár: `identity merge-team --via-alias --apply`
+  (`Beerschot` → `Beerschot VAC`, `FK Neftchi` → `Neftçi`,
+  `Tomislav Donji Andrijevci` → `Tomislav`, `Chindia Târgoviște` →
+  `Chindia Targoviste`, `Concordia Chiajna` → `Concordia`,
+  `Brito FC` → `Brito`), utána 6 `dedupe pair` (a research exact sorok
+  maradtak). A Neftçi merge után egy további azonos-pillanatú duplikátum
+  (`Şamaxı–Neftçi 2:3`, 2026-11-01 11:00Z, research exact ← v1 exact) is
+  előkerült: 1 `dedupe pair`.
+- Összesített hatás: 8 entitás-merge, 14 `dedupe pair` (13 same-day + 1
+  Neftçi 11-01); `core.match` **1 234 766 → 1 234 752** (-14), aktív entitás
+  **155 067 → 155 059** (-8), `ops.dedupe_archive` **48 974 → 48 988**
+  (+14), `ops.entity_merge_archive` **2 581 → 2 589** (+8).
+- Ellenőrzés: a 13 érintett napra `dedupe same-day` → „nincs … jelölt”;
+  `reverify` a 13 napra **6308 meccs, 0 hiba**; `footballctl integrity` a 4
+  érintett ablakra exit 0, 0/0/0 hard-fail (a 2026-08-01…12-22 ablakban 38
+  preexisting stale scheduled, 2536 withheld); `dedupe fixtures --from
+  2026-08-01 --to 2026-12-31` dry-run: 0 biztonságos pár, 2 meglévő
+  kockázatos (`MAFCO–Mighty Wanderers` 12-19/20, `AmaZulu FC–Kruger United`
+  12-19/20), 0 merge; SQL hard-fail 0/0/0. A 14 archivált áldozat azonosító
+  mindegyike eltűnt a `core.match`-ből.
+- Nyitott, külön döntési pont: a belga footballdata/v1 csapat-szétválás
+  szélesebb köre (pl. `Lokeren`/`Lokeren Oost-Vlaanderen` 62 pár,
+  `Germinal`/`Beerschot VAC` 129 pár, Standard, Lommel, Aalst, Beveren,
+  Molenbeek stb.), a 6 entitás-merge után előkerült eltérő ellenfél-entitású
+  átfedések (Beerschot, Chindia, Concordia, Neftchi), valamint a nyitott
+  aliasok (`Brito` → `Farense` pending stb.).
+
 ## Visszaállítás
 
 - F1 adatjavítások: két összevonás archiválva az `ops.entity_merge_archive`-ban
@@ -324,24 +381,38 @@ szándékolt viselkedés.
 - Kód visszaállítás: `git revert` a linker-javító commitra (`c9182d1`) + az
   F2–F5/slow statement kód-commitra; az előző binárisok visszamásolása a
   `*.bak-20261222-1005` (és `*.bak-20261222-0919`) backupból; a migráció
-  visszavonása a fenti `DROP INDEX`-szel. Megjegyzés: a `footballctl` a
-  10:05-ös telepítéskor már tartalmazta a linker-fixet, de a `dedupe.rs`
-  forebet `COALESCE` javítás a telepített binárisba nem került bele (forrásból
-  kell buildelni a következő telepítésnél).
+  visszavonása a fenti `DROP INDEX`-szel. Megjegyzés: a `dedupe.rs` forebet
+  `COALESCE` javítás a telepített binárisokban igazolhatóan benne van
+  (`SET forebet = COALESCE(fact.match_insight.forebet, EXCLUDED.forebet)`
+  string 1-1 találat; `footballctl` sha256 `6ead9438…`, 10:05-ös build);
+  a `footballd` a párhuzamos measure munkával (commit `76686b6`) 10:44-kor
+  újra lett építve (`0873ddf0…`), ebben is benne van ugyanez a string.
 - A napi teszt-sorok: a hibás `time_window`-ú job (`39235f56-…`) törölve; a
   catchup-utasítások (`d14d3ae1-…`, `b93dcd24-…`) `done` állapotban
   maradnak (a `time_window` csak a unique kulcs, a cél-napot az entity_key
   adja). `ops.job` failed = 0.
+- Same-day 2026-12-22: a 14 `dedupe pair` payload az `ops.dedupe_archive`-ban,
+  a 8 entitás-merge az `ops.entity_merge_archive`-ban van; a 3 belga
+  verseny-visszaállítás a
+  `scripts/archive/2026-12/rollback-2026-12-22-belgian-bleed-revert.sql`, a
+  2016-os Emperor Cup ellenfél-relink a
+  `rollback-2026-12-22-tokushima-celeste-relink.sql` szkripttel vonható
+  vissza (mindkettő az `ops.audit_event` policy + old_row soraira támaszkodik).
 
 ## Következő döntési pont
 
 1. A fenti 5 nyitott pont (F2–F5 + slow statement) lezárva; a globális
-   `integrity`/`ops/status` **OK** (0 hard-fail). A commit/push külön
-   jóváhagyás kérdése (a WIP fájlok érintetlenek).
-2. Nem blokkoló, emberi review-t érdemlő jelzések: 55 `same-day` csoport
-   (mind 2026-10-ig, 0 db 2026-12-ben), `Asteras Tripolis B` vs
-   `Asteras Tripolis`, `Frosinone U19/U20`, `Ponte da Barca – Chaves II`,
-   `MAFCO` 12-19/20; a 68 lejárt scheduled és 2535 withheld gate adathiány.
-3. A `dedupe.rs` forebet `COALESCE` javítás miatt a következő
-   `footballd`/`footballctl` telepítés szükséges (a mostani binárisban még
-   nincs benne); a WIP fájlok nem kerültek commitba.
+   `integrity`/`ops/status` **OK** (0 hard-fail); a `41ec983` push kész
+   (`origin/feat/forebet-research-integracio`), a WIP fájlok érintetlenek.
+2. A same-day review 13 valódi párja lezárva (55 → 42 false positive csoport,
+   0 hard-fail, 6308 újraellenőrzött meccs 0 hibával). Nyitott, külön
+   döntési pont a belga footballdata/v1 csapat-szétválás szélesebb köre
+   (`Lokeren`/`Lokeren Oost-Vlaanderen`, `Germinal`/`Beerschot VAC` stb.) és
+   a 6 entitás-merge után előkerült eltérő ellenfél-entitású átfedések.
+3. Nem blokkoló, emberi review-t érdemlő jelzések: a maradék 42 `same-day`
+   false positive csoport, `Asteras Tripolis B` vs `Asteras Tripolis`,
+   `Frosinone U19/U20`, `Ponte da Barca – Chaves II`, `MAFCO` 12-19/20,
+   `AmaZulu FC–Kruger United` 12-19/20; a 68 lejárt scheduled és 2536
+   withheld gate adathiány. A `dedupe.rs` forebet `COALESCE` javítás a
+   telepített binárisokban benne van (a 10:44-es `footballd` a measure
+   committal újraépült); a WIP fájlok nem kerültek commitba.
