@@ -790,6 +790,10 @@ fn parse_price(text: &str) -> Option<f64> {
 // nem vész el: `other` alatt az eredeti névvel tároljuk. A "Kétesély" kifejezése
 // NEM 1X2 (dupla esély), ezért külön market — az 1X2-t nem szabad
 // felülírni vele.
+//
+// 2026-12-21 (E3): a teljes meccs kétesélye a mérés kanonikus `dc` piaca lett
+// (kimenetek: `home_draw`/`home_away`/`draw_away`), hogy a piaci Brier és a bot
+// ugyanazt a nevet lássa. A félidős kétesély marad `ht_double_chance`.
 // ---------------------------------------------------------------------------
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -813,7 +817,7 @@ impl MarketKind {
     pub fn as_str(self) -> &'static str {
         match self {
             Self::OneXTwo => "1x2",
-            Self::DoubleChance => "double_chance",
+            Self::DoubleChance => "dc",
             Self::DrawNoBet => "dnb",
             Self::Btts => "btts",
             Self::OverUnder => "ou",
@@ -925,7 +929,14 @@ fn market_outcome(kind: MarketKind, code: &str, name: &str) -> String {
         },
         // A dupla esély H/D/V kódjai nem hazai/döntetlen/vendég, hanem
         // „hazai vagy döntetlen", „hazai vagy vendég", „döntetlen vagy vendég".
-        MarketKind::DoubleChance | MarketKind::HalfTimeDoubleChance => match code {
+        // A teljes meccs kétesélye a mérés kanonikus `dc` neveit adja (2026-12-21).
+        MarketKind::DoubleChance => match code {
+            "H" => "home_draw".to_owned(),
+            "D" => "home_away".to_owned(),
+            "V" => "draw_away".to_owned(),
+            _ => slug(code),
+        },
+        MarketKind::HalfTimeDoubleChance => match code {
             "H" => "1x".to_owned(),
             "D" => "12".to_owned(),
             "V" => "2x".to_owned(),
@@ -1150,7 +1161,7 @@ impl SourceAdapter for TipplapAdapter {
                             | "btts"
                             | "ou"
                             | "dnb"
-                            | "double_chance"
+                            | "dc"
                             | "home_clean_sheet"
                             | "away_clean_sheet"
                     );
@@ -1771,8 +1782,8 @@ mod market_tests {
         let quotes = parse_markets(&markets_fixture()).expect("a fixture érvényes");
         assert_eq!(quotes.len(), 6, "a duplikált outcome-id kimarad");
 
-        let double = quotes.iter().find(|q| q.market == "double_chance").unwrap();
-        assert_eq!(double.outcome, "1x");
+        let double = quotes.iter().find(|q| q.market == "dc").unwrap();
+        assert_eq!(double.outcome, "home_draw");
         assert_eq!(double.price, 1.32);
 
         let btts_yes = quotes
@@ -1801,6 +1812,32 @@ mod market_tests {
         assert_eq!(unknown.outcome, "ismeretlenkimenetel");
         assert_eq!(unknown.raw_name, "Teljesen új piac");
         assert_eq!(unknown.price, 3.10);
+    }
+
+    #[test]
+    fn double_chance_is_the_canonical_dc_market() {
+        assert_eq!(MarketKind::DoubleChance.as_str(), "dc");
+        assert_eq!(
+            market_outcome(MarketKind::DoubleChance, "H", "Kétesély"),
+            "home_draw"
+        );
+        assert_eq!(
+            market_outcome(MarketKind::DoubleChance, "D", "Kétesély"),
+            "home_away"
+        );
+        assert_eq!(
+            market_outcome(MarketKind::DoubleChance, "V", "Kétesély"),
+            "draw_away"
+        );
+        // A félidős kétesély marad a forrás kódjainál.
+        assert_eq!(
+            MarketKind::HalfTimeDoubleChance.as_str(),
+            "ht_double_chance"
+        );
+        assert_eq!(
+            market_outcome(MarketKind::HalfTimeDoubleChance, "H", "Félidő Kétesély"),
+            "1x"
+        );
     }
 
     #[test]

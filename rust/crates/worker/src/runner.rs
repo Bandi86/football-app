@@ -95,6 +95,12 @@ async fn run_cycle_unlocked(
     let policies = repo::list_enabled_policies(pool).await?;
     let generated = scheduler::generate_jobs(pool, &policies, now).await?;
     let outcome = tick::tick(pool, store, fetchers, adapters, worker_id, now).await?;
+    // Napi predikció-mérés a tick után, a ciklus-lock alatt (M3). A hiba nem
+    // állítja meg a ciklust: a következő tick újrapróbálja.
+    // A sikeres futást a measurement modul naplózza (`napi predikció-mérés kész`).
+    if let Err(err) = crate::measurement::maybe_run(pool, now).await {
+        tracing::warn!(error = %err, "worker: napi mérés hiba, a ciklus folytatódik");
+    }
     Ok(CycleOutcome {
         generated,
         processed: outcome.processed,

@@ -404,6 +404,223 @@ Terv: `docs/superpowers/plans/2026-12-21-meres-kiterjesztese-9-piacra.md`.
 - [x] A dokumentum a futó kódot írja le: a kapcsolók a `main.rs`-ből, a
   kimenet szövegei („nincs piaci minta”, „kiszűrve”) a `prediction_measure.rs`-ből.
 
+### 7.10 — M1: football-measure crate (kész)
+
+- [x] Új crate `rust/crates/measure` (`football-measure`): a mérés logikája
+  a CLI-binből ide került. Nincs `println!`; `run()` a `MeasureOutcome`
+  listát adja vissza. A CLI (`prediction_measure.rs`) csak nyomtat.
+- [x] Bizonyíték: a `prediction-measure --from 2026-12-18 --to 2026-12-21
+  --model-version dixon-coles-eb-v2-temp-opp-rho` teljes kimenete a
+  refaktor előtt és után bájtra azonos (`diff` üres), a 8 `(piac, hash)` pár
+  ugyanaz (1x2, away_clean_sheet, btts, dc, dnb, home_clean_sheet,
+  odd_even, ou).
+- [x] `cargo test -p football-measure` → 3 passed; `cargo fmt --all --
+  --check` → 0; `cargo clippy --workspace --all-targets -- -D warnings` → 0.
+- [ ] M2–M6: jelentés + tracing, worker-hívás, naplózás, ellenőrzés,
+  launchd-döntés.
+
+### 7.11 — M2: tracing a football-measure-ben (kész)
+
+- [x] A crate naplóz: `info` a futás indulásakor és végén (piacok száma,
+  `elapsed_ms`, ablak, verzió, `apply`), `debug` piaconként (minta,
+  kiszűrve, Brier, bázis, piaci Brier, log-loss, top-1), `debug` a minta
+  nélküli piacra. A `tracing` függőség hozzáadva a crate-hez.
+- [x] Bizonyíték: `RUST_LOG=info` → 2 sor (`indul`, `kész … markets=8
+  elapsed_ms=4029`); `RUST_LOG=debug` → 8 `piaconként kész` sor.
+- [x] `RUST_LOG` nélkül a CLI stdout bájtra azonos a refaktor előtti
+  kimenettel (`diff` üres), a 8 `(piac, hash)` pár ugyanaz.
+- [x] `cargo test -p football-measure` → 3 passed; fmt → 0;
+  clippy `--workspace --all-targets -- -D warnings` → 0.
+- [ ] Megfigyelt korlát: a footballctl globális naplója stdoutra megy,
+  ezért `RUST_LOG` beállítása mellett a napló a kimeneti adatok közé
+  keveredik. Ez a szelet nem változtatta meg a CLI globális naplózását.
+
+### 7.12 — M3: napi mérés a worker ciklusában (kész)
+
+- [x] `rust/crates/worker/src/measurement.rs`: `MeasureConfig` (`MEASURE_*`),
+  tiszta `plan()` őr (helyi 08:30, 20 órás újrafutás-védelem, gördülő 30
+  nap), `latest_model_version()`, `maybe_run()` (`apply=true`).
+- [x] `runner.rs`: a tick után hívja; a hiba `warn`, a ciklus folytatódik.
+- [x] `Cargo.toml`: `football-measure` + `chrono-tz`.
+- [x] Teszt: `cargo test -p football-worker --test measurement_schedule` →
+  7 passed (téli/nyári helyi idő, 08:30 határ, 30 és 1 napos ablak,
+  20 órás őr, `disabled`, egyedi `MEASURE_AT`).
+- [x] A CLI kimenete bájtra azonos (`diff` üres), a 8 hash ugyanaz.
+- [x] Az őr SQL-je a dev DB-n fut: legfrissebb verzió
+  `dixon-coles-eb-v2-temp-opp-rho`; legutóbbi mérés 18:29 órával ezelőtt,
+  tehát azonnal `AlreadyRan`, kb. 1,5 óra múlva esedékes.
+- [x] `cargo fmt --all -- --check` → 0; `clippy` → 0; a daemon
+  `--features obscura` buildje → 0 (telepítés nélkül).
+- [ ] A `maybe_run` DB-ágát (tényleges írás) nem futtattam: az írás a dev DB-t
+  módosítaná. Ellenőrizve csak az őr két lekérdezése.
+- [ ] M4: hiba-throttle és a naplózás finomítása; M5: kapuk; M6: telepítés.
+
+### 7.13 — M4: hiba-throttle (kész)
+
+- [x] `FailureThrottle` a `measurement.rs`-ben: tiszta állapot, `allows()`,
+  `record_failure()`, `clear()`. Hiba után 60 percig nincs újabb próba
+  (`FAILURE_RETRY_MINUTES`); siker után a throttle törlődik. Folyamat-szintű
+  `Mutex`, méreg (poison) esetén nem blokkol.
+- [x] `maybe_run`: throttle-ellenőrzés a DB-munka előtt; hiba után
+  `failure_record`, siker után `failure_clear`. Új eredmény: `Throttled`.
+- [x] Teszt: `cargo test -p football-worker --test measurement_schedule` →
+  9 passed (új: `a_failure_throttles_the_retry`, `a_success_clears_the_throttle`).
+- [x] `cargo fmt --all -- --check` → 0; `cargo clippy --workspace
+  --all-targets -- -D warnings` → 0 (egy `needless_borrow` hiba javítva);
+  a daemon `--features obscura` buildje → 0.
+- [x] A CLI kimenet továbbra is bájtra azonos.
+- [ ] A throttle élő folyamatban (tick-hiba után) nem futott le; csak a
+  tiszta állapot tesztelt.
+- [ ] M5: kapuk és dokumentum-frissítés; M6: telepítés (külön döntés).
+
+### 7.14 — M5: kapuk és dokumentum (kész)
+
+- [x] `cargo test -p football-measure` → 3 passed.
+- [x] `cargo test -p football-worker -- --test-threads=1` → minden cél zöld
+  (15, 4, 9, 14, 16, 11, 8, 4, 15, 5, 5, 0 passed), `WORKER_EXIT=0`.
+  Megfigyelés: párhuzamos futásnál (alapértelmezett threads) az
+  `identity_e2e` DB-tesztjei megakadtak; `--test-threads=1` mellett 0,58 s.
+- [x] `cargo test -p football-api --test model_diagnostics --
+  --test-threads=1` → 4 passed.
+- [x] `cargo fmt --all -- --check` → 0; `cargo clippy --workspace
+  --all-targets -- -D warnings` → 0.
+- [x] `./scripts/db-reset.sh` → 53 migráció lefutott; `./scripts/db-check.sh`
+  → dev DB érintetlen (68 tábla, 7 szabály), teszt DB 0 üzleti és 0 worker sor.
+- [x] `docs/operations/predikcio-meres.md`: új „Automatikus napi futás”
+  szakasz (idő, ablak, verzió, dupla futás elleni őr, hiba-throttle, napló)
+  és a `MEASURE_*` táblázat; a „kézi parancs” korlát helyett az új
+  viselkedés. A szöveget visszaolvastam.
+- [x] M6 (2026-12-22): build + `install-footballd-agent.sh`, a launchd-agent
+  újraindult (PID 15219, indulás 09:22:09 helyi idő). A telepített bináris
+  sha256-ja azonos a buildelttel
+  (`8aba6313f3a6a8cf127f1cab9abd8a5df28d7a2d62a3f9a8dfe82666d8d2d51c`).
+- [x] Élő API: `/v1/model/coverage?from=2026-12-21&to=2026-12-21` a 8 piac
+  mezőjét adja (`pred_dc`, `pred_dnb`, `pred_odd_even`, `pred_home_clean_sheet`,
+  `pred_away_clean_sheet`), tehát az új kód fut. A napló: `worker elindult`,
+  60 s-es tickek hibák nélkül.
+- [ ] Az első automatikus mérés még nem futott le: a 20 órás őr szerint a
+  legutóbbi mérés 13:30:53Z-kor volt, tehát 09:30:53Z (10:30:53 helyi) után
+  esedékes. Várható naplósor: `napi predikció-mérés kész`.
+- [x] 2026-12-22 10:31:52 helyi: az első automatikus mérés lefutott.
+  Napló: `napi predikció-mérés kész model_version=dixon-coles-eb-v2-temp-opp-rho
+  date_from=2026-11-23 date_to=2026-12-22 markets=8 empty=0 elapsed_ms=12612`.
+  8 új `analytics.measurement` sor (11-23 – 12-22). A további 60 s-es tickek
+  nem ismételték (a naplóban 1 mérési sor), tehát a napi őr működik. A
+  `/v1/model/markets` a 8 piacot az új ablakkal mutatja.
+- [x] Az agent 09:46-kor újratelepítve (PID 24460, sha
+  `87562d47…` = a friss builddel), így az őr javítása és az env-kezelés él.
+
+### 7.15 — Code review + footballctl napló stderr-re (kész)
+
+- [x] Friss szemű review a mai változásokon (measure crate, tracing, napi
+  őr, throttle). Nyitott megfigyelések a checkpoint végén; kódjavítás
+  egyikhez sem történt, mert a felhasználó csak a naplózást kérte.
+- [x] `footballctl` naplója stderr-re került (`main.rs`
+  `.with_writer(std::io::stderr)`).
+- [x] Bizonyíték: `RUST_LOG` nélkül a stdout bájtra azonos (stderr 0 bájt);
+  `RUST_LOG=info` mellett a stdout **továbbra is bájtra azonos**, a 2 naplósor
+  a stderr-re ment; a 8 hash ugyanaz.
+- [x] `cargo fmt --all -- --check` → 0; `clippy --workspace --all-targets
+  -- -D warnings` → 0; build default és `--features obscura` → 0.
+
+### 7.16 — Őr javítása üres futásra + env-kezelés (kész)
+
+- [x] Üres futás: ha minden piac minta nélküli (vagy 0 jelentés készül), a
+  mérés lefutottnak számít. `MeasureOutcome::Ran` új `empty` mezőt kapott;
+  a memóriabeli `EMPTY_RUN_AT` időbélyeget a tiszta `latest_run(db, memória)`
+  választja a DB-beli mellé (a későbbi nyer). A napló ilyenkor
+  `napi predikció-mérés lefutott, nincs mérhető minta`.
+- [x] `MeasureConfig::from_lookup(lookup)` tiszta parsolás (nincs `std::env`),
+  a második érték a magyar figyelmeztetések listája. `from_env()` ezt hívja,
+  és a figyelmeztetést folyamatonként egyszer naplózza (`WARNED`).
+- [x] `MEASURE_ENABLED` kis- és nagybetűtől független (`FALSE`, `Off`, `No`
+  is kikapcsol).
+- [x] Teszt: `cargo test -p football-worker --test measurement_schedule` →
+  14 passed (új: `an_empty_run_counts_as_ran`, `config_defaults_without_env`,
+  `enabled_is_case_insensitive`, `invalid_time_and_window_fall_back_with_one_warning`,
+  `valid_values_are_used`).
+- [x] `cargo fmt --all -- --check` → 0; `clippy` → 0; daemon
+  `--features obscura` build → 0.
+- [ ] A telepített agent a 09:22-es binárist futtatja (sha eltér a friss
+  buildtől), ezért a javítások élesben csak újratelepítés után élnek.
+
+### 7.17 — Riasztás Brier-romlásra (kész)
+
+- [x] `football-measure::alerts(&MeasureReport)` → `Vec<MarketAlert>`:
+  `AlertReference::Baseline` ha `brier > brier_baseline`, `Market` ha
+  `brier > brier_market`. Szigorú összehasonlítás, `MIN_ALERT_SAMPLE = 100`
+  alatt nincs riasztás.
+- [x] A worker a napi mérés után piaconként `warn` sort ír, és a `kész` /
+  `nincs mérhető minta` info sor `alerts` mezőt kap.
+- [x] Teszt: `cargo test -p football-measure` → 5 passed (új:
+  `alerts_fire_when_worse_than_baseline_or_market`,
+  `alerts_need_a_margin_a_market_reference_and_a_sample`).
+- [x] `cargo fmt --all -- --check` → 0; `clippy` → 0.
+- [x] A mai 11-23 – 12-22 ablakra a szigorú szabály 6 riasztást adna:
+  1x2, btts, dc, dnb, home_clean_sheet, ou (mind a piaci Brierrel szemben);
+  bázisnál rosszabb egyik piac sem, `odd_even`-nél nincs piaci minta.
+- [x] 2026-12-22 10:39: agent újratelepítve (PID 40360, sha
+  `e7785f6c…` = a friss builddel), tehát a riasztó kód él.
+- [ ] A riasztás naplósora még nem látható: a mai mérés 10:31-kor lefutott,
+  a 20 órás őr 2026-12-23 06:31:52-ig tart, a `MEASURE_AT` 08:30 miatt a
+  következő napi mérés 2026-12-23 ~08:31 helyi időben várható. Várható
+  napló: 6 `WARN napi mérés riasztás` sor (1x2, btts, dc, dnb,
+  home_clean_sheet, ou) és `napi predikció-mérés kész … alerts=6`.
+
+### 7.18 — MEASURE_ALERT_MARGIN (kész)
+
+- [x] `football-measure::alerts(report, market_margin)`: a piaci Brierrel
+  szembeni riasztás csak akkor szól, ha `brier - brier_market > margin`.
+  `DEFAULT_ALERT_MARGIN = 0.02`. A bázis-összehasonlítás marad szigorú.
+  Negatív vagy nem véges ráhagyás 0-ként viselkedik.
+- [x] `MeasureConfig.alert_margin` a `MEASURE_ALERT_MARGIN` változóból
+  (0–1; hibás érték = alap + figyelmeztetés). A `warn` sor `margin` mezőt
+  is kap. A `MeasureConfig` `Eq` derive-ja kikerült (f64 mező miatt).
+- [x] Teszt: `cargo test -p football-measure` → 6 passed (új:
+  `market_alert_respects_the_margin`); `cargo test -p football-worker
+  --test measurement_schedule -- --test-threads=1` → 15 passed (új:
+  `alert_margin_parses_and_rejects_bad_values`).
+- [x] `cargo fmt --all -- --check` → 0; `clippy` → 0.
+- [x] A mai 11-23 – 12-22 ablakra 0.02 ráhagyás mellett 2 riasztás
+  maradna: dnb (0.0378), home_clean_sheet (0.0525); bázisnál rosszabb
+  egyik sem.
+- [x] 2026-12-22 10:44: agent újratelepítve (PID 41838, sha
+  `0873ddf0…` = a friss builddel): a ráhagyás és az 1-et elutasító
+  szigorítás élesben van.
+- [ ] A ráhagyás hatása a naplóban (2 riasztás a 6 helyett) a következő napi
+  mérés után, 2026-12-23 ~08:31-től látható.
+
+### 7.19 — MEASURE_ALERT_MARGIN tartomány egységesítése (kész)
+
+- [x] A validáció most `0 ≤ érték < 1` (`0.0..1.0`), tehát az `1` (és `1.0`)
+  érvénytelen: alapérték + figyelmeztetés. A doki táblázata és a riasztás
+  bekezdése ugyanezt írja.
+- [x] Teszt: `cargo test -p football-worker --test measurement_schedule
+  -- --test-threads=1` → 15 passed (a teszt most `1`, `1.0`, `1.5`,
+  `-0.1`, `abc`, `""` értékekre elutasítást és `0.99` elfogadást vár).
+- [x] `cargo fmt --all -- --check` → 0; `clippy` → 0.
+
+#### Review megfigyelések (prioritás szerint)
+
+1. **Közepes:** ha mind a 8 piac minta nélküli (`Empty`), a futás nem ír
+   sort, a napi őr `max(created_at)`-ja régi marad, ezért a mérés 60 s-enként
+   újrafut (~11 s / kör). Javaslat: a „lefutott” állapot memóriabeli
+   időbélyeggel is, ha 0 jelentés készült.
+2. **Kicsi:** `MEASURE_ENABLED` csak kisbetűs `false`/`0`/`no` értéket vesz
+   észre; `FALSE`/`Off` → engedélyezett.
+3. **Kicsi:** hibás `MEASURE_AT` / `MEASURE_WINDOW_DAYS` esetén a `warn`
+   minden körben (60 s) ismétlődik.
+4. **Kicsi:** két `MeasureOutcome` típus él (worker döntés vs measure
+   jelentés); a workeré `DailyMeasureOutcome` néven világosabb lenne.
+5. **Kicsi:** `latest_model_version` `ORDER BY as_of DESC` döntetlennél
+   nem determinisztikus (az API-ban is így van); `, model_version`
+   tiebreak segítene.
+6. **Info:** a kézi `prediction-measure --apply` is frissíti a
+   `created_at`-ot, ezért aznapi automatikus futást elnyomhatja.
+7. **Teszt-rés:** a `maybe_run` DB-ága és a `MeasureConfig::from_env`
+   (közvetlen `std::env`) teszt nélkül van; lookup-closure-ra bontással
+   tesztelhető lenne.
+
 ### Nem ellenőrzött (7.4)
 
 - `--apply` még nem futott, tehát az `analytics.measurement` tábla nem

@@ -13,4 +13,5 @@ pub mod calibration;
 pub mod fit;
 pub mod goals;
 pub mod margin;
+pub mod market;
 pub mod metrics;

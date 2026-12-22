@@ -154,8 +154,9 @@ pub async fn run(
         );
         if apply {
             // Kalibrálás után a kimeneteket PIACONKÉNT (és gólszám-vonalonként)
-            // renormáljuk: a metrics (Brier, log-loss) csak összeg=1
-            // valószínűség-vektort fogad el. Ismeretlen piac hőmérséklete 1.0.
+            // renormáljuk: kizáró piacokon összeg=1, a dc-nél összeg=2 (a
+            // kiválasztások nem kizáróak, 2026-12-21). A mérés és a bot is ezt
+            // a skálát használja. Ismeretlen piac hőmérséklete 1.0.
             if calibrate {
                 let mut groups: HashMap<(&'static str, u64), Vec<usize>> = HashMap::new();
                 for (i, q) in all.iter().enumerate() {
@@ -172,7 +173,10 @@ pub async fn run(
                             football_prediction::calibration::transform(market, all[i].probability)
                         })
                         .collect();
-                    football_prediction::calibration::renormalize(&mut values);
+                    football_prediction::calibration::renormalize_to(
+                        &mut values,
+                        football_prediction::calibration::expected_sum(market),
+                    );
                     for (&i, value) in indices.iter().zip(values) {
                         all[i].probability = value;
                     }

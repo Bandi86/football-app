@@ -61,9 +61,13 @@ pub struct ModelValueBet {
     pub market: String,
     pub outcome: String,
     pub model_probability: f64,
+    /// Margin nélküli (de-vig) piaci valószínűség — ehhez mérünk edge-et.
     pub market_probability: f64,
+    /// Nyers implied valószínűség (`1/odds`), csak összehasonlításhoz.
+    pub raw_implied: f64,
     pub edge: f64,
     pub odds: f64,
+    /// Forrás-link; üres, ha a meccshez nincs forrás-rekord.
     pub source_url: String,
 }
 
@@ -74,6 +78,13 @@ pub struct ModelCoverage {
     pub pred_1x2: i64,
     pub pred_ou: i64,
     pub pred_btts: i64,
+    /// 2026-12-21 (E4): a mért új piacok is megjelennek. Új mezők, hogy a
+    /// kliens eddigi válaszát ne törje; a régi mezők változatlanok.
+    pub pred_dc: i64,
+    pub pred_dnb: i64,
+    pub pred_odd_even: i64,
+    pub pred_home_clean_sheet: i64,
+    pub pred_away_clean_sheet: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -171,6 +182,8 @@ async fn top1_hits(pool: &PgPool, model_version: &str, market: &str) -> Result<i
               (pa>ph AND pa>pd AND r.home_ft<r.away_ft))"#
         }
         "ou" => {
+            // Csak a 2,5 vonal: a mérés is ezt a vonalat méri, különben a
+            // vonalak legjobb esélye keveredne (2026-12-21).
             r#"
             WITH p AS (
               SELECT p.match_id,
@@ -178,6 +191,7 @@ async fn top1_hits(pool: &PgPool, model_version: &str, market: &str) -> Result<i
                      max(p.probability) FILTER (WHERE p.outcome='under') pu
               FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
               WHERE p.model_version=$1 AND p.market='ou' AND p.quality='ok'
+                AND p.line=2.5
                 AND p.as_of <= m.kickoff_at GROUP BY p.match_id)
             SELECT count(*) FROM p JOIN core.match_result r ON r.match_id=p.match_id
             WHERE r.home_ft IS NOT NULL AND (
@@ -197,6 +211,81 @@ async fn top1_hits(pool: &PgPool, model_version: &str, market: &str) -> Result<i
             WHERE r.home_ft IS NOT NULL AND (
               (py>=pn AND r.home_ft>0 AND r.away_ft>0) OR
               (pn>py AND (r.home_ft=0 OR r.away_ft=0)))"#
+        }
+        // A kétesély kiválasztásai nem kizáróak: a találat a legvalószínűbb
+        // kiválasztás nyerése (ugyanaz, mint `market::top1_hit`).
+        "dc" => {
+            r#"
+            WITH p AS (
+              SELECT p.match_id,
+                     max(p.probability) FILTER (WHERE p.outcome='home_draw') p1,
+                     max(p.probability) FILTER (WHERE p.outcome='home_away') p2,
+                     max(p.probability) FILTER (WHERE p.outcome='draw_away') p3
+              FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
+              WHERE p.model_version=$1 AND p.market='dc' AND p.quality='ok'
+                AND p.as_of <= m.kickoff_at GROUP BY p.match_id)
+            SELECT count(*) FROM p JOIN core.match_result r ON r.match_id=p.match_id
+            WHERE r.home_ft IS NOT NULL AND p1 IS NOT NULL AND p2 IS NOT NULL
+              AND p3 IS NOT NULL AND (
+              (p1>=p2 AND p1>=p3 AND r.home_ft>=r.away_ft) OR
+              (p2>p1 AND p2>=p3 AND r.home_ft<>r.away_ft) OR
+              (p3>p1 AND p3>p2 AND r.home_ft<=r.away_ft))"#
+        }
+        "dnb" => {
+            r#"
+            WITH p AS (
+              SELECT p.match_id,
+                     max(p.probability) FILTER (WHERE p.outcome='home') ph,
+                     max(p.probability) FILTER (WHERE p.outcome='away') pa
+              FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
+              WHERE p.model_version=$1 AND p.market='dnb' AND p.quality='ok'
+                AND p.as_of <= m.kickoff_at GROUP BY p.match_id)
+            SELECT count(*) FROM p JOIN core.match_result r ON r.match_id=p.match_id
+            WHERE r.home_ft IS NOT NULL AND ph IS NOT NULL AND pa IS NOT NULL AND (
+              (ph>=pa AND r.home_ft>r.away_ft) OR
+              (pa>ph AND r.home_ft<r.away_ft))"#
+        }
+        "home_clean_sheet" => {
+            r#"
+            WITH p AS (
+              SELECT p.match_id,
+                     max(p.probability) FILTER (WHERE p.outcome='yes') py,
+                     max(p.probability) FILTER (WHERE p.outcome='no') pn
+              FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
+              WHERE p.model_version=$1 AND p.market='home_clean_sheet' AND p.quality='ok'
+                AND p.as_of <= m.kickoff_at GROUP BY p.match_id)
+            SELECT count(*) FROM p JOIN core.match_result r ON r.match_id=p.match_id
+            WHERE r.home_ft IS NOT NULL AND py IS NOT NULL AND pn IS NOT NULL AND (
+              (py>=pn AND r.away_ft=0) OR
+              (pn>py AND r.away_ft>0))"#
+        }
+        "away_clean_sheet" => {
+            r#"
+            WITH p AS (
+              SELECT p.match_id,
+                     max(p.probability) FILTER (WHERE p.outcome='yes') py,
+                     max(p.probability) FILTER (WHERE p.outcome='no') pn
+              FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
+              WHERE p.model_version=$1 AND p.market='away_clean_sheet' AND p.quality='ok'
+                AND p.as_of <= m.kickoff_at GROUP BY p.match_id)
+            SELECT count(*) FROM p JOIN core.match_result r ON r.match_id=p.match_id
+            WHERE r.home_ft IS NOT NULL AND py IS NOT NULL AND pn IS NOT NULL AND (
+              (py>=pn AND r.home_ft=0) OR
+              (pn>py AND r.home_ft>0))"#
+        }
+        "odd_even" => {
+            r#"
+            WITH p AS (
+              SELECT p.match_id,
+                     max(p.probability) FILTER (WHERE p.outcome='odd') podd,
+                     max(p.probability) FILTER (WHERE p.outcome='even') peven
+              FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
+              WHERE p.model_version=$1 AND p.market='odd_even' AND p.quality='ok'
+                AND p.as_of <= m.kickoff_at GROUP BY p.match_id)
+            SELECT count(*) FROM p JOIN core.match_result r ON r.match_id=p.match_id
+            WHERE r.home_ft IS NOT NULL AND podd IS NOT NULL AND peven IS NOT NULL AND (
+              (podd>=peven AND (r.home_ft+r.away_ft) % 2 <> 0) OR
+              (peven>podd AND (r.home_ft+r.away_ft) % 2 = 0))"#
         }
         _ => return Ok(0),
     };
@@ -321,6 +410,24 @@ pub async fn calibration(
         "btts" => {
             "CASE WHEN p.outcome='yes' AND r.home_ft>0 AND r.away_ft>0 THEN 1 WHEN p.outcome='no' AND (r.home_ft=0 OR r.away_ft=0) THEN 1 ELSE 0 END"
         }
+        // 2026-12-21 (E4): a dc, dnb, odd_even és a clean sheet piacok.
+        // A dc-nél egy meccsen két kiválasztás is igaz — ez itt helyes,
+        // mert a kalibráció kiválasztásonként számol.
+        "dc" => {
+            "CASE WHEN p.outcome='home_draw' AND r.home_ft>=r.away_ft THEN 1 WHEN p.outcome='home_away' AND r.home_ft<>r.away_ft THEN 1 WHEN p.outcome='draw_away' AND r.home_ft<=r.away_ft THEN 1 ELSE 0 END"
+        }
+        "dnb" => {
+            "CASE WHEN p.outcome='home' AND r.home_ft>r.away_ft THEN 1 WHEN p.outcome='away' AND r.home_ft<r.away_ft THEN 1 ELSE 0 END"
+        }
+        "home_clean_sheet" => {
+            "CASE WHEN p.outcome='yes' AND r.away_ft=0 THEN 1 WHEN p.outcome='no' AND r.away_ft>0 THEN 1 ELSE 0 END"
+        }
+        "away_clean_sheet" => {
+            "CASE WHEN p.outcome='yes' AND r.home_ft=0 THEN 1 WHEN p.outcome='no' AND r.home_ft>0 THEN 1 ELSE 0 END"
+        }
+        "odd_even" => {
+            "CASE WHEN p.outcome='odd' AND (r.home_ft+r.away_ft)%2<>0 THEN 1 WHEN p.outcome='even' AND (r.home_ft+r.away_ft)%2=0 THEN 1 ELSE 0 END"
+        }
         _ => return Err(AppError::bad_request("Ismeretlen piac")),
     };
     let sql = format!(
@@ -395,30 +502,71 @@ pub async fn value_bets(
         market: String,
         outcome: String,
         model_probability: f64,
+        fair_probability: Option<f64>,
+        raw_implied: f64,
         odds: f64,
-        source_code: String,
-        source_key: String,
+        source_code: Option<String>,
+        source_key: Option<String>,
     }
+    // A fair (de-vig) valószínűség a Kitti Bot szabályával azonos módon
+    // készül: csak a piac kanonikus kimeneteit összegezzük, és ha a csoport
+    // nem teljes (nincs meg minden kimenet), a fair érték NULL — ilyenkor a
+    // nyers implied-re esünk vissza. A Tippmix `btts` piaca például
+    // vegyes kimeneteket (01, 02, …) is tárol, ami torzítaná az összeget.
+    // A lista csak a még el nem kezdődött meccseket adja vissza.
     let rows = sqlx::query_as::<_, Row>(
-        r#"SELECT DISTINCT ON (p.match_id, p.market, p.outcome)
-                  m.id::text AS match_id, ht.name AS home, aw.name AS away,
-                  p.market, p.outcome, p.probability AS model_probability,
-                  q.price::double precision AS odds,
-                  s.code AS source_code, o.source_record_key AS source_key
-             FROM analytics.prediction p
-             JOIN core.match m ON m.id=p.match_id
-             JOIN core.team ht ON ht.id=m.home_team_id
-             JOIN core.team aw ON aw.id=m.away_team_id
-             JOIN fact.odds_quote q ON q.match_id=m.id AND q.market=p.market
-                  AND q.outcome=p.outcome AND q.line=p.line
-             JOIN identity.source_entity_ref r ON r.entity_id=m.id AND r.entity_kind='match'
-             JOIN stage.observation o ON o.source_record_key=r.source_entity_id
-                  AND o.entity_kind='match' AND o.aspect='match_odds'
-             JOIN ops.source s ON s.id=o.source_id
-            WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date=$1 AND p.model_version=$2 AND p.quality='ok'
-                  AND p.as_of <= m.kickoff_at AND q.price BETWEEN 1.30 AND 5.00
-                  AND p.probability - 1.0/q.price::double precision >= $3
-            ORDER BY p.match_id, p.market, p.outcome, p.as_of DESC, q.price DESC"#,
+        r#"WITH cand AS (
+               SELECT p.match_id, ht.name AS home, aw.name AS away,
+                      p.market, p.outcome, p.probability,
+                      q.price::double precision AS odds,
+                      q.line, q.source_id, q.bookmaker, q.phase,
+                      1.0/q.price::double precision AS raw_implied,
+                      o.source_record_key AS source_key, s.code AS source_code,
+                      (SELECT (1.0/q.price) / NULLIF(sum(1.0/qq.price), 0)
+                         FROM fact.odds_quote qq
+                        WHERE qq.match_id = q.match_id AND qq.market = q.market
+                          AND qq.line = q.line AND qq.source_id = q.source_id
+                          AND qq.bookmaker = q.bookmaker AND qq.phase = q.phase
+                          AND qq.outcome = ANY (CASE q.market
+                                WHEN '1x2' THEN ARRAY['home','draw','away']
+                                WHEN 'dc' THEN ARRAY['home_draw','home_away','draw_away']
+                                WHEN 'ou' THEN ARRAY['over','under']
+                                WHEN 'dnb' THEN ARRAY['home','away']
+                                WHEN 'odd_even' THEN ARRAY['odd','even']
+                                WHEN 'home_clean_sheet' THEN ARRAY['yes','no']
+                                WHEN 'away_clean_sheet' THEN ARRAY['yes','no']
+                                ELSE ARRAY[p.outcome] END)
+                        HAVING count(DISTINCT qq.outcome) >=
+                               CASE WHEN q.market IN ('1x2','dc') THEN 3 ELSE 2 END
+                      )::double precision AS fair_probability
+                 FROM analytics.prediction p
+                 JOIN core.match m ON m.id=p.match_id
+                 JOIN core.team ht ON ht.id=m.home_team_id
+                 JOIN core.team aw ON aw.id=m.away_team_id
+                 JOIN fact.odds_quote q ON q.match_id=m.id AND q.market=p.market
+                      AND q.outcome=p.outcome AND q.line=p.line
+                 LEFT JOIN identity.source_entity_ref r ON r.entity_id=m.id
+                      AND r.entity_kind='match'
+                 LEFT JOIN stage.observation o ON o.source_record_key=r.source_entity_id
+                      AND o.entity_kind='match' AND o.aspect='match_odds'
+                      AND o.source_id=q.source_id
+                 LEFT JOIN ops.source s ON s.id=o.source_id
+                WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date=$1
+                  AND m.kickoff_at > now()
+                  AND p.model_version=$2 AND p.quality='ok'
+                  AND p.as_of <= m.kickoff_at
+                  -- Ugyanaz a piac-készlet, mint a Kitti Bot jelöltjei.
+                  AND p.market IN ('1x2','ou','dc','dnb','odd_even',
+                                   'home_clean_sheet','away_clean_sheet')
+                  AND q.price BETWEEN 1.30 AND 5.00
+           )
+           SELECT DISTINCT ON (match_id, market, outcome)
+                  match_id::text, home, away, market, outcome,
+                  probability AS model_probability,
+                  fair_probability, raw_implied, odds, source_code, source_key
+             FROM cand
+            WHERE probability - coalesce(fair_probability, raw_implied) >= $3
+            ORDER BY match_id, market, outcome, odds DESC"#,
     )
     .bind(q.date)
     .bind(&model_version)
@@ -426,43 +574,48 @@ pub async fn value_bets(
     .fetch_all(&state.pool)
     .await
     .map_err(crate::routes::model_internal)?;
-    Ok(Json(
-        rows.into_iter()
-            .map(|r| {
-                let digits: String = r
-                    .source_key
-                    .chars()
-                    .skip_while(|c| !c.is_ascii_digit())
-                    .collect();
-                let url = match (r.source_code.as_str(), digits.is_empty()) {
-                    ("research" | "fotmob", false) => {
-                        format!("https://www.fotmob.com/match/{digits}")
-                    }
-                    ("espn", false) => {
-                        format!("https://www.espn.com/soccer/match/_/gameId/{digits}")
-                    }
-                    ("livescore", false) => {
-                        format!("https://www.livescore.com/en/football/match/{digits}")
-                    }
-                    ("tipplap", _) => format!("https://www.tipplap.hu/meccsek/{}", r.source_key),
-                    _ => format!("source://{}/{}", r.source_code, r.source_key),
-                };
-                let market_probability = 1.0 / r.odds;
-                ModelValueBet {
-                    match_id: r.match_id,
-                    home: r.home,
-                    away: r.away,
-                    market: r.market,
-                    outcome: r.outcome,
-                    edge: r.model_probability - market_probability,
-                    model_probability: r.model_probability,
-                    market_probability,
-                    odds: r.odds,
-                    source_url: url,
+    let mut out: Vec<ModelValueBet> = rows
+        .into_iter()
+        .map(|r| {
+            let key = r.source_key.unwrap_or_default();
+            let code = r.source_code.unwrap_or_default();
+            let digits: String = key.chars().skip_while(|c| !c.is_ascii_digit()).collect();
+            let url = match (code.as_str(), digits.is_empty()) {
+                ("research" | "fotmob", false) => {
+                    format!("https://www.fotmob.com/match/{digits}")
                 }
-            })
-            .collect(),
-    ))
+                ("espn", false) => {
+                    format!("https://www.espn.com/soccer/match/_/gameId/{digits}")
+                }
+                ("livescore", false) => {
+                    format!("https://www.livescore.com/en/football/match/{digits}")
+                }
+                ("tipplap", false) => format!("https://www.tipplap.hu/meccsek/{key}"),
+                _ => String::new(),
+            };
+            let fair = r.fair_probability.unwrap_or(r.raw_implied);
+            ModelValueBet {
+                edge: r.model_probability - fair,
+                match_id: r.match_id,
+                home: r.home,
+                away: r.away,
+                market: r.market,
+                outcome: r.outcome,
+                model_probability: r.model_probability,
+                market_probability: fair,
+                raw_implied: r.raw_implied,
+                odds: r.odds,
+                source_url: url,
+            }
+        })
+        .collect();
+    // A legnagyobb edge elöl.
+    out.sort_by(|a, b| {
+        b.edge
+            .partial_cmp(&a.edge)
+            .unwrap_or(std::cmp::Ordering::Equal)
+    });
+    Ok(Json(out))
 }
 
 /// Lefedettség: lezárt meccsek vs. rögzített predikciók piaconként.
@@ -497,17 +650,32 @@ pub async fn coverage(
         pred_1x2: i64,
         pred_ou: i64,
         pred_btts: i64,
+        pred_dc: i64,
+        pred_dnb: i64,
+        pred_odd_even: i64,
+        pred_home_clean_sheet: i64,
+        pred_away_clean_sheet: i64,
     }
     let rows = sqlx::query_as::<_, Row>(
+        // A `count(DISTINCT m.id)` kötelező: a predikció-JOIN nélküle
+        // megsokszorozza a lezárt meccsek számát (2026-12-19: 514 helyett
+        // 29 778-at adott). 2026-12-21 (E4): egy join az összes mért piacra,
+        // a piacok a FILTER-ben számolódnak — így 8 join helyett egy van.
         r#"SELECT (m.kickoff_at AT TIME ZONE 'UTC')::date AS date,
-                  count(*)::bigint AS finished,
-                  count(DISTINCT p1.match_id)::bigint AS pred_1x2,
-                  count(DISTINCT p2.match_id)::bigint AS pred_ou,
-                  count(DISTINCT p3.match_id)::bigint AS pred_btts
+                  count(DISTINCT m.id)::bigint AS finished,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='1x2')::bigint AS pred_1x2,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='ou')::bigint AS pred_ou,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='btts')::bigint AS pred_btts,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='dc')::bigint AS pred_dc,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='dnb')::bigint AS pred_dnb,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='odd_even')::bigint AS pred_odd_even,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='home_clean_sheet')::bigint AS pred_home_clean_sheet,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='away_clean_sheet')::bigint AS pred_away_clean_sheet
              FROM core.match m
-             LEFT JOIN analytics.prediction p1 ON p1.match_id=m.id AND p1.market='1x2' AND p1.model_version=$3
-             LEFT JOIN analytics.prediction p2 ON p2.match_id=m.id AND p2.market='ou' AND p2.model_version=$3
-             LEFT JOIN analytics.prediction p3 ON p3.match_id=m.id AND p3.market='btts' AND p3.model_version=$3
+             LEFT JOIN analytics.prediction p
+               ON p.match_id=m.id AND p.model_version=$3
+              AND p.market IN ('1x2','ou','btts','dc','dnb','odd_even',
+                               'home_clean_sheet','away_clean_sheet')
             WHERE m.status='finished' AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
             GROUP BY 1 ORDER BY 1"#,
     )
@@ -525,6 +693,11 @@ pub async fn coverage(
                 pred_1x2: r.pred_1x2,
                 pred_ou: r.pred_ou,
                 pred_btts: r.pred_btts,
+                pred_dc: r.pred_dc,
+                pred_dnb: r.pred_dnb,
+                pred_odd_even: r.pred_odd_even,
+                pred_home_clean_sheet: r.pred_home_clean_sheet,
+                pred_away_clean_sheet: r.pred_away_clean_sheet,
             })
             .collect(),
     ))

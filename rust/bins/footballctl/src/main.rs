@@ -811,6 +811,9 @@ enum AssetAction {
 async fn main() -> Result<()> {
     tracing_subscriber::fmt()
         .with_env_filter(EnvFilter::from_default_env())
+        // A napló a stderr-re megy, hogy a parancsok adatkimenete (stdout)
+        // tiszta maradjon, akkor is, ha RUST_LOG be van állítva.
+        .with_writer(std::io::stderr)
         .init();
     let cli = Cli::parse();
     // Az AI-parancsok csak a helyi Magnitude/SearXNG szolgáltatásokat használják,

@@ -38,13 +38,32 @@ pub fn transform(market: &str, p: f64) -> f64 {
     p.powf(1.0 / temperature(market))
 }
 
+/// A piac kiválasztásainak elvárt összege a normalizálás után.
+///
+/// A kizáró piacokon 1. A `dc` kiválasztásai **nem kizáróak** (hazai
+/// győzelemnél az 1X és a 12 is nyer), ezért ott az összeg 2 — ugyanaz a skála,
+/// mint a `football_prediction::market` brierje és a Kitti Bot dc-lábai.
+pub fn expected_sum(market: &str) -> f64 {
+    if market.eq_ignore_ascii_case("dc") {
+        2.0
+    } else {
+        1.0
+    }
+}
+
 /// Renormalizálja a transzformált valószínűségeket, hogy összegük 1 legyen.
 /// Ha az összeg nem véges vagy 0, az eredeti vektort adja vissza.
 pub fn renormalize(values: &mut [f64]) {
+    renormalize_to(values, 1.0);
+}
+
+/// Renormalizálja a transzformált valószínűségeket `target` összegre.
+/// Ha az összeg nem véges vagy 0, az eredeti vektort adja vissza.
+pub fn renormalize_to(values: &mut [f64], target: f64) {
     let sum: f64 = values.iter().sum();
-    if sum.is_finite() && sum > 0.0 {
+    if sum.is_finite() && sum > 0.0 && target.is_finite() && target > 0.0 {
         for v in values.iter_mut() {
-            *v /= sum;
+            *v = *v / sum * target;
         }
     }
 }
@@ -67,6 +86,24 @@ mod tests {
         let mut v = [0.64_f64.powf(1.0 / 1.3), 0.36_f64.powf(1.0 / 1.3)];
         renormalize(&mut v);
         assert!((v.iter().sum::<f64>() - 1.0).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dc_renormalisation_keeps_the_two_selection_scale() {
+        assert_eq!(expected_sum("dc"), 2.0);
+        assert_eq!(expected_sum("1x2"), 1.0);
+        assert_eq!(expected_sum("DNB"), 1.0);
+        // A dc nyers kimenetei 2-t adnak (hazai+döntetlen, hazai+vendég,
+        // döntetlen+vendég); a normalizálás ezt hagyja meg.
+        let mut v = [0.6022, 0.7121, 0.6857];
+        renormalize_to(&mut v, expected_sum("dc"));
+        let sum: f64 = v.iter().sum();
+        assert!((sum - 2.0).abs() < 1e-9, "dc összeg {sum}");
+        // Kizáró piacon marad 1.
+        let mut w = [0.7, 0.4];
+        renormalize_to(&mut w, expected_sum("btts"));
+        let sum: f64 = w.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-9, "btts összeg {sum}");
     }
 
     #[test]

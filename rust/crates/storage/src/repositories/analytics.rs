@@ -22,8 +22,10 @@ use uuid::Uuid;
 /// `{"quotes":[{market,outcome,line,phase,price,bookmaker}]}`, benne
 /// 1x2 + ou 2.5 + btts. A legkesobbi KICKOFF ELOTTI sort vesszuk.
 ///
-/// `market`: '1x2' | 'ou' | 'btts'. A devigelt valoszinusegeket a hivo
-/// szamitja a ket/ket szorzobol (`shin_probabilities`).
+/// `market`: a `football_prediction::market::MEASURED_MARKETS` barmely eleme.
+/// A devigelt valoszinusegeket a hivo szamitja (`market::fair_probabilities`).
+/// A `dc` a Tippmix `double_chance` aliasat is olvassa (2026-12-21, E3):
+/// `1x`/`12`/`2x` -> `home_draw`/`home_away`/`draw_away`, determinisztikusan.
 #[derive(Debug, Clone, FromRow)]
 pub struct ObservationMarketSample {
     pub match_id: Uuid,
@@ -39,18 +41,81 @@ pub struct ObservationMarketSample {
     pub observed_at: DateTime<Utc>,
 }
 
+/// A forrás piac-nevei és kimenetelei egy mért piachoz.
+struct ObservationSpec {
+    /// A piac forrás-nevei, a kanonikus névvel az élen. A `dc` alias­a a
+    /// Tippmix `double_chance` (a régi sorok megőrzik ezt a nevet).
+    names: &'static [&'static str],
+    odds: [&'static str; 3],
+    /// Van-e harmadik szorzó (1x2, dc).
+    third: bool,
+    line: f64,
+}
+
+fn observation_spec(market: &str) -> Option<ObservationSpec> {
+    Some(match market {
+        "1x2" => ObservationSpec {
+            names: &["1x2"],
+            odds: ["home", "draw", "away"],
+            third: true,
+            line: 0.0,
+        },
+        "ou" => ObservationSpec {
+            names: &["ou"],
+            odds: ["over", "under", "under"],
+            third: false,
+            line: 2.5,
+        },
+        "btts" => ObservationSpec {
+            names: &["btts"],
+            odds: ["yes", "no", "no"],
+            third: false,
+            line: 0.0,
+        },
+        "dc" => ObservationSpec {
+            names: &["dc", "double_chance"],
+            odds: ["home_draw", "home_away", "draw_away"],
+            third: true,
+            line: 0.0,
+        },
+        "dnb" => ObservationSpec {
+            names: &["dnb"],
+            odds: ["home", "away", "away"],
+            third: false,
+            line: 0.0,
+        },
+        "home_clean_sheet" => ObservationSpec {
+            names: &["home_clean_sheet"],
+            odds: ["yes", "no", "no"],
+            third: false,
+            line: 0.0,
+        },
+        "away_clean_sheet" => ObservationSpec {
+            names: &["away_clean_sheet"],
+            odds: ["yes", "no", "no"],
+            third: false,
+            line: 0.0,
+        },
+        "odd_even" => ObservationSpec {
+            names: &["odd_even"],
+            odds: ["odd", "even", "even"],
+            third: false,
+            line: 0.0,
+        },
+        _ => return None,
+    })
+}
+
 pub async fn observation_market_samples(
     pool: &PgPool,
     from: NaiveDate,
     to: NaiveDate,
     market: &str,
 ) -> Result<Vec<ObservationMarketSample>> {
-    let (a, b, c, line) = match market {
-        "1x2" => ("home", "draw", Some("away"), 0.0_f64),
-        "ou" => ("over", "under", None, 2.5),
-        "btts" => ("yes", "no", None, 0.0),
-        _ => return Ok(Vec::new()),
+    let Some(spec) = observation_spec(market) else {
+        return Ok(Vec::new());
     };
+    let names: Vec<String> = spec.names.iter().map(|n| (*n).to_string()).collect();
     let sql = r#"WITH pre AS (
          SELECT DISTINCT ON (r.entity_id)
                 r.entity_id AS match_id, o.observed_at, o.normalized_payload
@@ -62,19 +127,41 @@ pub async fn observation_market_samples(
             AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
             AND o.observed_at < m.kickoff_at
           ORDER BY r.entity_id, o.observed_at DESC
-       ), bm AS (
+       ), mk AS (
+         -- Egy pillanat, egy piac-név: a lista első olyan neve, amelyik
+         -- szerepel a payloadban (a kanonikus `dc` előbb, mint az alias).
          SELECT p.match_id, p.observed_at, p.normalized_payload,
-                (SELECT q->>'bookmaker'
+                (SELECT q->>'market'
                    FROM jsonb_array_elements(p.normalized_payload->'quotes') q
-                  WHERE q->>'market' = $3
-                  GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1) AS bookmaker
+                  WHERE q->>'market' = ANY($3)
+                  GROUP BY 1
+                  ORDER BY min(array_position($3::text[], q->>'market')), 1
+                  LIMIT 1) AS market_name
            FROM pre p
+       ), bm AS (
+         SELECT k.match_id, k.observed_at, k.normalized_payload, k.market_name,
+                (SELECT q->>'bookmaker'
+                   FROM jsonb_array_elements(k.normalized_payload->'quotes') q
+                  WHERE q->>'market' = k.market_name
+                  GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1) AS bookmaker
+           FROM mk k
+          WHERE k.market_name IS NOT NULL
        ), picked AS (
-         SELECT b.match_id, b.observed_at, q->>'outcome' AS outcome,
+         -- A Tippmix kétesély kimenetelei (1x/12/2x) a kanonikus dc nevet
+         -- kapják (2026-12-21): piac-alias, nem entitás-összevonás.
+         SELECT b.match_id, b.observed_at,
+                CASE b.market_name
+                  WHEN 'double_chance' THEN CASE q->>'outcome'
+                      WHEN '1x' THEN 'home_draw'
+                      WHEN '12' THEN 'home_away'
+                      WHEN '2x' THEN 'draw_away'
+                      WHEN 'x2' THEN 'draw_away'
+                      ELSE q->>'outcome' END
+                  ELSE q->>'outcome' END AS outcome,
                 (q->>'price')::float8 AS price
            FROM bm b
            CROSS JOIN LATERAL jsonb_array_elements(b.normalized_payload->'quotes') q
-          WHERE q->>'market' = $3 AND q->>'bookmaker' = b.bookmaker
+          WHERE q->>'market' = b.market_name AND q->>'bookmaker' = b.bookmaker
             AND (q->>'line')::float8 = $4::float8
        )
        SELECT m.id AS match_id, m.competition_id, m.kickoff_at, r.home_ft, r.away_ft,
@@ -94,11 +181,11 @@ pub async fn observation_market_samples(
     sqlx::query_as::<_, ObservationMarketSample>(sql)
         .bind(from)
         .bind(to)
-        .bind(market)
-        .bind(line)
-        .bind(a)
-        .bind(b)
-        .bind(c)
+        .bind(&names)
+        .bind(spec.line)
+        .bind(spec.odds[0])
+        .bind(spec.odds[1])
+        .bind(spec.third.then_some(spec.odds[2]))
         .fetch_all(pool)
         .await
         .context("idobelyeges piaci mintak (match_odds) lekerese")
@@ -356,33 +443,76 @@ pub struct PredictionMarketSampleRow {
     pub competition_id: Uuid,
     pub market: String,
     pub outcome: String,
+    /// A predikció vonala (ou-nál a gólszám, más piacon 0).
+    pub line: f64,
     pub probability: f64,
     pub home_ft: i16,
     pub away_ft: i16,
 }
 
+/// Piaconkénti predikciós minta a méréshez.
+///
+/// 2026-12-21 (E2): a piac-lista már nem fix három piac, hanem paraméter
+/// (`markets`), hogy a dc, dnb, odd_even és a clean sheet piacok is mérhetők
+/// legyenek. Az `exact_score` továbbra is kimarad.
+///
+/// A `ou` mérésének vonala a 2,5 (a mérési szerződés). Vonalszűrő nélkül a
+/// `DISTINCT ON` az over és under sort más vonalról is veheti: 2026-12-18 –
+/// 12-21 között 666 meccsből 612-nél a két valószínűség összege nem 1 volt,
+/// ezért a Brier kiszűrte őket (530 kimaradt minta).
+///
+/// 2026-12-21 (E2 utáni ellenőrzés): a `DISTINCT ON` az `as_of`-ot is
+/// keverhette. Az `analytics.prediction` sorai külön futásokból származhatnak
+/// (a fejlesztői táblában 5 833 (meccs, piac, vonal) csoportnak több `as_of`-ja
+/// van), ezért a minta most **egyetlen `as_of`-pillanatból** jön: a piac
+/// (meccs, piac, vonal) csoportjában a legtöbb kimenetelt adó, majd a
+/// legfrissebb kickoff előtti `as_of`. Ha a kiválasztott pillanat nem teljes,
+/// a mérés kiszűri a meccset — nem kever két futást.
 pub async fn prediction_market_samples(
     pool: &PgPool,
     model_version: &str,
     from: NaiveDate,
     to: NaiveDate,
+    markets: &[&str],
 ) -> Result<Vec<PredictionMarketSampleRow>> {
+    let markets: Vec<String> = markets.iter().map(|m| (*m).to_string()).collect();
     sqlx::query_as::<_, PredictionMarketSampleRow>(
-        "SELECT DISTINCT ON (p.match_id, p.market, p.outcome)
-                p.match_id, m.competition_id, p.market, p.outcome,
-                p.probability, r.home_ft, r.away_ft
-           FROM analytics.prediction p
-           JOIN core.match m ON m.id = p.match_id
-           JOIN core.match_result r ON r.match_id = m.id
-          WHERE p.model_version = $1
-            AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $2 AND $3
-            AND p.market IN ('1x2', 'ou', 'btts')
-            AND p.as_of <= m.kickoff_at
+        "WITH pre AS (
+             SELECT p.match_id, p.market, p.outcome, p.line::float8 AS line,
+                    p.probability, p.as_of,
+                    m.competition_id, r.home_ft, r.away_ft
+               FROM analytics.prediction p
+               JOIN core.match m ON m.id = p.match_id
+               JOIN core.match_result r ON r.match_id = m.id
+              WHERE p.model_version = $1
+                AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $2 AND $3
+                AND p.market = ANY($4)
+                AND (p.market <> 'ou' OR p.line = 2.5)
+                AND p.as_of <= m.kickoff_at
+         ), snapshot AS (
+             SELECT match_id, market, line, as_of,
+                    count(DISTINCT outcome) AS outcomes
+               FROM pre
+              GROUP BY match_id, market, line, as_of
+         ), picked AS (
+             SELECT DISTINCT ON (match_id, market, line)
+                    match_id, market, line, as_of
+               FROM snapshot
+              ORDER BY match_id, market, line, outcomes DESC, as_of DESC
+         )
+         SELECT DISTINCT ON (p.match_id, p.market, p.outcome)
+                p.match_id, p.competition_id, p.market, p.outcome,
+                p.line, p.probability, p.home_ft, p.away_ft
+           FROM pre p
+           JOIN picked k
+             ON k.match_id = p.match_id AND k.market = p.market
+            AND k.line = p.line AND k.as_of = p.as_of
           ORDER BY p.match_id, p.market, p.outcome, p.as_of DESC",
     )
     .bind(model_version)
     .bind(from)
     .bind(to)
+    .bind(markets)
     .fetch_all(pool)
     .await
     .context("piaconkénti predikciós minták lekérése")

@@ -8,11 +8,13 @@ version.workspace = true
 football-domain = { path = "../domain" }
 football-storage = { path = "../storage" }
 football-ingest = { path = "../ingest" }
+football-measure = { path = "../measure" }
 football-identity = { path = "../identity" }
 football-verification = { path = "../verification" }
 anyhow.workspace = true
 async-trait.workspace = true
 chrono.workspace = true
+chrono-tz.workspace = true
 rand.workspace = true
 robotstxt.workspace = true
 sqlx.workspace = true

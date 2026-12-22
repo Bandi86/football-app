@@ -84,7 +84,7 @@ piac-katalógus (`tipplap.rs::market_for`) determinisztikusan képezi le:
 | Tipplap piac | `market` | kimenetel | vonal |
 |---|---|---|---|
 | 1X2 | `1x2` | home/draw/away | 0 |
-| Kétesély | `double_chance` | 1x/12/2x | 0 |
+| Kétesély | `dc` | home_draw/home_away/draw_away | 0 |
 | Döntetlennél a tét visszajár | `dnb` | home/away | 0 |
 | Mindkét csapat szerez gólt | `btts` | yes/no | 0 |
 | Gólszám 0,5 / 1,5 / 2,5 / … | `ou` | under/over | 0,5 / 1,5 / 2,5 / … |
@@ -93,10 +93,17 @@ piac-katalógus (`tipplap.rs::market_for`) determinisztikusan képezi le:
 | Pontos végeredmény | `exact_score` | eredeti kód | 0 |
 | Ismeretlen piac | `other:<outcome-id>` | eredeti név | adott esetben > 0 |
 
-Az API által használt kanonikus piacok (`1x2/btts/ou/dnb/double_chance/
-clean_sheet`) változatlanok, hogy a `COALESCE` továbbra is megtalálja őket;
-minden más piac a forrás `outcome-id`-jével egyedített (a `fact.odds_quote`
-elsődleges kulcsa miatt). Ismeretlen piac **nem vész el**.
+Az API által használt kanonikus piacok (`1x2/btts/ou/dnb/dc/clean_sheet`)
+változatlanok, hogy a `COALESCE` továbbra is megtalálja őket; minden más piac a
+forrás `outcome-id`-jével egyedített (a `fact.odds_quote` elsődleges kulcsa
+miatt). Ismeretlen piac **nem vész el**.
+
+2026-12-21 (E3): a teljes meccs kétesélye `dc` néven, kanonikus kimenetellel
+(`home_draw`/`home_away`/`draw_away`) kerül a stage payloadba, hogy a mérés
+(`prediction-measure` piaci Brier) és a bot ugyanazt a nevet lássa. A 2026-12-21
+előtti `stage.observation` sorokban a régi `double_chance` + `1x`/`12`/`2x`
+forma marad; a mérés olvasáskor determinisztikusan erre a kanonikus névre
+képezi le őket. A félidős kétesély marad `ht_double_chance`.
 
 A markets job a napi `match_odds` observationt frissíti ugyanazzal a
 `source_record_key`-vel; a `write_market_odds()` a teljes forrás-blokkot
