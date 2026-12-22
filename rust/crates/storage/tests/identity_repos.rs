@@ -791,6 +791,55 @@ async fn team_entities_by_normalized_name_join_and_context() {
 }
 
 #[tokio::test]
+async fn entities_by_normalized_name_matches_canonical_and_team_name_once() {
+    let pool = test_pool().await;
+    let country_id = seed_country(&pool, "HU", "Magyarország").await;
+
+    // A core.team.name eltér a kanonikus névtől: a team-name ágon található.
+    let renamed = seed_team(
+        &pool,
+        "Canonical Only",
+        Some(country_id),
+        "male",
+        "senior",
+        "senior",
+    )
+    .await;
+    sqlx::query("UPDATE core.team SET name = 'Team Alias FC' WHERE entity_id = $1")
+        .bind(renamed)
+        .execute(&pool)
+        .await
+        .unwrap();
+    // Ugyanaz a név kanonikus névként egy másik entitáson.
+    let canonical = seed_team(&pool, "Team Alias FC", None, "male", "senior", "senior").await;
+    // Ennél a kanonikus név és a team.name is egyezik: csak egyszer jelenhet meg.
+    let both = seed_team(
+        &pool,
+        "Both FC",
+        Some(country_id),
+        "male",
+        "senior",
+        "senior",
+    )
+    .await;
+
+    let rows = repo::team_entities_by_normalized_name(&pool, "team-alias fc")
+        .await
+        .unwrap();
+    let mut ids: Vec<Uuid> = rows.iter().map(|r| r.entity_id).collect();
+    ids.sort();
+    let mut expected = vec![renamed, canonical];
+    expected.sort();
+    assert_eq!(ids, expected);
+
+    let rows = repo::team_entities_by_normalized_name(&pool, "both fc")
+        .await
+        .unwrap();
+    assert_eq!(rows.len(), 1);
+    assert_eq!(rows[0].entity_id, both);
+}
+
+#[tokio::test]
 async fn all_team_entities_includes_countryless_teams() {
     let pool = test_pool().await;
     let country_id = seed_country(&pool, "HU", "Magyarország").await;

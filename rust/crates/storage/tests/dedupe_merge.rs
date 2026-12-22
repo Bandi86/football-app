@@ -598,6 +598,49 @@ async fn merge_moves_and_archives_match_insight() {
     );
 }
 
+/// Ha a túlélő insight sora már létezik, de a `forebet` blokk csak az
+/// áldozatnál van, a merge kiegészíti a túlélő sorát; a többi mező marad.
+#[tokio::test]
+async fn merge_fills_missing_forebet_from_victim_insight() {
+    let pool = test_pool().await;
+    let (survivor, duplicate) = seed_pair(&pool).await;
+    let source_id: Uuid = sqlx::query_scalar("SELECT id FROM ops.source WHERE code='dedupe-test'")
+        .fetch_one(&pool)
+        .await
+        .unwrap();
+
+    sqlx::query(
+        "INSERT INTO fact.match_insight (match_id, source_id, captured_at, preview_hu, forebet)
+         VALUES ($1,$2,now(),'{\"hu\":\"survivor\"}'::jsonb, NULL),
+                ($3,$2,now(),NULL,'{\"source\":\"forebet\"}'::jsonb)",
+    )
+    .bind(survivor)
+    .bind(source_id)
+    .bind(duplicate)
+    .execute(&pool)
+    .await
+    .unwrap();
+
+    merge_duplicate(&pool, survivor, duplicate, "forebet kiegészítés")
+        .await
+        .unwrap();
+
+    let (preview, forebet): (serde_json::Value, Option<serde_json::Value>) = sqlx::query_as(
+        "SELECT preview_hu, forebet FROM fact.match_insight WHERE match_id=$1 AND source_id=$2",
+    )
+    .bind(survivor)
+    .bind(source_id)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(preview, serde_json::json!({"hu": "survivor"}));
+    assert_eq!(
+        forebet,
+        Some(serde_json::json!({"source": "forebet"})),
+        "a túlélő forebet blokkja pótlódik az áldozatéból"
+    );
+}
+
 /// Ha a túlélőnél nincs insight, az áldozaté átkerül (nem vész el).
 #[tokio::test]
 async fn merge_carries_over_the_only_match_insight() {

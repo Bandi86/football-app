@@ -67,6 +67,14 @@ szándékolt viselkedés.
   `foreign_country_ref_opens_review_when_domestic_namesake_exists`;
   `cargo test -p football-identity --test linker -- --test-threads=1` →
   **23 passed, 0 failed** (a két új teszt javítás előtt piros volt).
+- [x] F2–F5 + slow statement szelet után: `cargo fmt --all --check` exit 0;
+  `cargo clippy --workspace --all-targets -- -D warnings` exit 0;
+  `cargo test --workspace -- --test-threads=1` → **1055 passed, 0 failed**
+  (152 teszt-binary, köztük az új `merge_fills_missing_forebet_from_victim_insight`
+  és `entities_by_normalized_name_matches_canonical_and_team_name_once`);
+  `scripts/db-reset.sh` (54 migráció, új 0054) + `scripts/check-foundation.sh`
+  exit 0; `scripts/db-check.sh` dev+test OK (68 tábla, 7 szabály).
+  Swift változatlan, nem lett újrafuttatva (korábbi mérés: 226 teszt/36 suite zöld).
 
 ### Talált hibák és javítások
 
@@ -117,75 +125,174 @@ szándékolt viselkedés.
   - pending review maradt **2** (tipplap Mainz, openfoot Krasava — nem forebet),
   - 12-18 kanonikus **220**, forebet insight **162** (változatlan), failed job 0.
 
-#### F2 — FAR Rabat / AS FAR + CAF Confederations Cup duplikátum (NYITOTT)
+#### F2 — FAR Rabat / AS FAR + CAF Confederations Cup duplikátum (JAVÍTVA)
 
-- A 12-19-i `AS FAR – Azam FC` (`01a28d24-…`, CAF Confederation Cup,
+- Gyökér: a 12-19-i `AS FAR – Azam FC` (`01a28d24-…`, CAF Confederation Cup,
   research:espn) és `FAR Rabat – Azam FC` (`01a29cb5-…`, CAF Confederations
   Cup, research:forebet:2566021) duplikátum: azonos kickoff (12-19 20:00),
   azonos eredmény, de két csapat-entitás (`AS FAR` LY országgal, 7 meccs;
   `FAR Rabat` MA, 622 meccs) és két verseny-entitás (`CAF Confederation Cup`
   100 meccs; `CAF Confederations Cup` 2 meccs, ebből az egyik 12-20
   `Ahly Cairo – Raja Casablanca`).
-- Az `integrity` 12-19: `azonos csapatpár azonos napon: 1`; a 12-19-i
-  checkpoint §9.2 „merge-elve” állítás ezt a párt nem fedi (a lapon a
-  duplikátum továbbra is látható).
-- `dedupe variants --date 2026-12-19 --allow-loose --cross-competition`
-  dry-run felismeri, de a survivor a rossz országú `AS FAR` sor lenne; a
-  `merge-competition` a két név eltérése miatt elutasítja. Javaslat külön
-  szeletre: előbb az `AS FAR` csapat + `CAF Confederations Cup` verseny
-  auditált összevonása a helyes entitásokba, utána a fixture merge.
-- Egy másik 12-19/20-as pár: `MAFCO – Mighty Wanderers` 12-19 finished
-  (`01a298d6-…`) vs 12-20 scheduled (`01a2603f-…`), azonos csapatpár,
-  különböző szezon-sor; a `dedupe variants` dry-run jelzi.
+- Javítás (auditált): `AS FAR` `core.team.country_id` LY→MA
+  (`ops.audit_event` `team_context_fix`), majd `identity merge-team
+  --via-alias --apply` a `FAR Rabat`-ba (7 meccs, `research:espn:21801` ref,
+  alias; `FAR Rabat` 628 meccs, refek `research:fm:102035,research:espn:21801`);
+  `Ahly Cairo` XX→EG (`team_context_fix`), majd `merge-team --via-alias
+  --apply` az `Al Ahly`-ba (1 meccs, `forebet:3575` ref átmozgatva);
+  `CAF Confederations Cup` `merge-competition --force --apply` a
+  `CAF Confederation Cup`-ba (2 meccs, 1 ütköző season, 1 alias, 1 ref;
+  áldozat 0 meccs, merged; a `--force` csak a fold-olt név-ellenőrzést
+  kerülte meg, az ország- és a meccsszám-őr nem sérült: 1 > 0).
+- Duplikátumok: `dedupe pair` a 12-19 `FAR Rabat–Azam FC` és 12-20
+  `Al Ahly–Raja Casablanca` párra (survivor mindig a helyes, refes sor);
+  `ops.dedupe_archive` 2 sor. Ellenőrzés: `integrity --from 2026-12-19
+  --to 2026-12-20` → 0 duplikált kickoff/fixture/csapatpár, verdict OK;
+  12-19 792, 12-20 624 eredményes meccs.
 
-#### F3 — Premier League 2: U23s vs U21 duplikátumok (NYITOTT)
+#### F3 — Premier League 2: U23s vs U21 duplikátumok (JAVÍTVA)
 
-- A forebet 12-21-i ingestje 21 csapatnévből **42 U23s entitást** hozott
-  létre (egy senior, egy youth kontextusú sor névenként; többnek 0 meccse
-  van), miközben a kanonikus forrásokban ugyanezek a klubok `U21` néven
-  léteznek (pl. Arsenal U21 96 meccs). A youth-korosztály-guard miatt a
-  linker nem kötötte őket össze, és a review-kból approve-create lett.
-- A 12-16…12-24 ablak PL2 meccsein **4 valódi duplikált fixture** van
-  (`Burnley U21 – Middlesbrough U21` 12-18, `Liverpool U21 – Aston Villa U21`
-  12-19, `Leicester U21 – Chelsea U21` 12-21, `Sunderland U21 – Fulham U21`
-  12-21; mindegyik mellett forebet `U23s` pár). A `dedupe aliases` dry-run
-  csak a Liverpool/Aston Villa párt találja meg; a többi névvariáns a
-  hasonlósági küszöb alatt marad.
-- Javaslat: külön szelet, mert összevont csapat- és meccs-döntések sora
-  (előbb a 42 U23s entitás konszolidálása a meglévő U21 entitásokba, utána a
-  4 fixture merge; a 12-21-i „2 U23 merge-elve” állítás csak 2 névre igaz).
+- Gyökér: a forebet 12-21-i ingestje 21 csapatnévből 42 U23s entitást hozott
+  létre (senior és youth kontextusú sor névenként), miközben a kanonikus
+  forrásokban ugyanezek a klubok `U21` néven léteznek; a youth-korosztály-guard
+  miatt a linker nem kötötte őket össze. Összesen 50 új U23s entitás volt
+  (42 PL2 + 4 PL Cup + 4 PT Liga Revelação).
+- Javítás: 22 entitás kontextusa senior→youth/youth (`team_context_fix`
+  audit: 21 senior U23s + `AFC Bournemouth Academy`), majd **51**
+  `identity merge-team --via-alias --apply` (21 PL2 klub × 2 U23s entitás +
+  Brighton `v1`/livescore variánsok + Bournemouth `fm`/`Academy`/`U23` +
+  `West Brom U21` + Charlton/Ipswich/Millwall U23), mind `rc=0`, 0 bukás.
+  A 4 PT Liga Revelação U23 (Felgueiras, Moreirense, Penafiel, União Leiria)
+  youth/youth maradt, mert nincs azonos kontextusú U21 párjuk.
+- Meccs-duplikátumok: 11 `dedupe pair` (Arsenal + 10 PL2 fixture) a gazdagabb
+  U21 survivor felé; az áldozatok archívumban, a `forebet` refek a survivorön.
+  A `merge_duplicate` `ON CONFLICT (match_id, source_id) DO NOTHING` ága
+  miatt a 11 forebet blokk nem került át a survivor meglévő research insight
+  sorára; ezeket az archívumból visszaállítottuk (`fact.match_insight.forebet`,
+  audit `match_insight_forebet_restore` 11 sor), és a `dedupe.rs`-ben a
+  merge mostantól `forebet = COALESCE(meglévő, áldozat)`-ot ír, új
+  integrációs teszttel (`merge_fills_missing_forebet_from_victim_insight`).
+- Ellenőrzés: `integrity --from 2026-12-18 --to 2026-12-23` → 0 duplikált
+  kickoff/fixture/csapatpár, verdict OK (adathiány); PL2/PL Cup meccsek
+  12-18: 6 (5 forebet ref, 6 forebet insight), 12-19: 2 (1/2), 12-21: 7
+  (6/7), 12-22: 2 (2/2); pending review 2, failed job 0.
 
-#### F4 — Árva `Italian Supercoppa` verseny-entitás (NYITOTT)
+#### F4 — Árva `Italian Supercoppa` verseny-entitás (JAVÍTVA)
 
-- A 12-22-i S37e auto-dedupe az `Internazionale – Lazio` duplikátumot a
-  `Super Cup` (IT) verseny alá vonta, de az újonnan létrehozott
+- Gyökér: a 12-22-i S37e auto-dedupe az `Internazionale – Lazio` duplikátumot
+  a `Super Cup` (IT) verseny alá vonta, de az újonnan létrehozott
   `Italian Supercoppa` (`01a29c80-cc03-…`, 0 meccs, ország NULL, 1 season,
-  1 alias, 1 ref) entitás árván maradt. Az API `/v1/competitions` listájában
-  nem jelenik meg. Törlés/merge külön jóváhagyást igényel (visszafordíthatatlan
-  művelet; a `merge-competition` a névkülönbség miatt elutasítja).
+  1 alias, 1 ref) árván maradt; az API `/v1/competitions` listájában nem jelent
+  meg.
+- Javítás: `identity merge-competition --from 01a29c80-cc03-… --into
+  01a298e4-290c-… --force --apply` → 0 meccs, 1 ütköző season (2026/27,
+  üres áldozat), 1 alias, 1 ref; az áldozat `merged_into_id` a `Super Cup`-ra
+  mutat, `ops.entity_merge_archive` + `competition_merge` audit rögzítve.
+  A `--force` csak a fold-olt név-ellenőrzést kerülte meg; a meccsszám-őr
+  (1 > 0) és az ország-ellenőrzés nem sérült. Az `Internazionale–Lazio`
+  (12-22 21:00) a `Super Cup` IT alatt maradt.
 
-#### F5 — Egyéb adatminőségi jelzések (NYITOTT)
+#### F5 — Történelmi globális duplikátumok (JAVÍTVA)
+
+- Gyökér: globális `integrity` **FAIL**, `duplicate_kickoff_groups: 434`,
+  `duplicate_fixture_groups: 435`; mind a 434 kickoff-csoport 1994–2014
+  közötti, csoportonként 2 sor: egy ref nélküli (2026-11-17) és egy
+  `v1-import:v1-*` refes (2026-11-19/12-06), azonos verseny/szezon/kickoff/
+  csapatok/eredmény. A plusz 1 fixture-csoport a 2023-09-04-i
+  `Inter Miami – LAFC` (04:00 vs 07:09 CEST, mindkettő v1-import refes).
+- Kockázat: 1 párnál eltért az eredmény (`Hearts – Rangers`, 2004-03-13,
+  ref nélküli 0-0 vs refes 1-1); webes ellenőrzés (ESPN, BBC, Rangers,
+  Transfermarkt) 1-1-et igazol, ezért a refes `v1-import` sor maradt. A
+  `Inter Miami – LAFC` helyes kickoffja 04:00 CEST (02:00 UTC) és eredménye
+  1-3 (ESPN/BBC/Transfermarkt); ez a sor maradt, a 07:09-es pár archiválva.
+- Javítás: **435** `dedupe pair` (apply-only) a refes/helyes sor felé, 0 bukás;
+  `ops.dedupe_archive` 435 új sor (teljes payload, visszaállítási út), a
+  túlélőkhöz átkerült a hiányzó provenance/odds/stats, az áldozat refjei
+  (a MLS párnál mindkét v1 ref a túlélőn). `core.match` 1,235,214 → **1,234,766**
+  (−448: F2 2 + F3 11 + F5 435). Ellenőrzés SQL: `dup_kickoff_groups=0`,
+  `dup_date_groups=0`, árva match-ref 0, aktív ref összevont entitáson 0.
+- Globális `footballctl integrity` (teljes történeti futás, 55 s):
+  `verdict: OK — de ADATHIÁNY`; `duplicate_kickoff_groups=0`,
+  `duplicate_fixture_groups=0`, `unresolved_duplicate_fixture_groups=0`,
+  `same_pair_same_instant_groups=0`, `orphan_provenance=0`,
+  `active_refs_to_merged=0`, `active_match_refs_without_match=0`,
+  `failed_jobs=0`, `open_breakers=0`, `pending_reviews=2`,
+  `stale_scheduled_without_result=68`, `withheld_gates=2535`.
+  A `same_pair_same_day_groups=55` nem blokkoló review-jelzés (a
+  `has_hard_failures` nem tartalmazza); mind az 55 „erős” név-közeli
+  csoport, évekre bontva: 2007: 1, 2011: 2, 2013: 3, 2015: 18, 2016: 15,
+  2019: 3, 2022: 1, 2023: 1, 2025: 2, 2026: 9 — **2026-12: 0**. A 9 db
+  2026-os csoport 2026-03…2026-10 közötti (tartalék-csapatok, pl.
+  `Banfield` vs `Banfield Res.`, `Gent II`, illetve név-variáns gyanúk:
+  `Beerschot VAC` vs `Beerschot`, `Neftçi` vs `FK Neftchi`, `Tomislav` vs
+  `Tomislav Donji Andrijevci`, `Chindia Târgoviște` vs `Chindia Targoviste`,
+  `Concordia Chiajna` vs `Concordia`, `Brito` vs `Brito FC`). Egyik sem
+  érinti a 2026-12-i ablakot; a `dedupe same-day` dry-run csak jelzés,
+  nincs automatikus merge.
+
+#### F5 melletti egyéb jelzések (nem blokkoló)
 
 - 12-18…12-22 `integrity`: **OK — de ADATHIÁNY**, 0 cross-source duplikátum,
-  0 failed job; a 12-21-i **44** lejárt scheduled eredmény nélkül, 12-22-n
-  **1** (`Al Rabita Alsilaim – Al Hilal Al Sudani`, 01:00 date_only,
-  forrás szerint még scheduled).
-- A `dedupe variants`/`dedupe aliases` további jelöltjei a 12-16…12-24
-  ablakban: `Asteras Tripolis B` vs `Asteras Tripolis` (12-21, azonos
-  kickoff/eredmény), `Bari U19 – Frosinone U19` vs `Frosinone U20` (12-19),
-  `Ponte da Barca – Chaves` (date_only scheduled 12-20) vs `Chaves II`
-  (finished 16:00, 12-20), `MAFCO` 12-19/20; ezek egy része valós
-  korosztály/tartalék különbség vagy forrás-elnevezés, ezért nem
-  automatikusan merge-elendő.
-- Globális `integrity` / `/v1/ops/status`: **FAIL**, `duplicate_kickoff_groups:
-  434`, `duplicate_fixture_groups: 435`; mind a 434 csoport 1994–2014 közötti
-  történelmi v1-import sor (a 2026-12-i ablakban 0). A napi riportok ettől
-  függetlenül zöldek; ez külön történelmi adósság.
-- Napló: 0 valódi ERROR (a nap egyetlen ERROR sora a saját kézi
-  catchup-teszt jobom `time_window` hibája volt, a teszt-sor törölve);
-  43 `slow statement` WARN (`SELECT e.id AS entity_id…` entitás-keresés),
-  354 canonicalize WARN (frozen státusz/névvariáns/ismeretlen bíró),
-  34 research WARN hiányzó detail-fájl (12-15).
+  0 failed job; a 12-21-i 44 lejárt scheduled eredmény nélkül, 12-22-n 1
+  (`Al Rabita Alsilaim – Al Hilal Al Sudani`, 01:00 date_only, forrás szerint
+  még scheduled).
+- További nyitott, nem automatikusan merge-elendő jelöltek:
+  `Asteras Tripolis B` vs `Asteras Tripolis`, `Bari U19 – Frosinone U19` vs
+  `Frosinone U20`, `Ponte da Barca – Chaves` vs `Chaves II`, `MAFCO` 12-19/20;
+  ezek korosztály/tartalék/forrás-elnevezés miatt külön döntést kérnek.
+- Napló: 0 valódi ERROR; a diagnosztika idején 248 `slow statement` WARN
+  érkezett a `SELECT e.id AS entity_id…` entitás-keresésre (lásd lent),
+  összesen 3930 slow statement; 354 canonicalize WARN és 34 research WARN
+  hiányzó detail-fájl (12-15) változatlan.
+
+#### Slow statement — entitás-keresés (JAVÍTVA)
+
+- Gyökér: az `entities_by_normalized_name` SQL-je egy `LEFT JOIN`-olt
+  `core.team` mellett `OR`-ral kapcsolta a `fold_name(e.canonical_name)` és
+  `fold_name(t.name)` egyezést. A planner nem tudta használni a
+  `idx_entity_team_fold_name` / `idx_team_fold_name` indexeket, hanem a
+  `kind='team'` entitásokat (26 080 sor) és a teljes `core.team`-et (26 088)
+  szkennelte; EXPLAIN ANALYZE (meleg cache) **657,9 ms**, hidegen >1 s
+  (248 naplózott slow statement).
+- Javítás: a lekérdezés két külön indexelhető ágra bomlik `WITH matches AS
+  (canonical UNION team.name)`-szel, majd a találatokat ID alapján joinolja
+  vissza; új migráció **0054** `core.idx_entity_kind_fold_name_active (kind,
+  identity.fold_name(canonical_name)) WHERE merged_into_id IS NULL` (a
+  nem-csapat fajtákhoz is). Új teszt:
+  `entities_by_normalized_name_matches_canonical_and_team_name_once` (a
+  kanonikus és a `core.team.name` ág találatát, illetve a duplikátum-mentes
+  UNION-t ellenőrzi).
+- Mérés: EXPLAIN ANALYZE a új lekérdezésre **0,118 ms** (Bitmap Index Scan az
+  új indexen + Index Scan az `idx_team_fold_name`-en), 657,9 ms → 0,118 ms.
+  A migráció először a teszt-DB-re (`db-reset.sh`, 54 migráció), majd a dev
+  DB-re (`sqlx migrate run`) került. Az új `footballd` (sha256 `926fa2ca…`)
+  és `footballctl` (`6ead9438…`) telepítve, backup `*.bak-20261222-1005`,
+  kickstart után pid 34618.
+- Éles ellenőrzés a naplóban: a kickstart (09:05Z) utáni teljes naplószakaszban
+  **0** `slow statement` WARN (és 0 `SELECT e.id AS entity_id…`), a worker
+  tickek 60 s-onként zöldek (`generated=0 processed=0 blocked=0 failed=0
+  deferred=0`); a korábbi 248 entitás-keresés slow statement a telepítés előtti
+  időszakból származik.
+
+## Záró ellenőrzés (F2–F5 + slow statement után)
+
+- [x] `footballctl reverify --from 2026-12-18 --to 2026-12-23` → **1935 meccs
+  kész, 0 hiba**; gate-állapotok: `verified_publish: 1035`,
+  `provisional_publish: 892`, `withheld: 8`.
+- [x] Globális `footballctl integrity` → **OK — de ADATHIÁNY** (0/0 hard-fail,
+  68 stale scheduled, 2535 withheld, 2 review, 55 same-day review-jelzés,
+  0 failed job, 0 nyitott breaker); `/v1/ops/status` (ops token) → 200,
+  `verdict: OK`, `computed_at: 2026-12-22T09:10:00Z`, `stale: false`, 0/0,
+  `pending_jobs: 16`, `pending_reviews: 2`, `quarantined: 6`, `failed_jobs: 0`.
+- [x] `footballctl integrity --from 2026-12-18 --to 2026-12-23` → OK
+  (adathiány); napi kanonikus meccsszám (Europe/Budapest, nem canceled):
+  12-18 **216**, 12-19 **831**, 12-20 **660**, 12-21 **107**, 12-22 **91**,
+  12-23 **25**; `footballctl day` mind a 6 napra rc=0 (12-22 publikálható 85).
+- [x] PL2/PL Cup 12-18…12-22: 6/2/0/7/2 kanonikus meccs, forebet insight
+  6/2/0/7/2, forebet ref 5/1/0/6/2; `fact.match_insight` 31 445 sor, ebből
+  1559 `forebet`; `ops.dedupe_archive` 450 sor a mai napon (435 F5 + 11 F3 +
+  2 F2 + 2 S37e auto-dedupe), `ops.entity_merge_archive` 57 sor;
+  `core.match` 1 234 766; 68 tábla, 54 migráció.
 
 ## Visszaállítás
 
@@ -193,8 +300,34 @@ szándékolt viselkedés.
   (survivor `01a298e4-d9d7-…`, duplicate `01a298cd-aa7e-…` és
   `01a29cd1-6958-…`); a két country-változás (RW→SD) `ops.audit_event`
   (`team_context_fix`) soraiban; a review-döntések a `review_queue` soraiban.
-- Kód visszaállítás: `git revert` a linker-javító commitra + előző
-  `footballd`/`footballctl` visszamásolása a `*.bak-20261222-0919` backupból.
+- F2–F4 adatjavítások: `ops.entity_merge_archive` (57 mai sor: 55 `team_merge`
+  + 2 `competition_merge`, köztük `FAR Rabat`, `Al Ahly`, `CAF Confederation
+  Cup`, `Super Cup`, a PL2 U23s→U21 párok és a `Italian Supercoppa`) és a
+  hozzájuk tartozó `ops.audit_event` sorok; a country-változások
+  (`team_context_fix`: `AS FAR` LY→MA, `Ahly Cairo` XX→EG, 22 U23s
+  senior→youth); a `dedupe pair` archívumok az `ops.dedupe_archive`-ban
+  (payload: match/gate/result/provenance/odds/stats/insight/source_ref).
+  Az archívumból visszaállítható a meccs + a refek + az insight; a
+  meccsszám-változás (`core.match` 1 235 214 → 1 234 766) a 435 F5 + 11 F3 +
+  2 F2 áldozat törléséből adódik.
+- F3 forebet pótlás: a 11 érintett meccs `fact.match_insight.forebet` blokkja
+  az archívumból visszaállítva (`fact.match_insight.forebet` 1548 → 1559,
+  `match_insight_forebet_restore` audit 11 sor); a kód-visszaállítás a
+  `dedupe.rs` `COALESCE` sorának reverte (a pótlás adat, nem kód).
+- F5: a 435 áldozat teljes payload-ja az `ops.dedupe_archive`-ban; visszaállítás
+  `dedupe pair`-ral létrehozott meccsek újraimportja az archívumból (a
+  sorszintű `dedupe_archive.payload` tartalmazza a meccset és minden gyermekét),
+  a `v1-import` refek a survivoron maradnak.
+- Slow statement: a 0054 migráció visszaállítása
+  `DROP INDEX core.idx_entity_kind_fold_name_active;` (csak olvasási
+  teljesítmény, adatot nem módosít), a `identity.rs` SQL-változás reverte.
+- Kód visszaállítás: `git revert` a linker-javító commitra (`c9182d1`) + az
+  F2–F5/slow statement kód-commitra; az előző binárisok visszamásolása a
+  `*.bak-20261222-1005` (és `*.bak-20261222-0919`) backupból; a migráció
+  visszavonása a fenti `DROP INDEX`-szel. Megjegyzés: a `footballctl` a
+  10:05-ös telepítéskor már tartalmazta a linker-fixet, de a `dedupe.rs`
+  forebet `COALESCE` javítás a telepített binárisba nem került bele (forrásból
+  kell buildelni a következő telepítésnél).
 - A napi teszt-sorok: a hibás `time_window`-ú job (`39235f56-…`) törölve; a
   catchup-utasítások (`d14d3ae1-…`, `b93dcd24-…`) `done` állapotban
   maradnak (a `time_window` csak a unique kulcs, a cél-napot az entity_key
@@ -202,10 +335,13 @@ szándékolt viselkedés.
 
 ## Következő döntési pont
 
-1. F2/F3/F5 duplikátum-konszolidáció (előbb FAR/CAF, majd U23s→U21) külön
-   szeletként, dry-run + auditált merge-ekkel.
-2. F4 árva `Italian Supercoppa` törlése/merge-elése (jóváhagyás kell).
-3. A `slow statement` (entitás-keresés) indexelése külön teljesítmény-szelet.
-4. A `footballctl` telepített példányának szinkronizálása a legfrissebb
-   builddel, ha a következő kód-szelet úgyis újraépít (a lényegi linker-fix
-   már benne van).
+1. A fenti 5 nyitott pont (F2–F5 + slow statement) lezárva; a globális
+   `integrity`/`ops/status` **OK** (0 hard-fail). A commit/push külön
+   jóváhagyás kérdése (a WIP fájlok érintetlenek).
+2. Nem blokkoló, emberi review-t érdemlő jelzések: 55 `same-day` csoport
+   (mind 2026-10-ig, 0 db 2026-12-ben), `Asteras Tripolis B` vs
+   `Asteras Tripolis`, `Frosinone U19/U20`, `Ponte da Barca – Chaves II`,
+   `MAFCO` 12-19/20; a 68 lejárt scheduled és 2535 withheld gate adathiány.
+3. A `dedupe.rs` forebet `COALESCE` javítás miatt a következő
+   `footballd`/`footballctl` telepítés szükséges (a mostani binárisban még
+   nincs benne); a WIP fájlok nem kerültek commitba.

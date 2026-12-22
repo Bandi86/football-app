@@ -331,13 +331,31 @@ pub async fn entities_by_normalized_name(
     entity_kind: &str,
     folded_name: &str,
 ) -> Result<Vec<EntityRow>> {
+    // A két ágat külön indexelhető SELECT-ként kérjük le (UNION): az OR-os
+    // változat a LEFT JOIN miatt nem tudta használni a canonical_name és a
+    // core.team.name fold_name indexeit, és teljes csapatonkénti szűrést
+    // végzett (2026-12-22: 248 lassú lekérdezés, ~0,7–1,4 s/db).
     let sql = format!(
-        "SELECT {ENTITY_COLUMNS} {ENTITY_JOIN}
-         WHERE e.kind = $2 AND e.merged_into_id IS NULL
-           AND (identity.fold_name(e.canonical_name) = identity.fold_name($1)
-                OR (t.name IS NOT NULL
-                    AND identity.fold_name(t.name) = identity.fold_name($1)))
-         ORDER BY e.canonical_name"
+        "WITH matches AS (
+             SELECT e.id
+               FROM core.entity e
+              WHERE e.kind = $2 AND e.merged_into_id IS NULL
+                AND identity.fold_name(e.canonical_name) = identity.fold_name($1)
+             UNION
+             SELECT e.id
+               FROM core.team t
+               JOIN core.entity e ON e.id = t.entity_id
+              WHERE e.kind = $2 AND e.merged_into_id IS NULL
+                AND t.name IS NOT NULL
+                AND identity.fold_name(t.name) = identity.fold_name($1)
+         )
+         SELECT {ENTITY_COLUMNS}
+           FROM matches m
+           JOIN core.entity e ON e.id = m.id
+           LEFT JOIN core.team t ON t.entity_id = e.id
+           LEFT JOIN core.country c ON c.id = t.country_id
+           LEFT JOIN core.country ec ON ec.id = e.country_id
+          ORDER BY e.canonical_name"
     );
     let rows = sqlx::query(&sql)
         .bind(folded_name)

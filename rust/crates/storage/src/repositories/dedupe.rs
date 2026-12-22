@@ -1421,7 +1421,10 @@ pub async fn merge_duplicate(
     // 5c. Insight átmozgatás: a `fact.match_insight` FK-ja CASCADE, ezért az
     //     áldozat sora a meccs törlésével elveszne. Előbb átkerül a túlélőre;
     //     ha ott már van ugyanabból a forrásból, a meglévő marad (az áldozat
-    //     példánya az archívumban megvan).
+    //     példánya az archívumban megvan). Kivétel a `forebet` blokk: azt a
+    //     forebet ingest külön írja, ezért ha a túlélőnél még nincs, az áldozat
+    //     értéke kiegészíti (különben a forebet ref megmarad, de a blokk
+    //     elveszne a kanonikus meccsről).
     sqlx::query(
         "INSERT INTO fact.match_insight
            (match_id, source_id, captured_at, preview_hu, prediction, h2h_streaks,
@@ -1433,7 +1436,8 @@ pub async fn merge_duplicate(
                 mi.forebet
            FROM fact.match_insight mi
           WHERE mi.match_id = $1
-         ON CONFLICT (match_id, source_id) DO NOTHING",
+         ON CONFLICT (match_id, source_id) DO UPDATE
+            SET forebet = COALESCE(fact.match_insight.forebet, EXCLUDED.forebet)",
     )
     .bind(duplicate)
     .bind(survivor)
