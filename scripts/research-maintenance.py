@@ -299,6 +299,65 @@ def stale_results_pass(apply, report):
     return 0
 
 
+# ------------------------------------------------------- S317 hold (>48h, nincs eredmény)
+
+def auto_hold_stale_pass(apply, report):
+    """48 óránál régebbi, scheduled, eredmény nélküli sorok S317_unresolved_result
+    editorial holdja (audit eventtel).
+
+    MIÉRT: a konvenció (S317b) szerint az ilyen sor nem postponed és nem kap
+    kitalált eredményt — hold + withheld gate jár rá, hogy a napi
+    „lejárt, scheduled, eredmény nélkül" és az open_past mutató ne számolja
+    örökre nyitottként. Eddig ez minden alkalommal kézi, auditált SQL volt
+    (2026-12-19, 12-20, 12-22); ez a lépés automatizálja ugyanazt.
+
+    FELTÉTEL: 48h-nál régebbi, status='scheduled', nincs match_result, még
+    nincs S317 hold. A hold nem írja át a core.match sort.
+    """
+    rows = psql("""
+        SELECT m.id,
+               format('%s–%s (%s, %s): 48 óránál régebbi scheduled, nincs hitelesített eredmény (S317 auto hold).',
+                      he.canonical_name, ae.canonical_name, c.name,
+                      to_char(m.kickoff_at AT TIME ZONE 'Europe/Budapest','YYYY-MM-DD HH24:MI'))
+        FROM core.match m
+        JOIN core.competition c ON c.id = m.competition_id
+        JOIN core.team ht ON ht.id = m.home_team_id JOIN core.entity he ON he.id = ht.entity_id
+        JOIN core.team at ON at.id = m.away_team_id JOIN core.entity ae ON ae.id = at.entity_id
+        WHERE m.status = 'scheduled' AND m.kickoff_at < now() - interval '48 hours'
+          AND m.kickoff_at >= now() - interval '30 days'
+          AND NOT EXISTS (SELECT 1 FROM core.match_result r WHERE r.match_id = m.id)
+          AND NOT EXISTS (SELECT 1 FROM ops.editorial_hold h WHERE h.match_id = m.id)
+        ORDER BY m.kickoff_at
+    """).splitlines()
+    targets = [(l.split("\t")[0], l.split("\t", 1)[1].replace("'", "''")) for l in rows if l.count("\t") >= 1]
+    report["auto_hold_candidates"] = len(targets)
+    if not targets:
+        return 0
+    if not apply:
+        log(f"auto-hold dry-run: {len(targets)} sor kapna S317 holdot")
+        return 0
+    values = ",".join(f"('{mid}'::uuid,'{note}')" for mid, note in targets)
+    psql(f"""
+        WITH t(match_id, note) AS (VALUES {values}),
+        ins AS (
+            INSERT INTO ops.editorial_hold (match_id, reason, note, created_at)
+            SELECT match_id, 'S317_unresolved_result', note, now() FROM t
+            ON CONFLICT (match_id) DO NOTHING
+            RETURNING match_id
+        )
+        INSERT INTO ops.audit_event (id, actor, action, subject_kind, subject_id, detail, created_at)
+        SELECT gen_random_uuid(), 'script', 'match_editorial_hold', 'match', i.match_id,
+               jsonb_build_object('policy','auto-s317-hold','batch','auto-s317-hold',
+                                  'reason','S317_unresolved_result',
+                                  'source_note', (SELECT note FROM t WHERE t.match_id = i.match_id)),
+               now()
+          FROM ins i
+    """)
+    report["auto_hold_applied"] = len(targets)
+    log(f"auto-hold: {len(targets)} sor S317 hold alá téve")
+    return 0
+
+
 # ---------------------------------------------------------------- Primera FlashScore pass
 
 def fetch_obscura(url, out_path, wait=5, timeout=45, js=None):
@@ -542,6 +601,12 @@ def main():
         except Exception as e:
             log(f"stale pass hiba: {e}")
             report["stale_error"] = str(e)[:400]
+            rc = 1
+        try:
+            rc = auto_hold_stale_pass(args.apply, report) or rc
+        except Exception as e:
+            log(f"auto-hold pass hiba: {e}")
+            report["auto_hold_error"] = str(e)[:400]
             rc = 1
     if not args.skip_primera:
         try:
