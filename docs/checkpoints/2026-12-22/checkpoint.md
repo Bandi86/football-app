@@ -347,9 +347,63 @@ szándékolt viselkedés.
 - Nyitott, külön döntési pont: a belga footballdata/v1 csapat-szétválás
   szélesebb köre (pl. `Lokeren`/`Lokeren Oost-Vlaanderen` 62 pár,
   `Germinal`/`Beerschot VAC` 129 pár, Standard, Lommel, Aalst, Beveren,
-  Molenbeek stb.), a 6 entitás-merge után előkerült eltérő ellenfél-entitású
-  átfedések (Beerschot, Chindia, Concordia, Neftchi), valamint a nyitott
-  aliasok (`Brito` → `Farense` pending stb.).
+  Molenbeek stb.).
+
+### Kockázatos fixture-párok, pending aliasok és szinonima-entitások (2026-12-22)
+
+A same-day review 3 nyitott döntési pontja lezárva:
+
+1. **2 kockázatos dátumon-átnyúló fixture-pár** (külső forrásokkal egyenként
+   ellenőrizve):
+   - `MAFCO 2:1 Mighty Wanderers` (2026-12-19 12:30Z exact, research/forebet;
+     külső: Nyasa Times, Super League of Malawi hivatalos, Global Sports
+     Archive) ← v1 `2026-12-20 12:00Z date_only` scheduled placeholder
+     (eltérő `season_id` 2026/27 vs 2026 miatt a S319b auto-ellenőrzés
+     elutasította, ezért auditált `dedupe pair`).
+   - `AmaZulu FC 1:0 Kruger United` (2026-12-20 09:00Z exact, ESPN;
+     külső: PSL hivatalos matchcentre, SuperSport „rescheduled clash”,
+     BBC, FotMob — a 12-19-es forebet `postponed`sort időzítették át) ←
+     research `2026-12-19 16:00Z postponed` sor; `dedupe fixtures --apply
+     --review-note`.
+2. **4 téves S86 híd-pending alias elutasítása** (a linker csak `reviewed`
+   aliast használ, így élő kárt nem okoztak, de hamis név-jelölést hagytak):
+   `Brito` ← `Farense`, `Lokeren` ← `KV Oostende`, `Lokeren` ←
+   `Verbroedering Geel`, `Lokeren Oost-Vlaanderen` ← `KSV Temse`.
+   Auditált `2026-12-22-pending-alias-reject.sql` (4 `alias_reject` audit).
+3. **6 szinonima-entitás összevonása** (a 6 korábbi merge után megmaradt
+   eltérő ellenfél-entitású átfedések megszüntetésére; minden pár külső
+   forrással igazolva):
+   - `Anderlecht II ← RSCA Futures` (hivatalos Pro League / RSCA:
+     „Anderlecht II vs Genk II” = „RSCA Futures vs Jong Genk”, 14 meccs)
+   - `KRC Genk II ← Genk U23` (ugyanaz a tartalékcsapat; a `Genk U23`
+     `core.team` `youth/youth` kontextusát a
+     `2026-12-22-genk-u23-context-fix.sql` auditáltan `senior/senior`re
+     javította, mert a reviewed alias és a Challenger Pro League is senior)
+   - `SSU Poli Timişoara ← ASU Politehnica Timisoara` (2021-es átalakulás:
+     FRF aviz 3453/2021, UPT Senatus 103/2021, 20 meccs)
+   - `Metaloglobus Bucharest ← FC Metaloglobus Bucuresti` (angol/román
+     névváltozat, 17 meccs)
+   - `Qəbələ ← FK Qabala` (azer/angol átírás, 28 meccs)
+   - `CSM Resita ← CSM Reşiţa` (a `CSM Reșița` már reviewed alias volt a
+     túlélőn; 124 meccs; az integrity `same_pair_same_instant_groups=1`
+     jelzéséből került elő)
+   A merge-ek után `dedupe fixtures` 43 + 12 (2015/2016 Europa League
+   Qəbələ) biztonságos párt és 1 felülvizsgált kockázatos párt archivált,
+   plusz 3 kézi `dedupe pair` (MAFCO, Cupa României / Cup Grp. A
+   keresztverseny-duplikátum, CSM Resita–Metaloglobus 11-21); összesen
+   **59 meccsmerge** (56 `dedupe fixtures` + 3 `dedupe pair`).
+
+- **Összesített hatás**: `core.match` **1 234 752 → 1 234 693** (-59),
+  aktív entitás **155 059 → 155 053** (-6), `ops.dedupe_archive`
+  **48 988 → 49 048** (+59 jelen szelet + 1 párhuzamos dedupe),
+  `ops.entity_merge_archive` **2 589 → 2 595** (+6). Globális `dedupe same-day`: **42** csoport (változatlan, a 6 merge
+  csapataira 0 találat). SQL hard-fail **0/0/0**; `reverify` 47 érintett napra
+  **23 032 meccs, 0 hiba** (+ 2026-11-21: 1002 meccs, 0 hiba);
+  `footballctl integrity` a 2015-09-01…2016-12-31 és 2026-08-01…12-22
+  ablakokra exit 0, 0/0/0 hard-fail, `same_pair_same_instant_groups=0`,
+  `same_pair_same_day_groups=0` a 2026-os ablakban (2015–16-ban 23
+  preexisting név-alapú csoport, a 36 lejárt scheduled és 2536 withheld
+  változatlan adathiány).
 
 ## Visszaállítás
 
@@ -398,21 +452,32 @@ szándékolt viselkedés.
   2016-os Emperor Cup ellenfél-relink a
   `rollback-2026-12-22-tokushima-celeste-relink.sql` szkripttel vonható
   vissza (mindkettő az `ops.audit_event` policy + old_row soraira támaszkodik).
+- Kockázatos fixture-párok, pending aliasok és szinonima-entitások: az 59
+  `dedupe pair` / `dedupe fixtures` merge az `ops.dedupe_archive`-ban, a 6
+  entitás-merge az `ops.entity_merge_archive`-ban archivált; a 4 pending alias
+  elutasítása a
+  `scripts/archive/2026-12/rollback-2026-12-22-pending-alias-reject.sql`, a
+  `Genk U23` kontextusjavítás a
+  `rollback-2026-12-22-genk-u23-context-fix.sql` szkripttel vonható vissza.
 
 ## Következő döntési pont
 
 1. A fenti 5 nyitott pont (F2–F5 + slow statement) lezárva; a globális
    `integrity`/`ops/status` **OK** (0 hard-fail); a `41ec983` push kész
    (`origin/feat/forebet-research-integracio`), a WIP fájlok érintetlenek.
-2. A same-day review 13 valódi párja lezárva (55 → 42 false positive csoport,
-   0 hard-fail, 6308 újraellenőrzött meccs 0 hibával). Nyitott, külön
-   döntési pont a belga footballdata/v1 csapat-szétválás szélesebb köre
-   (`Lokeren`/`Lokeren Oost-Vlaanderen`, `Germinal`/`Beerschot VAC` stb.) és
-   a 6 entitás-merge után előkerült eltérő ellenfél-entitású átfedések.
+2. A same-day review 13 valódi párja és a belőle nyíló 3 döntési pont lezárva:
+   2 kockázatos fixture-pár (MAFCO, AmaZulu), 4 téves pending alias, 6
+   szinonima-entitás + 60 fixture-pár merge; globális `dedupe same-day` 42
+   false positive csoport, SQL hard-fail 0/0/0, 23 032 újraellenőrzött meccs
+   0 hibával. További nyitott, külön döntési pont a belga footballdata/v1
+   csapat-szétválás szélesebb köre (`Lokeren`/`Lokeren Oost-Vlaanderen`,
+   `Germinal`/`Beerschot VAC`, Standard, Lommel, Aalst, Beveren, Molenbeek
+   stb.).
 3. Nem blokkoló, emberi review-t érdemlő jelzések: a maradék 42 `same-day`
    false positive csoport, `Asteras Tripolis B` vs `Asteras Tripolis`,
-   `Frosinone U19/U20`, `Ponte da Barca – Chaves II`, `MAFCO` 12-19/20,
-   `AmaZulu FC–Kruger United` 12-19/20; a 68 lejárt scheduled és 2536
-   withheld gate adathiány. A `dedupe.rs` forebet `COALESCE` javítás a
-   telepített binárisokban benne van (a 10:44-es `footballd` a measure
-   committal újraépült); a WIP fájlok nem kerültek commitba.
+   `Frosinone U19/U20`, `Ponte da Barca – Chaves II`, 2015–16-ban 23
+   név-alapú same-day csoport, a 36 lejárt scheduled és 2536 withheld gate
+   adathiány. A `dedupe.rs` forebet `COALESCE` javítás a telepített
+   binárisokban benne van. A jelen szelet commitja lokális (a párhuzamos
+   `a01e479`, `9f60e53` commitok nem kerültek pushra); a WIP fájlok
+   érintetlenek.
