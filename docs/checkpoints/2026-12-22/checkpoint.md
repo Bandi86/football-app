@@ -478,6 +478,6 @@ A same-day review 3 nyitott döntési pontja lezárva:
    `Frosinone U19/U20`, `Ponte da Barca – Chaves II`, 2015–16-ban 23
    név-alapú same-day csoport, a 36 lejárt scheduled és 2536 withheld gate
    adathiány. A `dedupe.rs` forebet `COALESCE` javítás a telepített
-   binárisokban benne van. A jelen szelet commitja lokális (a párhuzamos
-   `a01e479`, `9f60e53` commitok nem kerültek pushra); a WIP fájlok
-   érintetlenek.
+   binárisokban benne van. A szelet `b434b4d` commitja pusholva
+   (`origin/feat/forebet-research-integracio`), a párhuzamos `a01e479`,
+   `9f60e53` commitok is felkerültek az originra; a WIP fájlok érintetlenek.
