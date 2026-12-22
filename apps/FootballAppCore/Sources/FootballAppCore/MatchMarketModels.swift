@@ -50,7 +50,7 @@ public enum MarketDisplay {
     public static func title(for market: String) -> String {
         switch market {
         case "1x2": return "1X2"
-        case "double_chance": return "Kétesély"
+        case "dc", "double_chance": return "Kétesély"
         case "dnb": return "Döntetlen nélkül"
         case "btts": return "Mindkét csapat gólt szerez"
         case "ou": return "Gólszám"
@@ -90,9 +90,9 @@ public enum MarketDisplay {
         case "no": return "Nem"
         case "over": return "Több"
         case "under": return "Kevesebb"
-        case "1x": return "1X"
-        case "12": return "12"
-        case "2x": return "2X"
+        case "1x", "home_draw": return "1X"
+        case "12", "home_away": return "12"
+        case "2x", "draw_away": return "2X"
         default: return outcome
         }
     }

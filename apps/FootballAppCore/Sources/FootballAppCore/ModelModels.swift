@@ -69,9 +69,13 @@ public struct ModelValueBetDTO: Codable, Equatable, Sendable {
     public let market: String
     public let outcome: String
     public let modelProbability: Double
+    /// Margin nélküli (de-vig) piaci valószínűség: az edge ehhez mér.
     public let marketProbability: Double
+    /// Nyers implied valószínűség (`1/odds`), csak összehasonlításhoz.
+    public let rawImplied: Double?
     public let edge: Double
     public let odds: Double
+    /// Üres, ha a meccshez nincs forrás-rekord.
     public let sourceUrl: String
 
     enum CodingKeys: String, CodingKey {
@@ -79,6 +83,7 @@ public struct ModelValueBetDTO: Codable, Equatable, Sendable {
         case home, away, market, outcome
         case modelProbability = "model_probability"
         case marketProbability = "market_probability"
+        case rawImplied = "raw_implied"
         case edge, odds
         case sourceUrl = "source_url"
     }
