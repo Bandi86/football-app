@@ -160,7 +160,7 @@ pub fn default_arms() -> Vec<LabArm> {
             rule: ArmRule::MarketOutcome("1x2", "draw"),
         },
         // Piaconkénti alapmérték a 2026-12-23-án bekötött piacokra (dc, dnb,
-        // odd_even, clean sheetek), hogy mindegyik külön is látható legyen.
+        // clean sheetek). Az odd_even egyelőre kimarad: nincs rá piaci ár.
         LabArm {
             name: "market-dc",
             description: "csak dc piac (minden kimenetel)",
@@ -170,11 +170,6 @@ pub fn default_arms() -> Vec<LabArm> {
             name: "market-dnb",
             description: "csak dnb piac (minden kimenetel)",
             rule: ArmRule::Market("dnb"),
-        },
-        LabArm {
-            name: "market-odd-even",
-            description: "csak páros/páratlan piac",
-            rule: ArmRule::Market("odd_even"),
         },
         LabArm {
             name: "market-home-clean-sheet",
@@ -580,7 +575,7 @@ mod tests {
         assert!(names.contains(&"best-edge-per-match"));
         assert!(names.contains(&"market-dc"));
         assert!(names.contains(&"market-dnb"));
-        assert!(names.contains(&"market-odd-even"));
+        assert!(!names.contains(&"market-odd-even"));
         assert!(names.contains(&"market-home-clean-sheet"));
         assert!(names.contains(&"market-away-clean-sheet"));
         assert_eq!(

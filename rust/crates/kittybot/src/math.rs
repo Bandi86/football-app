@@ -716,11 +716,24 @@ pub fn settle_leg(
             "home_away" => h != a,
             _ => return (false, format!("unknown_outcome: {outcome}")),
         },
-        "dnb" => match outcome {
-            "home" => h > a,
-            "away" => h < a,
-            _ => return (false, format!("unknown_outcome: {outcome}")),
-        },
+        // DNB (draw no bet): döntetlen esetén a tét visszajár (void), nem
+        // vesztes. A `settlement_legs` a `leg_is_void`-dal void lábként jelöli.
+        "dnb" => {
+            if h == a {
+                return (
+                    false,
+                    format!(
+                        "dnb/{outcome} line={line} {h}-{a} ({}): void (döntetlen) — 1.00 odds, nem vesztes",
+                        result.phase(market)
+                    ),
+                );
+            }
+            match outcome {
+                "home" => h > a,
+                "away" => h < a,
+                _ => return (false, format!("unknown_outcome: {outcome}")),
+            }
+        }
         "home_clean_sheet" => match outcome {
             "yes" => a == 0,
             "no" => a > 0,
@@ -784,18 +797,33 @@ pub fn slip_payout(slip: &PickSlip, legs: &[SettlementLeg]) -> f64 {
     slip.stake * effective_odds(slip, legs)
 }
 
+/// Egy láb void-e az eredményből: meccs-void (törölt/elhalasztott) vagy
+/// döntetlen DNB láb (a tét visszajár, 1.00 odds).
+pub fn leg_is_void(market: &str, result: MatchResultView) -> bool {
+    if result.is_void() {
+        return true;
+    }
+    if market.eq_ignore_ascii_case("dnb")
+        && let (Some(h), Some(a)) = (result.home_ft, result.away_ft)
+    {
+        return h == a;
+    }
+    false
+}
+
 pub fn settlement_legs(slip: &PickSlip, results: &[MatchResultView]) -> Vec<SettlementLeg> {
     slip.legs
         .iter()
         .zip(results.iter())
         .map(|(leg, r)| {
+            let is_void = leg_is_void(&leg.market, *r);
             let (correct, explanation) = settle_leg(&leg.market, &leg.outcome, leg.line, *r);
             SettlementLeg {
                 match_id: leg.match_id,
                 market: leg.market.clone(),
                 outcome: leg.outcome.clone(),
-                correct,
-                result_kind: if r.is_void() { "void" } else { "graded" }.to_string(),
+                correct: if is_void { false } else { correct },
+                result_kind: if is_void { "void" } else { "graded" }.to_string(),
                 explanation,
             }
         })
@@ -1383,6 +1411,43 @@ mod tests {
         let mut fair_eq = cand(92, "1x2", "home", 2.00, 0.60);
         fair_eq.fair_probability = 1.0 / 2.0;
         assert!((fair_eq.edge() - raw).abs() < 1e-9);
+    }
+
+    #[test]
+    fn dnb_draw_is_void_and_refunds_the_stake() {
+        let result = MatchResultView {
+            home_ft: Some(1),
+            away_ft: Some(1),
+            home_et: None,
+            away_et: None,
+            status: None,
+        };
+        assert!(leg_is_void("dnb", result));
+        assert!(!leg_is_void("1x2", result));
+        let leg = PickLeg {
+            match_id: uuid::Uuid::nil(),
+            home: "H".into(),
+            away: "A".into(),
+            market: "dnb".into(),
+            outcome: "home".into(),
+            line: 0.0,
+            odds: 1.80,
+            model_probability: 0.6,
+            edge: 0.1,
+            source_url: "https://example.test".into(),
+            observed_at: Utc.timestamp_opt(1_800_000_000, 0).unwrap(),
+            reason: "test".into(),
+        };
+        let s = slip(vec![leg], 200.0);
+        let settled = settlement_legs(&s, &[result]);
+        assert_eq!(settled[0].result_kind, "void");
+        assert!(
+            settled[0].explanation.contains("void"),
+            "explanation={}",
+            settled[0].explanation
+        );
+        assert_eq!(effective_odds(&s, &settled), 1.0);
+        assert_eq!(slip_payout(&s, &settled), 200.0, "a tét visszajár");
     }
 
     #[test]

@@ -94,18 +94,33 @@ nem változik, a core bot és portfólió sértetlen.
 3. Az `odd_even` piac árforrása hiányzik (nincs árajánlat egyik forrásban sem):
    a `market-odd-even` kar 0 láb; új forrás kell hozzá, nem kód.
 
-## 9. 2026-12-23 kiegészítés — a 4 új piac bekötése
+## 9. 2026-12-23 kiegészítés — a 4 új piac bekötése, futtatás és bugfixek
 
-- Az alapértelmezett piaclista a CLI-ben immár mind a 8 mért piac:
-  `1x2,ou,btts,dc,dnb,odd_even,home_clean_sheet,away_clean_sheet`.
-- Új `ArmRule::Market(market)` és öt piac-kar (`market-dc`, `market-dnb`,
-  `market-odd-even`, `market-home-clean-sheet`, `market-away-clean-sheet`).
-- A motor változatlanul a `prediction_market_samples` +
-  `observation_market_samples` + `market::fair_probabilities` +
-  `market::settled` úton dolgozik; a `dc` a Tippmix `double_chance` aliasát is
-  olvassa. A dc/dnb/odd_even/clean sheet piacokra nincs mért kalibráció, ezért
-  a `calibrated_probability` ott azonosság (nem kitalált érték).
-- Primer mérés 2026-12-18 – 12-22 (`dixon-coles-eb-v2-temp-opp-rho`): 2 681
-  jelölt, 328 meccs; `market-dc` 642 láb (−14,6% ROI), `market-dnb` 134
-  (−45,1%), `market-home-clean-sheet` 134 (−23,6%), `market-away-clean-sheet`
-  134 (−12,9%), `market-odd-even` 0 láb (nincs piaci ár).
+- Az alapértelmezett piaclista a CLI-ben a 7 árazott piac:
+  `1x2,ou,btts,dc,dnb,home_clean_sheet,away_clean_sheet`. Az `odd_even`
+  egyelőre kimarad (nincs rá piaci ár, a felhasználó kérésére); a generikus
+  `ArmRule::Market` és a mögöttes támogatás megmarad.
+- Új `ArmRule::Market(market)` és négy piac-kar (`market-dc`, `market-dnb`,
+  `market-home-clean-sheet`, `market-away-clean-sheet`).
+- A dc/dnb/clean sheet piacokra nincs mért kalibráció, ezért a
+  `calibrated_probability` ott azonosság (nem kitalált érték).
+- **Bugfix 1 — DNB döntetlen void.** A dnb döntetlent korábban mindkét oldal
+  veszteségeként számolta a mérés és a szelvény (`settled("dnb",…,1,1) ==
+  Some(false)`). A Draw No Bet valójában döntetlennél visszaadja a tétet:
+  `prediction::market::settled` most `None`-t ad (void, kizárva a mintából);
+  `kittybot::math` `leg_is_void` + `settlement_legs` void lábként (1.00 odds)
+  számolja, a `settle_leg` void magyarázatot ad; az API dnb-kalibrációja
+  kizárja a döntetleneket. Új tesztek mindhárom helyen.
+- **Bugfix 2 — piaci minta-fedés.** Az `observation_market_samples` a meccs
+  legfrissebb megfigyelését vette, függetlenül attól, hogy tartalmazza-e a
+  kért piacot; így egy későbbi, csak 1x2-t tartalmazó research-megfigyelés
+  elrejtette a korábbi tipplap dnb/clean-sheet árat (az ablakban dnb 218 → 78,
+  clean sheet 225/220 → 78, dc 381 → 225 meccs). Most a legkésőbbi olyan
+  megfigyelést veszi, amelyik tartalmazza a kért piacot; új storage-regressziós
+  teszt (`later_observation_without_the_market_does_not_hide_an_earlier_price`).
+- **Primer mérés** 2026-12-18 – 12-22 (`dixon-coles-eb-v2-temp-opp-rho`,
+  7 piac): 4 139 jelölt, 328 meccs, 92 void (46 dnb döntetlen). `all-flat`
+  4 047 láb (−14,0% ROI); `market-dc` 915 láb (−14,4%), `market-dnb` 238
+  (−18,5%), `market-home-clean-sheet` 338 (−18,6%), `market-away-clean-sheet`
+  334 (−15,4%). Minden kar negatív ROI-jú; a `best-prob-per-match` +1,4%-a
+  CI-je a nullát tartalmazza.

@@ -323,13 +323,11 @@ async fn lab_backtest_binds_dc_and_dnb_markets() {
     assert!((dnb.payout - 1.80).abs() < 1e-9, "payout={}", dnb.payout);
     assert!((dnb.roi + 0.10).abs() < 1e-9, "roi={}", dnb.roi);
 
-    // Az odd_even-nek ebben a payloadban nincs ára → nulla láb, nem hiba.
-    let odd_even = report
-        .arms
-        .iter()
-        .find(|a| a.arm == "market-odd-even")
-        .expect("market-odd-even kar");
-    assert_eq!(odd_even.bets, 0);
+    // Az odd_even piac egyelőre nincs a laborban (nincs ára).
+    assert!(
+        report.arms.iter().all(|a| a.arm != "market-odd-even"),
+        "az odd_even kar egyelőre kimarad"
+    );
 
     drop(guard);
 }

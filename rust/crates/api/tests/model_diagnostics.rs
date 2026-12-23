@@ -425,6 +425,42 @@ async fn coverage_and_calibration_count_the_new_markets() {
     assert_eq!(status, StatusCode::BAD_REQUEST);
 }
 
+/// 2026-12-23: a DNB döntetlen void (a tét visszajár), ezért a dnb
+/// kalibrációból kimarad, nem számít mindkét oldal veszteségének.
+#[tokio::test]
+async fn dnb_calibration_excludes_draws() {
+    let pool = test_pool().await;
+    let f = seed_fixture(&pool).await;
+    let kickoff = Utc::now() - Duration::days(1);
+    let as_of = kickoff - Duration::hours(3);
+    // Meccs 1: 2:1 — a hazai nyer.
+    let win = seed_match(&pool, &f, kickoff, "finished").await;
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,2,1)")
+        .bind(win)
+        .execute(&pool)
+        .await
+        .unwrap();
+    seed_market_prediction(&pool, win, "dnb", "home", 0.0, 0.60, as_of).await;
+    seed_market_prediction(&pool, win, "dnb", "away", 0.0, 0.40, as_of).await;
+    // Meccs 2: 1:1 — döntetlen, void, nem szerepel a kalibrációban.
+    let draw = seed_match(&pool, &f, kickoff - Duration::hours(1), "finished").await;
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,1,1)")
+        .bind(draw)
+        .execute(&pool)
+        .await
+        .unwrap();
+    seed_market_prediction(&pool, draw, "dnb", "home", 0.0, 0.60, as_of).await;
+    seed_market_prediction(&pool, draw, "dnb", "away", 0.0, 0.40, as_of).await;
+
+    let app = app(pool);
+    let (n, hits) = calibration_hits(&app, "dnb").await;
+    assert_eq!(
+        n, 2.0,
+        "a döntetlen kimarad: csak a 2:1 meccs két kimenetele"
+    );
+    assert_approx(hits / n, 0.5, "dnb kalibráció");
+}
+
 #[tokio::test]
 async fn coverage_counts_finished_matches_once_with_three_prediction_joins() {
     let pool = test_pool().await;

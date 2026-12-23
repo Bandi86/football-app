@@ -430,6 +430,13 @@ pub async fn calibration(
         }
         _ => return Err(AppError::bad_request("Ismeretlen piac")),
     };
+    // DNB döntetlen = void (tét vissza), nem mindkét oldal vesztesége: a
+    // döntetlen meccsek kimaradnak a kalibrációból (2026-12-23).
+    let draw_filter = if q.market == "dnb" {
+        " AND r.home_ft <> r.away_ft"
+    } else {
+        ""
+    };
     let sql = format!(
         r#"SELECT width_bucket(p.probability, 0.0, 1.0, 10)::int AS bucket,
                   count(*)::bigint AS n,
@@ -440,7 +447,7 @@ pub async fn calibration(
              JOIN core.match_result r ON r.match_id=p.match_id
             WHERE p.model_version=$1 AND p.market=$2 AND p.quality='ok'
               AND p.as_of <= m.kickoff_at
-              AND r.home_ft IS NOT NULL AND r.away_ft IS NOT NULL
+              AND r.home_ft IS NOT NULL AND r.away_ft IS NOT NULL{draw_filter}
             GROUP BY 1 ORDER BY 1"#
     );
     #[derive(sqlx::FromRow)]

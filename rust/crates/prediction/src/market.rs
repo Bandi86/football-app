@@ -69,11 +69,18 @@ pub fn settled(market: &str, outcome: &str, line: f64, home_ft: i16, away_ft: i1
             "home_away" => home_ft != away_ft,
             _ => return None,
         },
-        "dnb" => match outcome {
-            "home" => home_ft > away_ft,
-            "away" => home_ft < away_ft,
-            _ => return None,
-        },
+        // DNB (draw no bet): döntetlen esetén a tét visszajár, nincs
+        // győztes kimenetel — `None` (void), nem mindkét oldal vesztesége.
+        "dnb" => {
+            if home_ft == away_ft {
+                return None;
+            }
+            match outcome {
+                "home" => home_ft > away_ft,
+                "away" => home_ft < away_ft,
+                _ => return None,
+            }
+        }
         "home_clean_sheet" => match outcome {
             "yes" => away_ft == 0,
             "no" => away_ft > 0,
@@ -285,8 +292,10 @@ mod tests {
     fn dnb_and_clean_sheets_settle_like_the_kitty_bot() {
         assert_eq!(settled("dnb", "home", 0.0, 2, 1), Some(true));
         assert_eq!(settled("dnb", "away", 0.0, 2, 1), Some(false));
-        assert_eq!(settled("dnb", "home", 0.0, 1, 1), Some(false));
-        assert_eq!(settled("dnb", "away", 0.0, 1, 1), Some(false));
+        // DNB döntetlen: void (tét vissza), nem vesztes mindkét oldalon.
+        assert_eq!(settled("dnb", "home", 0.0, 1, 1), None);
+        assert_eq!(settled("dnb", "away", 0.0, 1, 1), None);
+        assert_eq!(outcomes_true("dnb", 0.0, 1, 1), None);
 
         assert_eq!(settled("home_clean_sheet", "yes", 0.0, 1, 0), Some(true));
         assert_eq!(settled("home_clean_sheet", "no", 0.0, 1, 1), Some(true));

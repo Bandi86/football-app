@@ -92,18 +92,17 @@ nem változott, a `kitti_bot.*` táblák és a core portfólió érintetlenek.
 
 ## Kiegészítés (délután) — a 4 új piac bekötése és mérése
 
-- [x] Az alapértelmezett piaclista: `1x2,ou,btts,dc,dnb,odd_even,
-  home_clean_sheet,away_clean_sheet`.
-- [x] `ArmRule::Market(market)` + 5 piac-kar (`market-dc`, `market-dnb`,
-  `market-odd-even`, `market-home-clean-sheet`, `market-away-clean-sheet`).
+- [x] Az alapértelmezett piaclista: `1x2,ou,btts,dc,dnb,home_clean_sheet,
+  away_clean_sheet` (az `odd_even` a felhasználó kérésére egyelőre kimarad).
+- [x] `ArmRule::Market(market)` + 4 piac-kar (`market-dc`, `market-dnb`,
+  `market-home-clean-sheet`, `market-away-clean-sheet`).
 - [x] Új integrációs teszt (`lab_backtest_binds_dc_and_dnb_markets`): dc a
   Tippmix `double_chance` aliasával és dnb; a `market-dc` 3 láb / 2.70 payout,
-  a `market-dnb` 2 láb / 1.80 payout, az `odd_even` 0 láb.
+  a `market-dnb` 2 láb / 1.80 payout; az `odd_even` kar nincs.
 - [x] `cargo fmt --all --check` exit 0; `cargo clippy -p football-kittybot -p
   footballctl --all-targets -- -D warnings` exit 0; `cargo test -p
-  football-kittybot -- --test-threads=1` → **33 passed, 0 failed** (30 unit +
-  2 `lab_backtest` + 1 `settle_lessons`); `./scripts/db-check.sh` exit 0
-  (test DB 0 sor).
+  football-kittybot -- --test-threads=1` → 33 passed, 0 failed (első kör);
+  `./scripts/db-check.sh` exit 0.
 
 ### Mért eredmény — mind a 8 piac, 2026-12-18 – 12-22 (v2 modell)
 
@@ -128,10 +127,68 @@ nem változott, a `kitti_bot.*` táblák és a core portfólió érintetlenek.
 - Továbbra is minden érdemi kar negatív; a `best-prob-per-match` +1,5%-a
   CI-je tartalmazza a nullát, nem bizonyított edge.
 
+## Kiegészítés (este) — második futtatás és bugfixek
+
+A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
+
+### Bugfix 1 — DNB döntetlen void (nem vesztes mindkét oldalon)
+
+- A dnb döntetlen korábban `Some(false)` volt (mindkét kimenetel veszít),
+  pedig a Draw No Bet döntetlennél visszaadja a tétet. Javítva:
+  `prediction::market::settled` → `None` (void, kizárva a mintából);
+  `kittybot::math` új `leg_is_void` + `settlement_legs` void lábként (1.00
+  odds) számolja, a `settle_leg` void magyarázatot ad; az API dnb-kalibrációja
+  kizárja a döntetleneket. Új tesztek: `market.rs` (dnb döntetlen None),
+  `math.rs` (`dnb_draw_is_void_and_refunds_the_stake`), API
+  (`dnb_calibration_excludes_draws`).
+- Hatás a mérésre: `market-dnb` −45,1% → −18,5% (a 46 döntetlen meccs 92
+  lába void, kimarad).
+
+### Bugfix 2 — piaci minta-fedés (`observation_market_samples`)
+
+- A lekérdezés a meccs **legfrissebb** megfigyelését vette, függetlenül a
+  piac-tartalomtól; egy későbbi research 1x2 megfigyelés elrejtette a korábbi
+  tipplap dnb/clean-sheet árat. Ablak-mérés: dnb 218 → 78, home clean sheet
+  225 → 78, away clean sheet 220 → 78, dc 381 → 225 meccs.
+- Javítva: a legkésőbbi olyan megfigyelés nyer, amelyik tartalmazza a kért
+  piacot. Új storage-regressziós teszt
+  (`later_observation_without_the_market_does_not_hide_an_earlier_price`).
+- Hatás: a labor jelöltjei 2 681 → 4 139; a piac-karok fedése: dc 915 láb,
+  dnb 238, home clean sheet 338, away clean sheet 334.
+
+### Mért eredmény — 2. futtatás (7 piac, 2026-12-18 – 12-22, v2 modell)
+
+4 139 jelölt, 328 meccs, 92 void (46 dnb döntetlen).
+
+| kar | tét | találat% | ROI | CI95 | átl.odds |
+|---|---:|---:|---:|---|---:|
+| all-flat | 4047 | 49.7% | -14.0% | [-17.2%, -10.9%] | 2.27 |
+| edge>=0.05 | 1001 | 35.2% | -21.1% | [-29.0%, -13.2%] | 3.32 |
+| best-prob-per-match | 328 | 82.6% | +1.4% | [-5.0%, +7.7%] | 1.35 |
+| high-odds>=3.5 | 554 | 15.3% | -33.8% | [-47.0%, -20.5%] | 5.12 |
+| high-odds>=5.0 | 177 | 6.8% | -59.1% | [-81.7%, -36.4%] | 7.39 |
+| draw-hunt | 328 | 24.1% | -12.2% | [-29.6%, +5.2%] | 3.90 |
+| market-dc | 915 | 66.7% | -14.4% | [-18.5%, -10.3%] | 1.36 |
+| market-dnb | 238 | 50.0% | -18.5% | [-29.9%, -7.0%] | 2.19 |
+| market-home-clean-sheet | 338 | 50.0% | -18.6% | [-29.2%, -8.0%] | 2.30 |
+| market-away-clean-sheet | 334 | 50.0% | -15.4% | [-27.5%, -3.2%] | 2.59 |
+
+- Ellenőrzés: `cargo fmt --all --check` exit 0; `cargo clippy -p
+  football-prediction -p football-storage -p football-kittybot -p football-api
+  -p footballctl --all-targets -- -D warnings` exit 0; `cargo test -p
+  football-prediction -p football-kittybot -- --test-threads=1` → 31 + 2 + 1
+  passed; `cargo test -p football-storage --test analytics` → 5 passed;
+  `cargo test -p football-api --test model_diagnostics` → 5 passed;
+  `./scripts/db-reset.sh` + `./scripts/db-check.sh` → dev OK, test OK (0 sor),
+  exit 0 (az API-teszt után a test-DB 13 sort hagyott, a reset törölte).
+- Nem futtatott: teljes `cargo test --workspace`; a telepes daemon/API a régi
+  binárist futtatja (a lab parancs CLI-oldali, a javított mérési SQL a
+  következő daemon-telepítésig nem él).
+
 ## Következő döntési pont
 
 1. Az eredmény alapján: engedjük-e napi labor-futtatásba a karokat (külön
    `kitti_lab.*` séma, lapos tét), és mely karok kapjanak nagyobb keretet?
-2. Az `odd_even` piac árforrásának beszerzése (jelenleg 0 láb).
-3. A magas odds kar csökkentése/tiltása a laborban a mért -28…-59% ROI alapján,
+2. Az `odd_even` piac szünetel (nincs ára); ha később lesz forrás, visszakerül.
+3. A magas odds kar csökkentése/tiltása a laborban a mért -34…-59% ROI alapján,
    vagy maradjon referencia-mérceként?

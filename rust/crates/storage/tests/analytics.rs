@@ -256,6 +256,125 @@ async fn market_samples_cover_dc_dnb_and_alias() {
     }
 }
 
+/// 2026-12-23: a piaci minta a legkésőbbi olyan megfigyelést veszi, amelyik
+/// TARTALMAZZA a kért piacot. Egy későbbi, csak 1x2-t tartalmazó megfigyelés
+/// nem takarhatja el a korábbi dnb árat.
+#[tokio::test]
+async fn later_observation_without_the_market_does_not_hide_an_earlier_price() {
+    let pool = test_pool().await;
+    let (match_id, _source_id) = seed_min_match(&pool).await;
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,1,1)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .expect("eredmény");
+
+    let source_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO ops.source (id, code, display_name) VALUES ($1,'research','Research')
+         ON CONFLICT (code) DO UPDATE SET display_name=EXCLUDED.display_name RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .fetch_one(&pool)
+    .await
+    .expect("source");
+    let artifact_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO raw.artifact
+         (id, content_sha256, compression, byte_size, storage_key, media_type)
+         VALUES ($1,$2,'none',0,$3,'application/json')",
+    )
+    .bind(artifact_id)
+    .bind(format!("sha-{artifact_id}"))
+    .bind(format!("key-{artifact_id}"))
+    .execute(&pool)
+    .await
+    .expect("artifact");
+    let capture_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO raw.capture
+         (id, source_id, artifact_id, endpoint_key, request_url, requested_at,
+          received_at, http_status, adapter_version, parser_version, request_key)
+         VALUES ($1,$2,$3,'day','https://example.test/day',now(),now(),200,'t','p',$4)",
+    )
+    .bind(capture_id)
+    .bind(source_id)
+    .bind(artifact_id)
+    .bind(format!("req-{capture_id}"))
+    .execute(&pool)
+    .await
+    .expect("capture");
+
+    let key = format!("fm:multi-{match_id}");
+    sqlx::query(
+        "INSERT INTO identity.source_entity_ref
+         (id, source_id, entity_kind, source_entity_id, entity_id, method)
+         VALUES ($1,$2,'match',$3,$4,'fixture_seed')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(source_id)
+    .bind(&key)
+    .bind(match_id)
+    .execute(&pool)
+    .await
+    .expect("ref");
+
+    let earlier = serde_json::json!({
+        "quotes": [
+            {"market":"dnb","outcome":"home","line":0,"price":1.55,"bookmaker":"Tippmix","phase":"opening"},
+            {"market":"dnb","outcome":"away","line":0,"price":2.60,"bookmaker":"Tippmix","phase":"opening"},
+        ],
+        "market_count": 1,
+    });
+    let later = serde_json::json!({
+        "quotes": [
+            {"market":"1x2","outcome":"home","line":0,"price":2.00,"bookmaker":"Research","phase":"opening"},
+            {"market":"1x2","outcome":"draw","line":0,"price":3.40,"bookmaker":"Research","phase":"opening"},
+            {"market":"1x2","outcome":"away","line":0,"price":3.80,"bookmaker":"Research","phase":"opening"},
+        ],
+        "market_count": 1,
+    });
+    for (observed_at, payload, tag) in [
+        ("2026-11-14T08:00:00Z", earlier, "earlier"),
+        ("2026-11-14T10:00:00Z", later, "later"),
+    ] {
+        sqlx::query(
+            "INSERT INTO stage.observation
+             (id, source_id, capture_id, entity_kind, aspect, natural_key,
+              source_record_key, observed_at, normalized_payload,
+              schema_version, quality_flags, content_hash)
+             VALUES ($1,$2,$3,'match','match_odds',$4,$5,$6,$7,'1.0','{}',$8)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(source_id)
+        .bind(capture_id)
+        .bind(format!("{key}-{tag}"))
+        .bind(&key)
+        .bind(
+            chrono::DateTime::parse_from_rfc3339(observed_at)
+                .expect("observed_at")
+                .with_timezone(&chrono::Utc),
+        )
+        .bind(&payload)
+        .bind(format!("hash-{tag}-{match_id}"))
+        .execute(&pool)
+        .await
+        .expect("observation");
+    }
+
+    let from = NaiveDate::from_ymd_opt(2026, 11, 14).unwrap();
+    let dnb = analytics::observation_market_samples(&pool, from, from, "dnb")
+        .await
+        .unwrap();
+    assert_eq!(dnb.len(), 1, "a dnb ára a korábbi megfigyelésből jön");
+    assert!((dnb[0].odds_a - 1.55).abs() < 1e-9);
+    assert!((dnb[0].odds_b - 2.60).abs() < 1e-9);
+    let one = analytics::observation_market_samples(&pool, from, from, "1x2")
+        .await
+        .unwrap();
+    assert_eq!(one.len(), 1, "az 1x2 ára a későbbi megfigyelésből jön");
+    assert!((one[0].odds_a - 2.00).abs() < 1e-9);
+}
+
 /// A minta egyetlen `as_of`-pillanatból jön: két futás sorai nem keverednek.
 #[tokio::test]
 async fn prediction_samples_do_not_mix_as_of() {

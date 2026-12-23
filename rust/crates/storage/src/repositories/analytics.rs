@@ -116,9 +116,17 @@ pub async fn observation_market_samples(
         return Ok(Vec::new());
     };
     let names: Vec<String> = spec.names.iter().map(|n| (*n).to_string()).collect();
-    let sql = r#"WITH pre AS (
-         SELECT DISTINCT ON (r.entity_id)
-                r.entity_id AS match_id, o.observed_at, o.normalized_payload
+    let sql = r#"WITH candidates AS (
+         -- A kért piacot tartalmazó megfigyelések; a `market_name` a lista
+         -- első olyan neve, amelyik szerepel a payloadban (a kanonikus `dc`
+         -- előbb, mint a Tippmix `double_chance` alias).
+         SELECT r.entity_id AS match_id, o.observed_at, o.normalized_payload,
+                (SELECT q->>'market'
+                   FROM jsonb_array_elements(o.normalized_payload->'quotes') q
+                  WHERE q->>'market' = ANY($3)
+                  GROUP BY 1
+                  ORDER BY min(array_position($3::text[], q->>'market')), 1
+                  LIMIT 1) AS market_name
            FROM stage.observation o
            JOIN identity.source_entity_ref r
              ON r.source_entity_id = o.source_record_key AND r.entity_kind = 'match'
@@ -126,18 +134,17 @@ pub async fn observation_market_samples(
           WHERE o.aspect = 'match_odds'
             AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
             AND o.observed_at < m.kickoff_at
-          ORDER BY r.entity_id, o.observed_at DESC
        ), mk AS (
-         -- Egy pillanat, egy piac-név: a lista első olyan neve, amelyik
-         -- szerepel a payloadban (a kanonikus `dc` előbb, mint az alias).
-         SELECT p.match_id, p.observed_at, p.normalized_payload,
-                (SELECT q->>'market'
-                   FROM jsonb_array_elements(p.normalized_payload->'quotes') q
-                  WHERE q->>'market' = ANY($3)
-                  GROUP BY 1
-                  ORDER BY min(array_position($3::text[], q->>'market')), 1
-                  LIMIT 1) AS market_name
-           FROM pre p
+         -- 2026-12-23: meccsenként a legkésőbbi olyan megfigyelés, amelyik
+         -- TARTALMAZZA a kért piacot. Korábban a legfrissebb megfigyelés
+         -- nyert: ha egy későbbi más forrás (pl. research 1x2) nem
+         -- tartalmazta a dnb/clean sheet árat, a korábbi tipplap ár elveszett
+         -- (az ablakban dnb 218 → 78, clean sheet 225 → 78 meccs).
+         SELECT DISTINCT ON (c.match_id, c.market_name)
+                c.match_id, c.observed_at, c.normalized_payload, c.market_name
+           FROM candidates c
+          WHERE c.market_name IS NOT NULL
+          ORDER BY c.match_id, c.market_name, c.observed_at DESC
        ), bm AS (
          SELECT k.match_id, k.observed_at, k.normalized_payload, k.market_name,
                 (SELECT q->>'bookmaker'
