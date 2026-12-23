@@ -151,7 +151,9 @@ nem változik, a core bot és portfólió sértetlen.
   `cargo test -p football-kittybot -- --test-threads=1` (31 + 3 + 1 passed);
   `cargo test -p football-worker --test lab_schedule` (6 passed);
   `./scripts/db-reset.sh` + `./scripts/db-check.sh` (dev 70 tábla, test 0 sor).
-- **Nem történt meg**: a daemon újratelepítése (a futó daemon a régi binárist
-  futtatja, ezért az automatikus napi futás a telepítésig nem él); a napi
-  futás első éles automatikus futása.
+- **Élesítés (2026-12-23 10:39 helyi)**: build + `install-footballd-agent.sh`
+  (külön felhasználói kérésre); az első automatikus futás 10:40:26 helyi:
+  `napi Kitti Labor kész run_date=2026-12-23 … samples=4139 matches=328
+  arms=18 elapsed_ms=10941`; 1 `run` sor, 18 `arm_result` sor, a következő
+  tickek nem ismételték, a core portfólió 134 sor maradt.
 - Üzemeltetési útmutató: `docs/operations/kitti-labor.md`.

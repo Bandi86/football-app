@@ -219,6 +219,16 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
   football-kittybot -- --test-threads=1` → 31 + 3 + 1 passed;
   `cargo test -p football-worker --test lab_schedule` → 6 passed;
   `db-reset.sh` + `db-check.sh` → dev 70 tábla, test 0 sor, exit 0.
-- [ ] Nem történt meg: a daemon újratelepítése (`install-footballd-agent.sh`)
-  — a futó daemon a régi binárist futtatja, ezért az automatikus napi futás
-  a telepítésig nem él; külön döntés.
+- [x] Daemon újratelepítés (2026-12-23 10:39 helyi, külön felhasználói
+  kérésre): `cargo build -p footballd --features obscura` (`Finished dev`,
+  exit 0) + `./scripts/install-footballd-agent.sh` → `agent telepítve és
+  elindítva: hu.bandi86.football.v2`, `state = running`, pid 41358. A kézi
+  próba `2026-12-23` sora előtte törölve (saját teszt-sor), hogy az első
+  automatikus futás lefusson.
+- [x] Első automatikus futás: `2026-12-23T09:40:26Z INFO football_worker::lab:
+  napi Kitti Labor kész run_date=2026-12-23 date_from=2026-11-23
+  date_to=2026-12-22 model_version=dixon-coles-eb-v2-temp-opp-rho markets=7
+  samples=4139 matches=328 arms=18 elapsed_ms=10941`. A következő tickek nem
+  ismételték (naplóban 1 sor, 0 lab/tick hiba); DB: `kitti_lab.run` 1 sor,
+  `kitti_lab.arm_result` 18 sor, minden kar `staked = bets` (lapos tét),
+  core portfólió 134 → 134.
