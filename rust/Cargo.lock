@@ -939,6 +939,7 @@ dependencies = [
  "football-domain",
  "football-identity",
  "football-ingest",
+ "football-kittybot",
  "football-measure",
  "football-storage",
  "football-verification",
