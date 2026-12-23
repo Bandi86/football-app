@@ -592,3 +592,110 @@ Branch: `feat/forebet-research-integracio` (`0cf0e82`); a párhuzamos
 - A globális (teljes történetre vetített) `footballctl integrity` ebben a
   körben nem futott (~20 perc); helyette a 2026-08-28…12-23 ablak és a
   célzott SQL/match-ref ellenőrzések futottak.
+
+## 2026-12-23-i folytatás II — maradék 32 cross-day `date_only` placeholder cancel
+
+Branch: `feat/forebet-research-integracio` (`4b72eb7`); a párhuzamos
+`feat/kitti-labor-backtest` és a WIP fájl érintetlen.
+
+### Induló állapot
+
+- [x] 32 maradék cross-day `date_only` placeholder (`scheduled`, múltbeli,
+  eredmény nélkül, aktív `v1-*` match-ref, nincs odds/insight), amelyeknek
+  ugyanabban a versenyben+szezonban volt exact párja ≤10 napon belül:
+  12 AFCON Qualification (11-15), 2 Paraguay (11-15), 2 Ecuador (11-29),
+  1 Liga Portugal 2 (11-30), 5 Qatar Stars League (12-03/04/05), 2 Ghána PL
+  (12-04), 1 dél-afrikai PSL (12-05), 3 (12-06: Liga 3, NPFL, Liga Portugal 2),
+  3 (12-20: PSL, Liga Portugal 2 ×2), 1 holland Eerste Divisie (12-21).
+
+### Elvégzett javítások
+
+- [x] `scripts/archive/2026-12/2026-12-23-dateonly-crossday-remaining-cancel.sql`
+  (dry-run `cel_osszesen=32`, majd `-v apply=true`, rc=0): mind a 32 sor
+  `status='canceled'`, `duplicate_placeholder=true`, 32 `ops.audit_event`
+  (`duplicate_fixture_cancel`, `batch=dateonly-crossday-remaining-2026-12-23`,
+  `old_row` + `winner_id` + `dday` + `policy`):
+  - **28 `date-only-crossday-finished-2026-12-23`** (dday −7…+2): 14 későbbre
+    dátumozott placeholder lejátszott exact pár mellett (dday −2…−7), 12 AFCON
+    (11-15 placeholder a 11-13-i fordított és a 11-17-i azonos irányú lejátszott
+    exact visszavágó között), 2 Ghána (12-04 placeholder, 11-29-i elavult
+    `scheduled` exact + 12-06-i lejátszott exact pár mellett);
+  - **4 `date-only-crossday-upcoming-2026-12-23`** (dday +3): Orlando Pirates–
+    Stellenbosch FC (exact 12-08 `postponed`), Durban City–Chippa United
+    (exact 12-23 17:30 `postponed`), Portimonense–Lusitania Lourosa (exact
+    12-23 18:00 `scheduled`), Tondela–Benfica B (exact 12-23 20:15 `scheduled`)
+    — utóbbi kettő exact párja 12-23 06:31/06:32-kor jött létre, ezért maradt ki
+    a 12-22-i upcoming scriptből.
+- [x] Bizonyíték (DB + külső forrás):
+  - AFCON: a 12 placeholder napján (11-15) egyik csapatnak sincs exact meccse;
+    a két valódi láb 11-13 és 11-17, mindkettő `finished` azonos eredménnyel
+    (1:1, 0:0, 0:1, 2:0, 1:2, 2:1, 1:1, 0:0, 1:3, 0:1, 0:2, 0:0);
+  - Paraguay 11-15 placeholder: Luqueño–2 de Mayo exact 11-09 22:30 `finished`
+    3:0; Sportivo San Lorenzo–Rubio Ñú exact 11-09 20:00 `finished` 2:2;
+  - Ecuador 11-29: Delfín–Orense 11-27 19:00 0:3, Deportivo Cuenca–Manta 11-27
+    21:30 3:0 (exact `finished`); Liga Portugal 2 11-30: Sporting CP B–Amarante
+    11-28 18:00 2:1; Liga 3 12-06: AD Marco 09–Varzim 12-04 20:00 1:1; NPFL
+    12-06: Kun Khalifat–Nasarawa United 12-04 15:00 0:0; Liga Portugal 2 12-06:
+    Leixões–Feirense 12-04 18:00 0:1; Eerste Divisie 12-21: PSV II–FC Eindhoven
+    12-18 19:00 1:2;
+  - Qatar 12-03/04/05: a placeholderek az előző (11-27…29-i) forduló azonos
+    párosításainak (`finished` 0:2, 1:0, 1:2, 2:2, 2:2) másolatai; a 12-03…05-i
+    valódi fordulóban a csapatok más ellenfelekkel játszottak (Shamal–Al-Arabi,
+    Al Ahli Doha–Al-Sadd, Al-Shahaniya–Al-Gharafa, Al-Sailiya–Al-Duhail,
+    Qatar–Al-Wakrah, Lusail SC–Al-Rayyan);
+  - Ghána 12-04: Asante Kotoko–Hearts of Oak exact 12-06 17:00 `finished` 2:0
+    (Flashscore/PredictStats/pulse.com.gh), Heart of Lions–Vision FC exact
+    12-06 15:00 `finished` 1:0 (WorldFootball/Facebook GPL eredmény);
+  - jövőbeli/aktuális exact pár: Portimonense–Lusitania Lourosa és Tondela–
+    Benfica B 2026-12-23 18:00/20:15 (BTFStats, telefootball, NTSportLab);
+    Orlando Pirates–Stellenbosch 2026-12-08 `postponed` (The South African /
+    nowinsa.co.za); Durban City–Chippa United exact 12-23 17:30 `postponed`
+    (openfoot + espn ref).
+- [x] **Összesített hatás**: `core.match` **1 234 803** (változatlan); a 32 sor
+  `canceled` + `duplicate_placeholder=true`; a cross-day `date_only`
+  placeholder keresés találata **0**; `ops.dedupe_archive` **49 053**,
+  `ops.entity_merge_archive` **2 621** változatlan.
+
+### Ellenőrzések
+
+- [x] `reverify` a 9 érintett napra: 11-15 **588**, 11-29 **678**, 11-30
+  **140**, 12-03 **129**, 12-04 **238**, 12-05 **806**, 12-06 **654**,
+  12-20 **659**, 12-21 **105** meccs, **3997 meccs / 0 hiba** (a 12-05/06/20/21
+  napokon 1/1/2/5 preexisting `MATERIAL_SOURCE_CONFLICT` withheld, nem a mostani
+  változás).
+- [x] `dedupe fixtures --from 2026-11-01 --to 2026-12-23` dry-run: 0 csoport,
+  0 biztonságos, 0 kockázatos, 0 merge.
+- [x] `footballctl integrity --from 2026-11-01 --to 2026-12-23`: exit 0,
+  `OK — de ADATHIÁNY`, **0/0/0 hard-fail** (duplikált kickoff 0, duplikált
+  fixture-csoport 0, feloldatlan cross-source 0, same-instant 0, same-day 0,
+  árva provenance 0, aktív ref összevont entitásra 0, aktív match-ref meccs
+  nélkül 0, pending review 0, failed job 0, nyitott breaker 0), 49 stale
+  scheduled, 2536 withheld, 3491 eredményhiány miatt visszatartva.
+- [x] `footballctl integrity-check match-refs`: 0, exit 0.
+- [x] Közvetlen DB-ellenőrzés: a 32 célából 32 `canceled` +
+  `duplicate_placeholder=true`; 32 `duplicate_fixture_cancel` audit esemény
+  (28 finished + 4 upcoming policy); a 32 placeholder old_row `scheduled`,
+  `duplicate_placeholder=false`; remaining cross-day placeholder 0.
+
+### Visszaállítás
+
+- `scripts/archive/2026-12/rollback-2026-12-23-dateonly-crossday-remaining-cancel.sql`
+  (a `batch=dateonly-crossday-remaining-2026-12-23` audit `old_row` alapján
+  visszaállítja `status` + `duplicate_placeholder` + `updated_at` mezőket;
+  új `duplicate_fixture_cancel_reverted` auditot ír; visszaállítható sorok:
+  32).
+
+### Nyitott pontok
+
+- Belga footballdata/v1 csapat-szétválás szélesebb köre (`Lokeren`/`Lokeren
+  Oost-Vlaanderen`, `Germinal`/`Beerschot VAC`, Standard, Lommel, Aalst,
+  Beveren, Molenbeek stb.) — külön döntési pont.
+- Ghána: a 3. 12-04-i placeholder (`Medeama`–`Karela United`, `v1-2606044`)
+  csapatnév-szétválás miatt (`Medeama` vs `Medeama SC`) nem volt azonos
+  entitású exact párral; a 9 db 11-29-i elavult exact `scheduled` sor
+  (`fm:5975113`…`5975121`) cross-day exact duplikátum a 12-05/06-i lejátszott
+  meccsek mellett — külön team-split/dedupe szelet. Hasonló név-szétválások:
+  `Qatar`/`Al-Shamal`/`Al-Ahli` vs `Shamal`/`Al Ahli Doha`.
+- Globális (teljes történetre vetített) `footballctl integrity` (~20 perc)
+  nem futott ebben a körben; a 2026-11-01…12-23 ablak + célzott SQL/match-ref
+  ellenőrzések futottak.
