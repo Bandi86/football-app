@@ -214,3 +214,43 @@ nem változik, a core bot és portfólió sértetlen.
   korábbi napi futás).
 - **Költség:** a teljes napi futás kb. 45 s (4 verzió × 8 scope), a tick
   ennyivel lassabb naponta egyszer.
+
+
+## 13. 2026-12-23 — a review további találatainak javítása (2, 4–15)
+
+- **2. Legfrissebb verzió a Brier-riasztáshoz:** `latest_model_version`,
+  visszaesés a verziólista utolsójára; a mérések SQL-je most két mérési
+  sort párosít (`prev_*`/`curr_*`), nincs Rust-oldali szétválasztás (8. pont).
+- **4. Migrációk visszaállítási útja:** az üzemeltetési doki „Visszaállítás”
+  szakasza leírja az 0055–0057 visszavonását (a már alkalmazott 0056 fájl nem
+  változott, hogy a checksum egyezzen).
+- **5. Egy napi futtató:** `run_daily` törölve; `resolve_version` +
+  `run_daily_scopes`/`run_scopes_for_version`; a CLI és a tesztek ezeket
+  használják.
+- **6. Kevesebb sor piac-szűrten:** `market:*` scope-nál csak a nem üres
+  (`bets > 0` vagy `excluded > 0`) karok tárolódnak.
+- **7. Kevesebb lekérdezés a riasztásnál:** a frissen tárolt `all` futás id-jét
+  a worker átadja (`fresh_all_runs`), a karok egy lekérdezéssel jönnek
+  (`run_arms_many`, `run_id = ANY($1)`); a `latest_all_run_on_date` törölve.
+- **8. Brier-párosítás SQL-ben** (lásd 2. pont).
+- **9. Típusos scope:** `ScopedRun { scope, run_id, report }`, `SCOPE_ALL`
+  konstans, `is_market_scope`, a SQL is bindolja a `scope = 'all'` értéket.
+- **10. `recent_runs` ablaka:** `today: NaiveDate` paraméter (a CLI a helyi
+  mai napot adja át), nincs rejtett DB-óra.
+- **11. Riport:** alapból csak az `all` futások listája, `--all-scopes`
+  kapcsoló a teljes listához; a fejléc mutatja az összes és az `all` futások
+  számát.
+- **12. Összesítő napló:** `samples_sum`/`matches_sum` (verziókon át
+  összegzett, jelölése egyértelmű), a verziós sorban a verzió saját száma.
+- **13. Költség:** a piaci árak (`fetch_market_prices`) egyszer töltődnek be
+  az ablakra, verzióként csak a predikciók jönnek
+  (`fetch_samples_with_prices`).
+- **14. Riasztás szemantikája:** a doki kimondja, hogy a ROI-romlás a gördülő
+  ablak cseréje miatt is lehet.
+- **15. Scope CHECK:** `0057_kitti_lab_scope_check.sql`:
+  `scope = 'all' OR scope LIKE 'market:%'`.
+- **Ellenőrzés:** fmt, clippy (`-p football-kittybot -p football-worker
+  -p footballctl --all-targets -- -D warnings`), `cargo test -p
+  football-kittybot -- --test-threads=1` (35 + 4 + 1), `cargo test -p
+  football-worker --test lab_schedule` (7), `db-reset.sh` + `db-check.sh`,
+  `cargo build -p footballd --features obscura`.

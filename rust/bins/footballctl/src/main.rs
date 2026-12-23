@@ -111,6 +111,9 @@ enum KittyBotAction {
         /// Hány nap futásait listázza (alap: 3).
         #[arg(long, default_value_t = 3)]
         days: i64,
+        /// Minden scope listázása (alap: csak az `all` futások).
+        #[arg(long, default_value_t = false)]
+        all_scopes: bool,
     },
     /// Kitti Labor: olvasó backtest a történelmi predikciókon és a kickoff
     /// előtti piaci árakon (stratégia-karok, lapos tét, edge-kapu nélkül).
@@ -1646,13 +1649,23 @@ async fn main() -> Result<()> {
                     );
                 }
             }
-            KittyBotAction::LabReport { days } => {
-                let runs = football_kittybot::lab_store::recent_runs(&pool, days).await?;
+            KittyBotAction::LabReport { days, all_scopes } => {
+                let today = chrono::Local::now().date_naive();
+                let runs = football_kittybot::lab_store::recent_runs(&pool, days, today).await?;
+                let listed: Vec<_> = runs
+                    .iter()
+                    .filter(|run| {
+                        all_scopes || run.scope == football_kittybot::lab_store::SCOPE_ALL
+                    })
+                    .collect();
                 println!(
-                    "Kitti Labor riport (utolsó {days} nap): {} futás",
-                    runs.len()
+                    "Kitti Labor riport (utolsó {days} nap): {} futás ({} all)",
+                    runs.len(),
+                    runs.iter()
+                        .filter(|run| run.scope == football_kittybot::lab_store::SCOPE_ALL)
+                        .count()
                 );
-                for run in &runs {
+                for run in listed {
                     println!(
                         "  {} {:<36} scope={:<24} minta={} meccs={}",
                         run.run_date, run.model_version, run.scope, run.samples, run.matches

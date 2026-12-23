@@ -27,8 +27,11 @@ a régit (tranzakcióban).
   Így a régebbi verzió (pl. `dixon-coles-eb-v1`) a saját történetén is mérődik,
   nem csak a legfrissebb.
 - Verziónként egy `all` futás és piaconként egy-egy `market:<piac>` futás
-  készül, ugyanazon a betöltött mintán. A piac-szűrt futás csak az adott piac
-  jelöltjeit pontozza, így a piacok nem keverednek.
+  készül, ugyanazon a betöltött mintán; a piaci árakat a worker egyszer
+  tölti be az ablakra, és minden verzió ugyanazt használja. A piac-szűrt
+  futás csak az adott piac jelöltjeit pontozza, így a piacok nem keverednek;
+  piac-szűrten csak a nem üres karok tárolódnak. A `scope` formátumát a DB
+  kényszeríti: `all` vagy `market:%`.
 - A karok a `default_arms()` listája (19 kar, benne a `high-odds-3.5-5.0` sáv).
 
 ## Kar-verdikt
@@ -89,11 +92,14 @@ A napi futás után naplóz (csak `warn`, nem ír adatbázist):
   `all` futás között, karonként, ha mindkettőben legalább 100 láb van, és a
   ROI legalább 10 százalékpontot romlott. Napló: `Kitti Labor riasztás: kar
   ROI romlott` (`arm`, `previous_roi`, `current_roi`, `drop`).
-- **Piac Brier romlás:** a legfrissebb modellverzió utolsó két
-  `analytics.measurement` sora között, piaconként, ha mindkettőben legalább
-  100 minta van, és a Brier legalább 0,02-dal nőtt. Napló: `Kitti Labor
-  riasztás: piac Brier romlott` (`market`, `previous_brier`, `current_brier`,
-  `increase`).
+- **Piac Brier romlás:** a legfrissebb rögzített modellverzió (amelyik az
+  ablakban van) utolsó két `analytics.measurement` sora között, piaconként,
+  ha mindkettőben legalább 100 minta van, és a Brier legalább 0,02-dal nőtt.
+  Napló: `Kitti Labor riasztás: piac Brier romlott` (`market`,
+  `previous_brier`, `current_brier`, `increase`).
+
+A ROI-romlás a gördülő 30 napos ablak cseréje miatt is bekövetkezhet (régi
+meccsek kiesnek), nem csak új eredmény miatt: a riasztás jelzés, nem ítélet.
 
 Az első napon nincs korábbi futás, ezért nincs riasztás; a mai futás lesz a
 holnapi összehasonlítás alapja.
@@ -101,8 +107,22 @@ holnapi összehasonlítás alapja.
 ## Riport
 
 ```bash
-footballctl kitty-bot lab-report --days 5
+footballctl kitty-bot lab-report --days 5            # napi `all` futások + verdikt
+footballctl kitty-bot lab-report --days 5 --all-scopes  # minden scope listája
 ```
+
+## Visszaállítás (migrációk)
+
+- `0057_kitti_lab_scope_check.sql`: `ALTER TABLE kitti_lab.run DROP CONSTRAINT
+  IF EXISTS run_scope_format_check;`
+- `0056_kitti_lab_scopes.sql`: csak akkor vonható vissza, ha egy napra
+  verzióként és scope-onként legfeljebb egy sor van; előbb törölni kell a
+  többi sort, utána `ALTER TABLE kitti_lab.run DROP CONSTRAINT
+  IF EXISTS run_run_date_model_version_scope_key; ALTER TABLE kitti_lab.run
+  DROP COLUMN IF EXISTS scope; ALTER TABLE kitti_lab.run ADD CONSTRAINT
+  run_run_date_key UNIQUE (run_date);`
+- `0055_kitti_lab.sql`: `DROP SCHEMA kitti_lab CASCADE;` (csak a labor-adatot
+  törli, a `kitti_bot.*` portfóliót nem).
 
 ## `odd_even` — nincs árforrás (2026-12-23)
 

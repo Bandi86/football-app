@@ -54,25 +54,20 @@ pub async fn production_model_versions_in_window(
     Ok(versions)
 }
 
-/// Történelmi labor-jelöltek: predikció + kickoff előtti ár + devigolt fair
-/// valószínűség + eredmény. Minden láb csak akkor kerül be, ha van hozzá
-/// kickoff előtti piaci ár az adott piacon.
-pub async fn fetch_samples(
+/// Piaci árak: `(meccs, piac, kimenetel)` → `(ár, devigolt fair
+/// valószínűség)`. A kickoff előtti legkésőbbi megfigyelésből, egy
+/// fogadóirodából, a piac saját devigjével. A verzióktól független, ezért a
+/// hívó egyszer töltheti be és több verzióhoz is használhatja.
+pub type MarketPrices = HashMap<(Uuid, String, String), (f64, f64)>;
+
+/// A piaci árak betöltése az ablakra (verzióktól független).
+pub async fn fetch_market_prices(
     pool: &PgPool,
     from: NaiveDate,
     to: NaiveDate,
-    model_version: &str,
     markets: &[&str],
-) -> Result<Vec<LabCandidate>> {
-    let predictions =
-        analytics::prediction_market_samples(pool, model_version, from, to, markets).await?;
-    if predictions.is_empty() {
-        return Ok(Vec::new());
-    }
-
-    // (match, piac, kimenetel) → (ár, fair valószínűség). A kickoff előtti
-    // legkésőbbi megfigyelésből, egy fogadóirodából, a piac saját devigjével.
-    let mut odds: HashMap<(Uuid, String, String), (f64, f64)> = HashMap::new();
+) -> Result<MarketPrices> {
+    let mut odds: MarketPrices = HashMap::new();
     for market_name in markets {
         let Some(outcomes) = market::canonical_outcomes(market_name) else {
             continue;
@@ -100,6 +95,25 @@ pub async fn fetch_samples(
                 );
             }
         }
+    }
+    Ok(odds)
+}
+
+/// Történelmi labor-jelöltek: predikció + előre betöltött piaci ár + devigolt
+/// fair valószínűség + eredmény. Minden láb csak akkor kerül be, ha van hozzá
+/// kickoff előtti piaci ár az adott piacon.
+pub async fn fetch_samples_with_prices(
+    pool: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+    model_version: &str,
+    markets: &[&str],
+    odds: &MarketPrices,
+) -> Result<Vec<LabCandidate>> {
+    let predictions =
+        analytics::prediction_market_samples(pool, model_version, from, to, markets).await?;
+    if predictions.is_empty() {
+        return Ok(Vec::new());
     }
 
     let mut out = Vec::new();
@@ -130,6 +144,18 @@ pub async fn fetch_samples(
             .then_with(|| a.outcome.cmp(&b.outcome))
     });
     Ok(out)
+}
+
+/// Történelmi labor-jelöltek egyetlen kiértékeléshez (ár + predikció együtt).
+pub async fn fetch_samples(
+    pool: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+    model_version: &str,
+    markets: &[&str],
+) -> Result<Vec<LabCandidate>> {
+    let odds = fetch_market_prices(pool, from, to, markets).await?;
+    fetch_samples_with_prices(pool, from, to, model_version, markets, &odds).await
 }
 
 /// A backtest lefuttatása az adatbázisból (csak olvasás).

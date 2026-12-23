@@ -22,6 +22,7 @@ use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, NaiveDate, NaiveTime, Utc};
 use chrono_tz::Europe::Budapest;
 use sqlx::PgPool;
+use uuid::Uuid;
 
 use crate::measurement::FailureThrottle;
 
@@ -266,51 +267,71 @@ pub async fn maybe_run(pool: &PgPool, now: DateTime<Utc>) -> Result<LabOutcome> 
     }
 }
 
-/// Az utolsó két mérési pont egy piacra (`analytics.measurement`).
+/// Egy piac utolsó két mérése (`analytics.measurement`), egy sorban párban.
 #[derive(Debug, sqlx::FromRow)]
-struct MeasurementPoint {
+struct MarketBrierPair {
     market: String,
-    sample_size: i32,
-    brier: f64,
+    prev_sample: i32,
+    prev_brier: f64,
+    curr_sample: i32,
+    curr_brier: f64,
 }
 
-const LATEST_TWO_MEASUREMENTS_SQL: &str = "SELECT market, sample_size, brier FROM (
+const LATEST_TWO_MEASUREMENTS_SQL: &str = "WITH ranked AS (
          SELECT market, sample_size, brier,
                 row_number() OVER (PARTITION BY market ORDER BY created_at DESC) AS rn
            FROM analytics.measurement
           WHERE model_version = $1
-     ) t WHERE rn <= 2 ORDER BY market, rn";
+     )
+     SELECT c.market, p.sample_size AS prev_sample, p.brier AS prev_brier,
+            c.sample_size AS curr_sample, c.brier AS curr_brier
+       FROM ranked c
+       JOIN ranked p ON p.market = c.market AND p.rn = 2
+      WHERE c.rn = 1
+      ORDER BY c.market";
 
 /// Napi összehasonlító riasztás: minden verzióra a korábbi `all` futás
 /// karjaihoz képest romlott ROI, és a legfrissebb verzió mérésében a korábbi
 /// méréshez képest romlott piaci Brier. Csak naplóz (`warn`), nem ír.
-async fn emit_alerts(pool: &PgPool, versions: &[String], run_date: NaiveDate) -> Result<()> {
+/// `fresh_all_runs`: az ebben a tickben készült `all` futások (verzió, run_id).
+async fn emit_alerts(
+    pool: &PgPool,
+    versions: &[String],
+    run_date: NaiveDate,
+    fresh_all_runs: &[(String, Uuid)],
+) -> Result<()> {
     use football_kittybot::lab::{ArmRoiPoint, BrierPoint, brier_regressions, roi_regressions};
+    use football_kittybot::lab_store::run_arms_many;
 
-    for version in versions {
+    // A mostani `all` futás a frissen tárolt id, a korábbi a legutóbbi
+    // korábbi napi `all` futás ugyanarra a verzióra.
+    let mut pairs: Vec<(String, Uuid, Uuid)> = Vec::new();
+    for (version, curr_id) in fresh_all_runs {
         let Some(prev) =
             football_kittybot::lab_store::previous_all_run(pool, version, run_date).await?
         else {
             continue;
         };
-        let Some(curr) =
-            football_kittybot::lab_store::latest_all_run_on_date(pool, version, run_date).await?
-        else {
-            continue;
-        };
-        let prev_arms = football_kittybot::lab_store::run_arms(pool, prev.id).await?;
-        let curr_arms = football_kittybot::lab_store::run_arms(pool, curr.id).await?;
-        let points = |arms: &[football_kittybot::lab_store::StoredArm]| -> Vec<ArmRoiPoint> {
-            arms.iter()
-                .filter(|a| a.bets > 0)
-                .map(|a| ArmRoiPoint {
-                    arm: a.arm.clone(),
-                    bets: a.bets as usize,
-                    roi: a.roi,
-                })
-                .collect()
-        };
-        for alert in roi_regressions(&points(&prev_arms), &points(&curr_arms)) {
+        pairs.push((version.clone(), prev.id, *curr_id));
+    }
+    let ids: Vec<Uuid> = pairs
+        .iter()
+        .flat_map(|(_, prev_id, curr_id)| [*prev_id, *curr_id])
+        .collect();
+    let all_arms = run_arms_many(pool, &ids).await?;
+    let points = |run_id: Uuid| -> Vec<ArmRoiPoint> {
+        all_arms
+            .iter()
+            .filter(|(id, arm)| *id == run_id && arm.bets > 0)
+            .map(|(_, arm)| ArmRoiPoint {
+                arm: arm.arm.clone(),
+                bets: arm.bets as usize,
+                roi: arm.roi,
+            })
+            .collect()
+    };
+    for (version, prev_id, curr_id) in &pairs {
+        for alert in roi_regressions(&points(*prev_id), &points(*curr_id)) {
             tracing::warn!(
                 model_version = %version,
                 arm = %alert.arm,
@@ -322,32 +343,34 @@ async fn emit_alerts(pool: &PgPool, versions: &[String], run_date: NaiveDate) ->
         }
     }
 
-    // Piaci Brier: a legfrissebb verzió utolsó két mérése.
-    if let Some(version) = versions.last() {
-        let rows: Vec<MeasurementPoint> = sqlx::query_as(LATEST_TWO_MEASUREMENTS_SQL)
-            .bind(version)
+    // Piaci Brier: a legfrissebb rögzített verzió (amelyik az ablakban van)
+    // utolsó két mérése.
+    let latest = football_kittybot::lab_repository::latest_model_version(pool).await?;
+    let latest = latest
+        .filter(|version| versions.contains(version))
+        .or_else(|| versions.last().cloned());
+    if let Some(version) = latest {
+        let rows: Vec<MarketBrierPair> = sqlx::query_as(LATEST_TWO_MEASUREMENTS_SQL)
+            .bind(&version)
             .fetch_all(pool)
             .await
             .context("legutóbbi két mérés lekérése")?;
-        let mut previous = Vec::new();
-        let mut current = Vec::new();
-        for row in rows {
-            let point = BrierPoint {
-                market: row.market,
-                sample_size: row.sample_size.max(0) as usize,
-                brier: row.brier,
-            };
-            // A lekérdezés piaconként az rn=1 (mai), majd rn=2 (korábbi) sort
-            // adja; a piac első előfordulása a mostani, a második a korábbi.
-            if current
-                .iter()
-                .any(|p: &BrierPoint| p.market == point.market)
-            {
-                previous.push(point);
-            } else {
-                current.push(point);
-            }
-        }
+        let previous: Vec<BrierPoint> = rows
+            .iter()
+            .map(|row| BrierPoint {
+                market: row.market.clone(),
+                sample_size: row.prev_sample.max(0) as usize,
+                brier: row.prev_brier,
+            })
+            .collect();
+        let current: Vec<BrierPoint> = rows
+            .iter()
+            .map(|row| BrierPoint {
+                market: row.market.clone(),
+                sample_size: row.curr_sample.max(0) as usize,
+                brier: row.curr_brier,
+            })
+            .collect();
         for alert in brier_regressions(&previous, &current) {
             tracing::warn!(
                 model_version = %version,
@@ -395,41 +418,45 @@ async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<L
     }
 
     let started = Instant::now();
+    // A piaci árak verzióktól függetlenek: egyszer töltjük be az ablakra.
+    let prices = football_kittybot::lab_repository::fetch_market_prices(pool, from, to, &markets)
+        .await
+        .context("piaci árak betöltése")?;
     let mut runs = 0usize;
     let mut arms = 0usize;
-    let mut samples = 0usize;
-    let mut matches = 0usize;
+    let mut samples_sum = 0usize;
+    let mut matches_sum = 0usize;
     let mut ran_versions = 0usize;
+    let mut fresh_all_runs: Vec<(String, Uuid)> = Vec::new();
     for version in &versions {
         // A már teljes verziót nem futtatjuk újra: csak a hiányzókat pótoljuk.
         if version_complete(version, &scopes, &present) {
             continue;
         }
-        let reports = football_kittybot::lab_store::run_daily_scopes(
-            pool,
-            run_date,
-            from,
-            to,
-            Some(version),
-            &markets,
+        let reports = football_kittybot::lab_store::run_scopes_for_version(
+            pool, run_date, from, to, version, &markets, &prices,
         )
         .await
         .context("napi Kitti Labor futtatása")?;
         ran_versions += 1;
         runs += reports.len();
-        if let Some((_, all)) = reports.iter().find(|(scope, _)| scope == "all") {
-            arms = all.arms.len();
-            samples += all.samples;
-            matches += all.matches;
+        if let Some(all) = reports
+            .iter()
+            .find(|run| run.scope == football_kittybot::lab_store::SCOPE_ALL)
+        {
+            arms = all.report.arms.len();
+            samples_sum += all.report.samples;
+            matches_sum += all.report.matches;
+            fresh_all_runs.push((version.clone(), all.run_id));
             tracing::info!(
                 %run_date,
-                date_from = %all.from,
-                date_to = %all.to,
+                date_from = %all.report.from,
+                date_to = %all.report.to,
                 model_version = %version,
                 runs = reports.len(),
-                samples = all.samples,
-                matches = all.matches,
-                arms = all.arms.len(),
+                samples = all.report.samples,
+                matches = all.report.matches,
+                arms = all.report.arms.len(),
                 "napi Kitti Labor verzió kész"
             );
         }
@@ -443,21 +470,21 @@ async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<L
         ran_versions,
         runs,
         arms,
-        samples,
-        matches,
+        samples_sum,
+        matches_sum,
         elapsed_ms,
         "napi Kitti Labor kész"
     );
-    // Napi összehasonlító riasztás: a korábbi `all` futás és a mai mérés
-    // között romlott karok és piacok. A hiba nem állítja meg a futást (a
-    // tárolás már megtörtént).
-    if let Err(err) = emit_alerts(pool, &versions, run_date).await {
+    // Napi összehasonlító riasztás: a korábbi `all` futás és a mostani között
+    // romlott karok és piacok. A hiba nem állítja meg a futást (a tárolás
+    // már megtörtént).
+    if let Err(err) = emit_alerts(pool, &versions, run_date, &fresh_all_runs).await {
         tracing::warn!(error = %err, "Kitti Labor riasztás hiba, a futás folytatódik");
     }
     Ok(LabOutcome::Ran {
         arms,
-        samples,
-        matches,
+        samples: samples_sum,
+        matches: matches_sum,
         elapsed_ms,
     })
 }

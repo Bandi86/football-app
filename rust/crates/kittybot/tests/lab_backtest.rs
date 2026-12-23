@@ -421,10 +421,19 @@ async fn daily_lab_run_stores_arms_in_kitti_lab_and_leaves_core_portfolio_alone(
     seed_1x2_odds(&pool, match_id, "2026-11-14T10:00:00Z").await;
 
     let day = NaiveDate::from_ymd_opt(2026, 11, 14).unwrap();
-    let (run_id, report) =
-        football_kittybot::lab_store::run_daily(&pool, day, day, day, Some("lab-test"), &["1x2"])
-            .await
-            .expect("napi labor");
+    let scoped = football_kittybot::lab_store::run_daily_scopes(
+        &pool,
+        day,
+        day,
+        day,
+        Some("lab-test"),
+        &["1x2"],
+    )
+    .await
+    .expect("napi labor");
+    let all_run = scoped.iter().find(|r| r.scope == "all").expect("all futás");
+    let run_id = all_run.run_id;
+    let report = &all_run.report;
 
     // A tárolt futás és a karok száma a backtest alap készlete (lapos tét).
     let stored: (String, i32, i32, f64) = sqlx::query_as(
@@ -490,18 +499,27 @@ async fn daily_lab_run_stores_arms_in_kitti_lab_and_leaves_core_portfolio_alone(
     .expect("core portfólió");
     assert_eq!(core_rows, 0, "a labor nem ír a core portfólióba");
 
-    // Ugyanaz a nap újra: a korábbi futás felülíródik, nem duplikálódik.
-    let (again_id, _) =
-        football_kittybot::lab_store::run_daily(&pool, day, day, day, Some("lab-test"), &["1x2"])
-            .await
-            .expect("ismételt napi labor");
+    // Ugyanaz a nap újra: a korábbi futás felülíródik, nem duplikálódik
+    // (naponta verzióra és scope-ra egy sor: all + market:1x2).
+    let again = football_kittybot::lab_store::run_daily_scopes(
+        &pool,
+        day,
+        day,
+        day,
+        Some("lab-test"),
+        &["1x2"],
+    )
+    .await
+    .expect("ismételt napi labor");
+    let again_all = again.iter().find(|r| r.scope == "all").expect("all futás");
+    let again_id = again_all.run_id;
     assert_ne!(again_id, run_id);
     let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM kitti_lab.run WHERE run_date = $1")
         .bind(day)
         .fetch_one(&pool)
         .await
         .expect("futások száma");
-    assert_eq!(runs, 1, "napi kulcs: egy futás naponta");
+    assert_eq!(runs, 2, "napi kulcs: all + market:1x2, felülírva");
     let arm_count: i64 =
         sqlx::query_scalar("SELECT count(*) FROM kitti_lab.arm_result WHERE run_id = $1")
             .bind(again_id)
@@ -576,7 +594,7 @@ async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
     )
     .await
     .expect("scoped futás");
-    let scopes: Vec<&str> = reports.iter().map(|(s, _)| s.as_str()).collect();
+    let scopes: Vec<&str> = reports.iter().map(|r| r.scope.as_str()).collect();
     assert_eq!(scopes, vec!["all", "market:dc", "market:dnb"]);
 
     // A piac-szűrt futás csak az adott piac mintáját tartalmazza.
@@ -594,13 +612,32 @@ async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
     let dc = runs.iter().find(|r| r.0 == "market:dc").expect("dc futás");
     assert_eq!(dc.1, 3, "csak a 3 dc kimenetel");
     assert_eq!(dc.2, 1);
-    assert_eq!(dc.3, arms_len, "minden kar tárolva piac-szűrten is");
+    assert!(
+        dc.3 < arms_len,
+        "piac-szűrten csak a nem üres karok tárolódnak (dc={}, mind={arms_len})",
+        dc.3
+    );
+    let dc_arms: Vec<String> = sqlx::query_scalar(
+        "SELECT a.arm FROM kitti_lab.arm_result a
+           JOIN kitti_lab.run r ON r.id = a.run_id
+          WHERE r.run_date = $1 AND r.scope = 'market:dc' ORDER BY a.arm",
+    )
+    .bind(run_date)
+    .fetch_all(&pool)
+    .await
+    .expect("dc karok");
+    assert!(dc_arms.iter().any(|a| a == "all-flat"));
+    assert!(
+        !dc_arms.iter().any(|a| a == "high-odds>=5.0"),
+        "a 0 lábú kar piac-szűrten nem tárolódik"
+    );
     let all = runs.iter().find(|r| r.0 == "all").expect("all futás");
     assert_eq!(all.1, 5, "3 dc + 2 dnb");
+    assert_eq!(all.3, arms_len, "az all futás mind a 19 kart tárolja");
 
     // A riport olvasó: recent_runs, latest_all_runs, run_arms.
     // 3 nap: a futás a mai napra készült, így a teszt dátum-független.
-    let recent = football_kittybot::lab_store::recent_runs(&pool, 3)
+    let recent = football_kittybot::lab_store::recent_runs(&pool, 3, run_date)
         .await
         .expect("recent");
     assert_eq!(recent.len(), 3);
@@ -614,6 +651,16 @@ async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
         .expect("arms");
     assert_eq!(arms.len() as i64, arms_len);
     assert!(arms.iter().any(|a| a.arm == "high-odds-3.5-5.0"));
+    // Több futás karjai egy lekérdezéssel.
+    let ids: Vec<Uuid> = recent.iter().map(|r| r.id).collect();
+    let many = football_kittybot::lab_store::run_arms_many(&pool, &ids)
+        .await
+        .expect("many arms");
+    assert!(many.len() >= arms_len as usize);
+    assert!(
+        many.iter()
+            .any(|(id, a)| *id == latest[0].id && a.arm == "all-flat")
+    );
 
     drop(guard);
 }

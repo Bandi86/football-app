@@ -299,3 +299,33 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
   --test lab_schedule` → 7 passed.
 - [ ] Nem történt meg: a daemon újratelepítése (a futó daemon még a régi őrrel
   fut; a javítás a következő telepítésig nem él élesben).
+
+
+## Este 6 — a review maradék találatainak javítása (2, 4–15)
+
+- [x] 2/8. Brier-riasztás: a legfrissebb rögzített verzió (amelyik az ablakban
+  van), a mérések SQL-ben párosítva (`prev_*`/`curr_*`).
+- [x] 4. Migráció-visszaállítások dokumentálva (0055–0057), a már alkalmazott
+  0056 fájl változatlan (checksum).
+- [x] 5. `run_daily` törölve, `resolve_version` + `run_daily_scopes` /
+  `run_scopes_for_version`.
+- [x] 6. `market:*` scope-nál csak a nem üres karok tárolódnak.
+- [x] 7. A riasztás a friss `run_id`-t kapja, a karok egy lekérdezéssel
+  (`run_arms_many`); `latest_all_run_on_date` törölve.
+- [x] 9. `ScopedRun`, `SCOPE_ALL` konstans, `is_market_scope`, bindolt scope.
+- [x] 10. `recent_runs(pool, days, today)` — a CLI a helyi mai napot adja át.
+- [x] 11. `lab-report` alapból csak `all` futások, `--all-scopes` a többi.
+- [x] 12. Összesítő napló: `samples_sum`, `matches_sum`.
+- [x] 13. Piaci árak egyszeri betöltés: `fetch_market_prices` +
+  `fetch_samples_with_prices`.
+- [x] 14. Riasztás szemantikája dokumentálva (gördülő ablak).
+- [x] 15. `0057_kitti_lab_scope_check.sql` (scope CHECK), dev és test DB-re
+  alkalmazva (`Applied 57`).
+- [x] Ellenőrzés: fmt exit 0; clippy exit 0; `cargo test -p football-kittybot
+  -- --test-threads=1` → 35 + 4 + 1 passed; `cargo test -p football-worker
+  --test lab_schedule` → 7 passed; `cargo build -p footballd --features
+  obscura` exit 0; `db-reset.sh` + `db-check.sh` exit 0; `lab-report --days 3`
+  élőben lefutott.
+- [ ] Nem történt meg: a daemon újratelepítése (a futó daemon a reggeli
+  binárist futtatja; az új őr, az árak egyszeri betöltése és a riasztás-
+  javítások a következő telepítésig nem élnek élesben).

@@ -13,7 +13,7 @@ use sqlx::{FromRow, PgPool};
 use uuid::Uuid;
 
 use crate::lab::{self, BacktestReport, LabCandidate};
-use crate::lab_repository;
+use crate::lab_repository::{self, MarketPrices};
 
 /// Lapos tét: 1 egység minden lábra. A labor nem kamatoztat és nem használ
 /// Kelly-tét; ez a szerződés része, ezért a DB is kikényszeríti.
@@ -27,10 +27,36 @@ pub fn market_scope(market: &str) -> String {
     format!("market:{market}")
 }
 
+/// Piac-szűrt futás-e a scope (`market:<piac>`).
+pub fn is_market_scope(scope: &str) -> bool {
+    scope.starts_with("market:")
+}
+
+/// Egy frissen lefuttatott, tárolt scope-eredmény.
+#[derive(Debug, Clone)]
+pub struct ScopedRun {
+    pub scope: String,
+    pub run_id: Uuid,
+    pub report: BacktestReport,
+}
+
+/// A modellverzió feloldása: megadott verzió, vagy a legfrissebb rögzített.
+pub async fn resolve_version(pool: &PgPool, model_version: Option<&str>) -> Result<String> {
+    match model_version {
+        Some(version) => Ok(version.to_string()),
+        None => lab_repository::latest_model_version(pool)
+            .await?
+            .context("nincs predikció az adatbázisban (analytics.prediction üres)"),
+    }
+}
+
 /// Egy verzió összes riportjának tárolása EGY tranzakcióban. Ha bármelyik
 /// scope írása elhasal, semmi sem íródik be (nincs félkész verzió), így a
 /// következő tick a teljes verziót újra lefuttatja. Ugyanarra a napra,
 /// verzióra és scope-ra a korábbi sor felülíródik.
+///
+/// Piac-szűrt scope-nál csak a nem üres karok tárolódnak (0 láb és 0 kizárt
+/// láb esetén a kar a piacon nem értelmezhető, nincs mit megőrizni).
 pub async fn store_reports(
     pool: &PgPool,
     run_date: NaiveDate,
@@ -76,7 +102,11 @@ pub async fn store_reports(
         .await
         .context("kitti_lab.run írása")?;
 
+        let keep_empty = !is_market_scope(scope);
         for arm in &report.arms {
+            if !keep_empty && arm.bets == 0 && arm.excluded == 0 {
+                continue;
+            }
             // A CI 2 fogadás alatt NaN; ez a DB-ben NULL, nem hamis nulla.
             let ci_low = arm.roi_ci_low.is_finite().then_some(arm.roi_ci_low);
             let ci_high = arm.roi_ci_high.is_finite().then_some(arm.roi_ci_high);
@@ -124,28 +154,62 @@ pub async fn store_report(
     Ok(ids[0])
 }
 
-/// Egy napi labor-futtatás az `all` scope-ra: backtest + tárolás.
-pub async fn run_daily(
+/// Egy verzió napi futása az előre betöltött piaci árakkal: egy `all` és
+/// piaconként egy `market:<név>` riport, majd egy tranzakciós tárolás.
+pub async fn run_scopes_for_version(
     pool: &PgPool,
     run_date: NaiveDate,
     from: NaiveDate,
     to: NaiveDate,
-    model_version: Option<&str>,
+    model_version: &str,
     markets: &[&str],
-) -> Result<(Uuid, BacktestReport)> {
-    let version = match model_version {
-        Some(version) => version.to_string(),
-        None => lab_repository::latest_model_version(pool)
-            .await?
-            .context("nincs predikció az adatbázisban (analytics.prediction üres)")?,
-    };
-    let report = lab_repository::run_backtest(pool, from, to, Some(&version), markets).await?;
-    let run_id = store_report(pool, run_date, &version, SCOPE_ALL, &report).await?;
-    Ok((run_id, report))
+    prices: &MarketPrices,
+) -> Result<Vec<ScopedRun>> {
+    let samples =
+        lab_repository::fetch_samples_with_prices(pool, from, to, model_version, markets, prices)
+            .await?;
+    let market_names: Vec<String> = markets.iter().map(|m| (*m).to_string()).collect();
+    let mut reports = vec![(
+        SCOPE_ALL.to_string(),
+        lab::run_backtest_memory(from, to, model_version.to_string(), &market_names, &samples),
+    )];
+    for market in markets {
+        let filtered: Vec<LabCandidate> = samples
+            .iter()
+            .filter(|c| c.market == *market)
+            .cloned()
+            .collect();
+        reports.push((
+            market_scope(market),
+            lab::run_backtest_memory(
+                from,
+                to,
+                model_version.to_string(),
+                &[(*market).to_string()],
+                &filtered,
+            ),
+        ));
+    }
+    // A verzió minden scope-ja egy tranzakcióban íródik: részleges verzió
+    // nem maradhat a DB-ben, különben a napi őr késznek látná a napot.
+    let pairs: Vec<(&str, &BacktestReport)> = reports
+        .iter()
+        .map(|(scope, report)| (scope.as_str(), report))
+        .collect();
+    let ids = store_reports(pool, run_date, model_version, &pairs).await?;
+    Ok(reports
+        .into_iter()
+        .zip(ids)
+        .map(|((scope, report), run_id)| ScopedRun {
+            scope,
+            run_id,
+            report,
+        })
+        .collect())
 }
 
-/// Több scope egy napi futásban: egy `all` és piaconként egy `market:<név>`
-/// futás, ugyanazon a betöltött mintán (a minta csak egyszer olvasódik).
+/// Több scope egy napi futásban: a verzió feloldása, a piaci árak egyszeri
+/// betöltése, majd `run_scopes_for_version`.
 pub async fn run_daily_scopes(
     pool: &PgPool,
     run_date: NaiveDate,
@@ -153,43 +217,10 @@ pub async fn run_daily_scopes(
     to: NaiveDate,
     model_version: Option<&str>,
     markets: &[&str],
-) -> Result<Vec<(String, BacktestReport)>> {
-    let version = match model_version {
-        Some(version) => version.to_string(),
-        None => lab_repository::latest_model_version(pool)
-            .await?
-            .context("nincs predikció az adatbázisban (analytics.prediction üres)")?,
-    };
-    let samples = lab_repository::fetch_samples(pool, from, to, &version, markets).await?;
-    let market_names: Vec<String> = markets.iter().map(|m| (*m).to_string()).collect();
-    let mut out = Vec::new();
-
-    let all = lab::run_backtest_memory(from, to, version.clone(), &market_names, &samples);
-    out.push((SCOPE_ALL.to_string(), all));
-
-    for market in markets {
-        let filtered: Vec<LabCandidate> = samples
-            .iter()
-            .filter(|c| c.market == *market)
-            .cloned()
-            .collect();
-        let report = lab::run_backtest_memory(
-            from,
-            to,
-            version.clone(),
-            &[(*market).to_string()],
-            &filtered,
-        );
-        out.push((market_scope(market), report));
-    }
-    // A verzió minden scope-ja egy tranzakcióban íródik: részleges verzió
-    // nem maradhat a DB-ben, különben a napi őr késznek látná a napot.
-    let pairs: Vec<(&str, &BacktestReport)> = out
-        .iter()
-        .map(|(scope, report)| (scope.as_str(), report))
-        .collect();
-    store_reports(pool, run_date, &version, &pairs).await?;
-    Ok(out)
+) -> Result<Vec<ScopedRun>> {
+    let version = resolve_version(pool, model_version).await?;
+    let prices = lab_repository::fetch_market_prices(pool, from, to, markets).await?;
+    run_scopes_for_version(pool, run_date, from, to, &version, markets, &prices).await
 }
 
 /// Egy tárolt futás fejadatai.
@@ -228,15 +259,17 @@ pub struct StoredArm {
 const RUN_COLUMNS: &str = "id, run_date, model_version, scope, date_from, date_to,
      samples, matches, created_at";
 
-/// Az utolsó `days` nap futásai (a mai helyi dátumhoz képest), legújabb elöl.
-pub async fn recent_runs(pool: &PgPool, days: i64) -> Result<Vec<StoredRun>> {
+/// Az utolsó `days` nap futásai a megadott mai naptól (`today`), legújabb elöl.
+/// A `today` paraméter tesztelhetővé teszi az ablakot (nincs rejtett DB-óra).
+pub async fn recent_runs(pool: &PgPool, days: i64, today: NaiveDate) -> Result<Vec<StoredRun>> {
     let days = days.max(1);
     sqlx::query_as::<_, StoredRun>(&format!(
         "SELECT {RUN_COLUMNS} FROM kitti_lab.run
-          WHERE run_date > current_date - ($1::int)
+          WHERE run_date > $2::date - ($1::int)
           ORDER BY run_date DESC, model_version, scope"
     ))
     .bind(days as i32)
+    .bind(today)
     .fetch_all(pool)
     .await
     .context("kitti_lab futások lekérése")
@@ -247,9 +280,10 @@ pub async fn latest_all_runs(pool: &PgPool) -> Result<Vec<StoredRun>> {
     sqlx::query_as::<_, StoredRun>(&format!(
         "SELECT DISTINCT ON (model_version) {RUN_COLUMNS}
            FROM kitti_lab.run
-          WHERE scope = 'all'
+          WHERE scope = $1
           ORDER BY model_version, run_date DESC, created_at DESC"
     ))
+    .bind(SCOPE_ALL)
     .fetch_all(pool)
     .await
     .context("legutóbbi kitti_lab futások lekérése")
@@ -264,48 +298,52 @@ pub async fn previous_all_run(
 ) -> Result<Option<StoredRun>> {
     sqlx::query_as::<_, StoredRun>(&format!(
         "SELECT {RUN_COLUMNS} FROM kitti_lab.run
-          WHERE scope = 'all' AND model_version = $1 AND run_date < $2
+          WHERE scope = $3 AND model_version = $1 AND run_date < $2
           ORDER BY run_date DESC, created_at DESC
           LIMIT 1"
     ))
     .bind(model_version)
     .bind(before)
+    .bind(SCOPE_ALL)
     .fetch_optional(pool)
     .await
     .context("korábbi kitti_lab futás lekérése")
 }
 
-/// Ugyanannak a modellverziónak az adott napi `all` futása (a riasztáshoz).
-pub async fn latest_all_run_on_date(
-    pool: &PgPool,
-    model_version: &str,
-    run_date: NaiveDate,
-) -> Result<Option<StoredRun>> {
-    sqlx::query_as::<_, StoredRun>(&format!(
-        "SELECT {RUN_COLUMNS} FROM kitti_lab.run
-          WHERE scope = 'all' AND model_version = $1 AND run_date = $2
-          ORDER BY created_at DESC
-          LIMIT 1"
-    ))
-    .bind(model_version)
-    .bind(run_date)
-    .fetch_optional(pool)
-    .await
-    .context("napi kitti_lab futás lekérése")
-}
-
 /// Egy futás kar-eredményei a riport sorrendjében (a `run_id` sorrendje nem
 /// számít, ezért az `arm` neve szerint rendezünk).
 pub async fn run_arms(pool: &PgPool, run_id: Uuid) -> Result<Vec<StoredArm>> {
-    sqlx::query_as::<_, StoredArm>(
-        "SELECT arm, description, bets, matches, excluded, staked, payout,
+    let rows = run_arms_many(pool, &[run_id]).await?;
+    Ok(rows.into_iter().map(|(_, arm)| arm).collect())
+}
+
+/// Több futás kar-eredményei egy lekérdezéssel, `(run_id, kar)` párokban.
+pub async fn run_arms_many(pool: &PgPool, run_ids: &[Uuid]) -> Result<Vec<(Uuid, StoredArm)>> {
+    let ids: Vec<Uuid> = {
+        let mut ids = run_ids.to_vec();
+        ids.sort();
+        ids.dedup();
+        ids
+    };
+    if ids.is_empty() {
+        return Ok(Vec::new());
+    }
+    #[derive(FromRow)]
+    struct Row {
+        run_id: Uuid,
+        #[sqlx(flatten)]
+        arm: StoredArm,
+    }
+    let rows: Vec<Row> = sqlx::query_as(
+        "SELECT run_id, arm, description, bets, matches, excluded, staked, payout,
                 profit, roi, roi_ci_low, roi_ci_high, hit_rate, avg_odds, avg_edge
            FROM kitti_lab.arm_result
-          WHERE run_id = $1
-          ORDER BY arm",
+          WHERE run_id = ANY($1)
+          ORDER BY run_id, arm",
     )
-    .bind(run_id)
+    .bind(&ids)
     .fetch_all(pool)
     .await
-    .context("kitti_lab kar-eredmények lekérése")
+    .context("kitti_lab kar-eredmények lekérése")?;
+    Ok(rows.into_iter().map(|row| (row.run_id, row.arm)).collect())
 }
