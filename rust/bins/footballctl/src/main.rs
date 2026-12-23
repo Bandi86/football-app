@@ -122,6 +122,12 @@ enum KittyBotAction {
             default_value = "1x2,ou,btts,dc,dnb,home_clean_sheet,away_clean_sheet"
         )]
         markets: String,
+        /// Az eredmény tárolása a kitti_lab.* sémába (alap: csak kiírja).
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+        /// A kitti_lab.run napja `--apply` esetén (alap: mai helyi dátum).
+        #[arg(long)]
+        run_date: Option<NaiveDate>,
     },
 }
 
@@ -1566,6 +1572,8 @@ async fn main() -> Result<()> {
                 to,
                 model_version,
                 markets,
+                apply,
+                run_date,
             } => {
                 let market_list: Vec<&str> = markets
                     .split(',')
@@ -1613,6 +1621,16 @@ async fn main() -> Result<()> {
                         ci,
                         arm.avg_odds,
                         arm.avg_edge * 100.0
+                    );
+                }
+                if apply {
+                    let day = run_date.unwrap_or_else(|| chrono::Local::now().date_naive());
+                    let run_id =
+                        football_kittybot::lab_store::store_report(&pool, day, &report).await?;
+                    println!(
+                        "kitti_lab.run írva: nap={day} id={run_id} karok={} tét={:.0}/láb",
+                        report.arms.len(),
+                        football_kittybot::lab_store::STAKE_UNIT
                     );
                 }
             }

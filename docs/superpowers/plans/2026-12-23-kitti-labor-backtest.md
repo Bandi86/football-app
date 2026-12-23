@@ -124,3 +124,34 @@ nem változik, a core bot és portfólió sértetlen.
   (−18,5%), `market-home-clean-sheet` 338 (−18,6%), `market-away-clean-sheet`
   334 (−15,4%). Minden kar negatív ROI-jú; a `best-prob-per-match` +1,4%-a
   CI-je a nullát tartalmazza.
+
+## 10. 2026-12-23 este — napi Kitti Labor futtatás (`kitti_lab.*`)
+
+- **Migráció `0055_kitti_lab.sql`**: új `kitti_lab` séma két táblával:
+  `kitti_lab.run` (napi futás, `run_date` egyedi, modellverzió, ablak,
+  piacok, `samples`, `matches`, `stake_unit = 1` kényszerrel) és
+  `kitti_lab.arm_result` (karonkénti eredmény; a CI 2 láb alatt `NULL`).
+  A core `kitti_bot.*` táblák érintetlenek.
+- **`kittybot::lab_store`** (`run_daily`, `store_report`, `STAKE_UNIT = 1`):
+  backtest + tranzakciós tárolás; ugyanarra a napra a korábbi futás
+  felülíródik. A `kittybot::lab::DEFAULT_LAB_MARKETS` a 7 árazott piac.
+- **Worker (`worker::lab`)**: a napi predikció-mérés után, a ciklus-lock
+  alatt fut. Helyi 09:00 (`LAB_AT`) után naponta egyszer; a „már futott ma”
+  állapot a `kitti_lab.run` mai sora; gördülő 30 napos ablak a tegnapi napig;
+  hiba-throttle 60 perc. Env: `LAB_ENABLED`, `LAB_AT`, `LAB_WINDOW_DAYS`,
+  `LAB_MODEL_VERSION` (alapok a kódban). A karok a `default_arms()` 18 karja,
+  lapos tét, edge-kapu nélkül.
+- **CLI**: `footballctl kitty-bot lab ... [--apply] [--run-date YYYY-MM-DD]`.
+- **Éles kézi próba** (dev DB, `--apply --run-date 2026-12-23`, ablak
+  2026-12-18 – 12-22): `kitti_lab.run` 1 sor (`dixon-coles-eb-v2-temp-opp-rho`,
+  4139 minta, 328 meccs, 7 piac, `stake_unit = 1.0000`), `arm_result` 18 sor;
+  a core portfólió sorai 134 → 134 (nem változott).
+- **Kapu**: `cargo fmt --all --check`; `cargo clippy -p football-kittybot -p
+  football-worker -p footballctl --all-targets -- -D warnings`;
+  `cargo test -p football-kittybot -- --test-threads=1` (31 + 3 + 1 passed);
+  `cargo test -p football-worker --test lab_schedule` (6 passed);
+  `./scripts/db-reset.sh` + `./scripts/db-check.sh` (dev 70 tábla, test 0 sor).
+- **Nem történt meg**: a daemon újratelepítése (a futó daemon a régi binárist
+  futtatja, ezért az automatikus napi futás a telepítésig nem él); a napi
+  futás első éles automatikus futása.
+- Üzemeltetési útmutató: `docs/operations/kitti-labor.md`.

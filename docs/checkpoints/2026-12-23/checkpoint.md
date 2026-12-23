@@ -192,3 +192,33 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
 2. Az `odd_even` piac szünetel (nincs ára); ha később lesz forrás, visszakerül.
 3. A magas odds kar csökkentése/tiltása a laborban a mért -34…-59% ROI alapján,
    vagy maradjon referencia-mérceként?
+
+## Este 2 — napi Kitti Labor futtatás (`kitti_lab.*`)
+
+- [x] `db/migrations/0055_kitti_lab.sql`: `kitti_lab.run` + `kitti_lab.arm_result`
+  (lapos tét kényszer: `stake_unit = 1`), külön séma, core `kitti_bot.*`
+  érintetlen. Dev DB: `sqlx migrate run` → `Applied 55/migrate kitti lab`;
+  test DB: `db-reset.sh` → 70 tábla.
+- [x] `rust/crates/kittybot/src/lab_store.rs`: `run_daily` + `store_report`
+  (tranzakció, naponkénti felülírás), `STAKE_UNIT = 1`;
+  `lab::DEFAULT_LAB_MARKETS` (7 árazott piac).
+- [x] `rust/crates/worker/src/lab.rs` + `runner.rs`: napi futás a worker
+  ciklusban (helyi 09:00 után, `kitti_lab.run` mai sor az őr, gördülő 30 nap
+  a tegnapi napig, 60 perces hiba-throttle, `LAB_*` env).
+- [x] `footballctl kitty-bot lab ... --apply [--run-date]`.
+- [x] `scripts/db-check.sh` (70 tábla, `kitti_lab` sorok az üzleti összegben),
+  `scripts/db-reset.sh` (`DROP SCHEMA kitti_lab`), `test_support` truncate.
+- [x] Tesztek: `tests/lab_backtest.rs` új
+  `daily_lab_run_stores_arms_in_kitti_lab_and_leaves_core_portfolio_alone`
+  (18 kar, `staked = bets`, 1 lábas CI NULL, `kitti_bot.*` 0 sor, napi
+  felülírás); `worker/tests/lab_schedule.rs` 6 teszt.
+- [x] Éles kézi próba (`--apply --run-date 2026-12-23`): 1 `run` sor,
+  18 `arm_result` sor, 4139 minta, 328 meccs; core portfólió 134 → 134.
+- [x] Ellenőrzés: fmt exit 0; clippy (`-p football-kittybot -p football-worker
+  -p footballctl --all-targets -- -D warnings`) exit 0; `cargo test -p
+  football-kittybot -- --test-threads=1` → 31 + 3 + 1 passed;
+  `cargo test -p football-worker --test lab_schedule` → 6 passed;
+  `db-reset.sh` + `db-check.sh` → dev 70 tábla, test 0 sor, exit 0.
+- [ ] Nem történt meg: a daemon újratelepítése (`install-footballd-agent.sh`)
+  — a futó daemon a régi binárist futtatja, ezért az automatikus napi futás
+  a telepítésig nem él; külön döntés.

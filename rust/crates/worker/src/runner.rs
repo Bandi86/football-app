@@ -101,6 +101,12 @@ async fn run_cycle_unlocked(
     if let Err(err) = crate::measurement::maybe_run(pool, now).await {
         tracing::warn!(error = %err, "worker: napi mérés hiba, a ciklus folytatódik");
     }
+    // Napi Kitti Labor a mérés után, a ciklus-lock alatt: külön `kitti_lab.*`
+    // séma, lapos tét, a core portfóliótól független. A sikeres futást a lab
+    // modul naplózza (`napi Kitti Labor kész`).
+    if let Err(err) = crate::lab::maybe_run(pool, now).await {
+        tracing::warn!(error = %err, "worker: napi Kitti Labor hiba, a ciklus folytatódik");
+    }
     Ok(CycleOutcome {
         generated,
         processed: outcome.processed,

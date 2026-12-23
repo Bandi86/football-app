@@ -89,7 +89,8 @@ pub async fn test_pool() -> PgPool {
          ops.robots_cache, ops.coverage_slot, ops.job, ops.breaker_state,
          ops.fetch_ledger, ops.source_policy,
          ops.audit_event, ops.weather_cache, ops.integrity_cache,
-         analytics.measurement, analytics.prediction, analytics.market_line
+         analytics.measurement, analytics.prediction, analytics.market_line,
+         kitti_lab.run
          RESTART IDENTITY CASCADE",
     )
     .execute(&pool)

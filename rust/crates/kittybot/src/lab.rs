@@ -85,7 +85,19 @@ pub struct LabArm {
     pub rule: ArmRule,
 }
 
-/// A széles alap-készlet a 3 régi piacra (1x2, ou 2.5, btts). A sorrend
+/// A napi labor alapértelmezett piaclistája: a 7 árazott piac. Az `odd_even`
+/// kimarad, mert nincs rá piaci ár (0 találat a megfigyelésekben).
+pub const DEFAULT_LAB_MARKETS: [&str; 7] = [
+    "1x2",
+    "ou",
+    "btts",
+    "dc",
+    "dnb",
+    "home_clean_sheet",
+    "away_clean_sheet",
+];
+
+/// A széles alap-készlet (lapos tét, edge-kapu nélkül). A sorrend
 /// determinisztikus, a riport ezt a sorrendet tartja.
 pub fn default_arms() -> Vec<LabArm> {
     vec![

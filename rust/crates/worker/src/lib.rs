@@ -1,5 +1,6 @@
 pub mod breaker;
 pub mod coverage;
+pub mod lab;
 pub mod lease;
 pub mod measurement;
 pub mod open_past_refresh;

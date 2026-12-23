@@ -12,7 +12,7 @@ use uuid::Uuid;
 
 const CLEANUP_TABLES: &str = "analytics.prediction, stage.observation, identity.source_entity_ref, \
      raw.capture, raw.artifact, ops.source, core.match_result, core.match, core.team, \
-     core.entity, core.competition, core.season, core.country";
+     core.entity, core.competition, core.season, core.country, kitti_lab.run";
 
 struct Cleanup {
     url: String,
@@ -401,6 +401,114 @@ async fn lab_backtest_scores_arms_from_predictions_and_pre_kickoff_odds() {
         .await
         .expect("latest");
     assert_eq!(latest.as_deref(), Some("lab-test"));
+
+    drop(guard);
+}
+
+#[tokio::test]
+async fn daily_lab_run_stores_arms_in_kitti_lab_and_leaves_core_portfolio_alone() {
+    let pool = test_pool().await;
+    let guard = Cleanup {
+        url: test_database_url(),
+    };
+    let (match_id, _source_id) = seed_min_match(&pool).await;
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,2,1)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .expect("eredmény");
+    seed_predictions(&pool, match_id, "2026-11-14T12:00:00Z").await;
+    seed_1x2_odds(&pool, match_id, "2026-11-14T10:00:00Z").await;
+
+    let day = NaiveDate::from_ymd_opt(2026, 11, 14).unwrap();
+    let (run_id, report) =
+        football_kittybot::lab_store::run_daily(&pool, day, day, day, Some("lab-test"), &["1x2"])
+            .await
+            .expect("napi labor");
+
+    // A tárolt futás és a karok száma a backtest alap készlete (lapos tét).
+    let stored: (String, i32, i32, f64) = sqlx::query_as(
+        "SELECT model_version, samples, matches, stake_unit::float8
+           FROM kitti_lab.run WHERE id = $1 AND run_date = $2",
+    )
+    .bind(run_id)
+    .bind(day)
+    .fetch_one(&pool)
+    .await
+    .expect("tárolt futás");
+    assert_eq!(stored.0, "lab-test");
+    assert_eq!(stored.1, 3);
+    assert_eq!(stored.2, 1);
+    assert!((stored.3 - 1.0).abs() < 1e-12, "lapos tét: 1 egység");
+
+    let arm_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM kitti_lab.arm_result WHERE run_id = $1")
+            .bind(run_id)
+            .fetch_one(&pool)
+            .await
+            .expect("karok száma");
+    assert_eq!(arm_count as usize, report.arms.len());
+    assert_eq!(
+        report.arms.len(),
+        football_kittybot::lab::default_arms().len()
+    );
+
+    // all-flat: 3 láb, 3.0 egység tét (lapos tét, nem Kelly).
+    let (bets, staked): (i32, f64) = sqlx::query_as(
+        "SELECT bets, staked FROM kitti_lab.arm_result
+          WHERE run_id = $1 AND arm = 'all-flat'",
+    )
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await
+    .expect("all-flat sor");
+    assert_eq!(bets, 3);
+    assert!((staked - 3.0).abs() < 1e-9, "staked={staked}");
+
+    // Egy lábas kar CI-je NULL (nem hamis nulla).
+    let ci: (Option<f64>, Option<f64>) = sqlx::query_as(
+        "SELECT roi_ci_low, roi_ci_high FROM kitti_lab.arm_result
+          WHERE run_id = $1 AND arm = 'draw-hunt'",
+    )
+    .bind(run_id)
+    .fetch_one(&pool)
+    .await
+    .expect("draw-hunt sor");
+    assert!(ci.0.is_none() && ci.1.is_none(), "1 láb alatt nincs CI");
+
+    // A core Kitti Bot portfóliója érintetlen.
+    let core_rows: i64 = sqlx::query_scalar(
+        "SELECT (SELECT count(*) FROM kitti_bot.pick_day)
+              + (SELECT count(*) FROM kitti_bot.pick_slip)
+              + (SELECT count(*) FROM kitti_bot.pick_leg)
+              + (SELECT count(*) FROM kitti_bot.settlement_leg)
+              + (SELECT count(*) FROM kitti_bot.ledger)
+              + (SELECT count(*) FROM kitti_bot.lesson)",
+    )
+    .fetch_one(&pool)
+    .await
+    .expect("core portfólió");
+    assert_eq!(core_rows, 0, "a labor nem ír a core portfólióba");
+
+    // Ugyanaz a nap újra: a korábbi futás felülíródik, nem duplikálódik.
+    let (again_id, _) =
+        football_kittybot::lab_store::run_daily(&pool, day, day, day, Some("lab-test"), &["1x2"])
+            .await
+            .expect("ismételt napi labor");
+    assert_ne!(again_id, run_id);
+    let runs: i64 = sqlx::query_scalar("SELECT count(*) FROM kitti_lab.run WHERE run_date = $1")
+        .bind(day)
+        .fetch_one(&pool)
+        .await
+        .expect("futások száma");
+    assert_eq!(runs, 1, "napi kulcs: egy futás naponta");
+    let arm_count: i64 =
+        sqlx::query_scalar("SELECT count(*) FROM kitti_lab.arm_result WHERE run_id = $1")
+            .bind(again_id)
+            .fetch_one(&pool)
+            .await
+            .expect("új karok száma");
+    assert_eq!(arm_count as usize, report.arms.len());
 
     drop(guard);
 }

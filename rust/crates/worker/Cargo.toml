@@ -9,6 +9,7 @@ football-domain = { path = "../domain" }
 football-storage = { path = "../storage" }
 football-ingest = { path = "../ingest" }
 football-measure = { path = "../measure" }
+football-kittybot = { path = "../kittybot" }
 football-identity = { path = "../identity" }
 football-verification = { path = "../verification" }
 anyhow.workspace = true
