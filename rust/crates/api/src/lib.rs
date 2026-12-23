@@ -121,6 +121,7 @@ pub fn router(state: AppState) -> Router {
             "/v1/report/daily/{date}",
             get(routes::daily_report::daily_report),
         )
+        .route("/v1/signals", get(routes::signals::signals))
         .route("/v1/ops/status", get(routes::ops::status))
         .route("/v1/ops/sources", get(routes::ops::sources))
         .route("/v1/ops/system", get(routes::ops_system::system))

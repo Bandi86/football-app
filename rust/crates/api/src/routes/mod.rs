@@ -26,6 +26,7 @@ pub mod ops;
 pub mod ops_system;
 pub mod player;
 pub mod search;
+pub mod signals;
 pub mod summary;
 pub mod team;
 pub mod team_metrics;

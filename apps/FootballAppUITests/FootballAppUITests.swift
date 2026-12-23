@@ -446,6 +446,10 @@ final class FootballAppUITests: XCTestCase {
                       "Tab nem érte el a Trendek fület")
 
         app.typeKey("\t", modifierFlags: [])
+        XCTAssertTrue(waitForSelected(element("nav.tab.signals", in: app), timeout: 10),
+                      "Tab nem érte el a Jelzések fület")
+
+        app.typeKey("\t", modifierFlags: [])
         XCTAssertTrue(waitForSelected(element("nav.chevron.left", in: app), timeout: 10),
                       "Tab nem érte el az előző nap gombot")
 
@@ -990,6 +994,33 @@ final class FootballAppUITests: XCTestCase {
                       "a kiválasztás indoklásának kibontója hiányzik")
         XCTAssertTrue(textElement(valueContains: "2,5 gól alatt", in: app).exists,
                       "a piac emberi nyelvű leírása hiányzik")
+    }
+
+    /// 2026-12-23: a Jelzések fül reggeli, meccs előtti Top listája és piac-szűrője.
+    func testSignalsViewShowsTopPreMatchSignalsAndFilters() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let tab = element("nav.tab.signals", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "a Jelzések fül hiányzik")
+        tab.click()
+        XCTAssertTrue(element("signals.view", in: app).waitForExistence(timeout: 20),
+                      "a Jelzések nézet nem töltődött be")
+        XCTAssertTrue(element("signals.upcoming", in: app).exists, "az előretekintő kapcsoló hiányzik")
+
+        let row = element("signals.row.0", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "az első jelzés hiányzik")
+        XCTAssertTrue(row.label.contains("Kártyák Over 4.5"), row.label)
+        XCTAssertTrue(row.label.contains("Team A – Team B"), row.label)
+        XCTAssertTrue(row.label.contains("Átlag 75.0%"), row.label)
+        XCTAssertTrue(row.label.contains("Modell 70.0%"), row.label)
+        XCTAssertTrue(row.label.contains("Forebet 80.0%"), row.label)
+
+        let corners = element("signals.market.corners", in: app)
+        XCTAssertTrue(corners.exists, "a Szögletek piac-szűrő hiányzik")
+        corners.click()
+        let cornerRow = element("signals.row.0", in: app)
+        XCTAssertTrue(cornerRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(cornerRow.label.contains("Szögletek Over 9.5"), cornerRow.label)
     }
 
     /// 2026-12-23: a Trendek fül a `/v1/trends` fixture válaszából tölt,

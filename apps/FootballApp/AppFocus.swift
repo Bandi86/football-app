@@ -29,7 +29,7 @@ extension AppFocus {
         // elérni őket, és a teszt is ezért bukott.
         var order: [AppFocus] = [
             .tab(.day), .tab(.competitions), .tab(.teams), .tab(.ops),
-            .tab(.kittiBot), .tab(.model), .tab(.trends)
+            .tab(.kittiBot), .tab(.model), .tab(.trends), .tab(.signals)
         ]
         guard tab == .day else { return order }
         order += [.previousDay, .today, .nextDay, .calendar, .refresh]

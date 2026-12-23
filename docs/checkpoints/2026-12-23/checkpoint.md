@@ -504,3 +504,50 @@ A felhasználó kérdéseire rögzített döntések alapján
   (forrásoldali lefedettség). A kliensben nem készült külön nézet a riporthoz.
 - Visszaállítás: új modulok + bekötések; `git revert` a szelet commitjára.
   Séma nem változott; a generált HTML a felhasználói adatkönyvtárban van.
+
+
+## Jelzések — reggeli, meccs előtti Top lista az app-ban (2026-12-23)
+
+A felhasználó pontosítása: nem utólagos riport, hanem minden nap reggel az
+adott nap **még el nem kezdődött** meccseire vonatkozó, piaconként/kimenetenként
+szűrhető „Top jelzés” lista **az app-ban**
+(`docs/superpowers/specs/2026-12-23-signals-design.md`).
+
+- [x] `GET /v1/signals` (read scope, OpenAPI 52 útvonal): a napi áttekintő
+  egyetlen adatforrásából válogat; alap `upcoming_only=true` (`kickoff > most`),
+  `limit=5` (1–50), `Átlag %` = `(modell + Forebet)/2` csökkenő sorrend.
+  Szűrők: `date`, `market`, `line`, `outcome`, `competition_id`, `min_avg_pct`,
+  `require` (none|both|model|forebet), `upcoming_only`; válasz `signals[]` +
+  `facets` (piacok, kimenetek, versenyek darabszámmal).
+- [x] `rust/crates/api/tests/signals.rs`: jövőbeli/múltbeli meccs szétválasztás,
+  piac+vonal+kimenet+min. %+verseny+require szűrés, limit, Átlag % rendezés,
+  400/401; `openapi.rs` 51 → 52.
+- [x] Kliens: `SignalsModels/Presentation/Service` (DTO, magyar szövegek,
+  HTTP-kliens), új `SignalsView` + „Jelzések” fül (`nav.tab.signals`) az
+  `AppTheme` nyelvén: dátum-navigáció, „Csak előre” kapcsoló, piac- és
+  kimenet-chipek (köztük Kártyák O/U 3.5–5.5, Szögletek O/U 8.5–10.5),
+  Top 5/10/20, min. Átlag % (nincs/≥50/60/70), verseny-menü, ranglistás
+  jelzés-kártyák modell/Forebet/fair piac/odds oszlopokkal, magyar AX-címkék.
+- [x] Fixture `tests/fixtures/ui/signals.json` + `--signals-fixture` a
+  fixture-szerveren (piac/kimenet/limit/min. %/verseny szerinti szűréssel),
+  új UI-teszt `testSignalsViewShowsTopPreMatchSignalsAndFilters`, a Tab-sorrend
+  tesztje kiegészítve a Jelzések füllel; új Core (4) és app (3) teszt.
+- [x] Kapuk: `cargo fmt --all --check` exit 0; `cargo clippy
+  -p football-storage -p football-api -p football-worker -p footballctl
+  --all-targets -- -D warnings` exit 0; Rust tesztek 0 failed (új signals API
+  + openapi tesztek zöldek). Core `swift test`: **99 XCTest + 226 Swift
+  Testing** zöld. `xcodebuild build`: **BUILD SUCCEEDED**.
+- [x] Valódi macOS ellenőrzés fixture-ön: „Jelzések” fül → AX-fában
+  `1. Kártyák Over 4.5, Team A – Team B, 20:45, Comp One, Átlag 75.0%, Modell
+  70.0%, Forebet 80.0%, Fair piac –, Legjobb odds –`; „Szögletek” chipre
+  kattintva csak `1. Szögletek Over 9.5, Team C – Team D …` maradt.
+  Képernyőképek: `/tmp/signals-view.png`, `/tmp/signals-corners.png`.
+- [ ] XCUITest és app unit-test runner e környezetben megakadt a rendszer
+  `com.apple.linkd.autoShortcut` szolgáltatás hibája miatt (4 próba, mind
+  build után a runner-indításnál függött be); az új app-tesztek fordultak,
+  a viselkedést AX-szel és képernyőképpel kézzel ellenőriztük.
+- [ ] A futó daemon még a régi binárist használja, így a `/v1/signals` végpont
+  élesben a következő `install-footballd-agent.sh` után érhető el; a kártya/
+  szöglet piacokhoz jelenleg nincs odds-forrás (`–`), csapat-/játékos-szintű
+  sárga lap nincs az adatbázisban.
+- Visszaállítás: `git revert` a szelet commitjaira; séma nem változott.

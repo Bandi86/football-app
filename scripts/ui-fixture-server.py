@@ -72,6 +72,7 @@ def main() -> int:
     parser.add_argument("--kittibot-overlap-fixture", help="opcionális Kitti Bot átfedés JSON")
     parser.add_argument("--trends-fixture", help="opcionális /v1/trends streak board JSON")
     parser.add_argument("--goal-windows-fixture", help="opcionális /v1/goal-windows JSON")
+    parser.add_argument("--signals-fixture", help="opcionális /v1/signals JSON")
     parser.add_argument("--relative-kickoffs", action="store_true",
                         help="a fixture kickoff_offset_seconds értékeit a kérés időpontjához igazítja")
     args = parser.parse_args()
@@ -135,6 +136,7 @@ def main() -> int:
     kittibot_overlap_payload = read_fixture(args.kittibot_overlap_fixture)
     trends_payload = read_fixture(args.trends_fixture)
     goal_windows_payload = read_fixture(args.goal_windows_fixture)
+    signals_payload = read_fixture(args.signals_fixture)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -289,6 +291,27 @@ def main() -> int:
                 body, status = trends_payload, 200
             elif path == "/v1/goal-windows" and goal_windows_payload is not None:
                 body, status = goal_windows_payload, 200
+            elif path == "/v1/signals" and signals_payload is not None:
+                query = urllib.parse.parse_qs(urllib.parse.urlparse(self.path).query)
+                doc = json.loads(signals_payload)
+                rows = doc["signals"]
+                market = query.get("market", [None])[0]
+                outcome = query.get("outcome", [None])[0]
+                comp = query.get("competition_id", [None])[0]
+                min_avg = query.get("min_avg_pct", [None])[0]
+                limit = query.get("limit", [None])[0]
+                if market and market != "all":
+                    rows = [r for r in rows if r["market"] == market]
+                if outcome and outcome != "all":
+                    rows = [r for r in rows if r["board_key"] == outcome or r["outcome"] == outcome]
+                if comp:
+                    rows = [r for r in rows if r["competition_id"] == comp]
+                if min_avg:
+                    rows = [r for r in rows if r["avg_pct"] >= float(min_avg)]
+                if limit:
+                    rows = rows[:int(limit)]
+                doc["signals"] = [{**r, "rank": i + 1} for i, r in enumerate(rows)]
+                body, status = json.dumps(doc, ensure_ascii=False).encode("utf-8"), 200
             elif self.path == "/v1/health":
                 body, status = b'{"status":"ok","service":"footballd"}', 200
             else:
