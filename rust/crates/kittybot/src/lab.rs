@@ -1,0 +1,539 @@
+//! Kitti Labor — tiszta backtest-mag (2026-12-23).
+//!
+//! A labor célja nem a profit, hanem a mérés: minden stratégia-kar (arm)
+//! külön, lapos téttel, edge-kapu nélkül fut a történelmi predikciókon és a
+//! kickoff előtti piaci árakon. Ez a modul nem olvas adatbázist; a bemenetet
+//! a `lab_repository` adja, a számítás itt történik.
+
+use chrono::NaiveDate;
+use std::collections::BTreeMap;
+use uuid::Uuid;
+
+use crate::math::calibrated_probability;
+
+/// Egy jelölt láb a laborban: modell-valószínűség, kickoff előtti ár és a
+/// devigolt fair valószínűség, valamint a 90 perces eredmény.
+#[derive(Debug, Clone, PartialEq)]
+pub struct LabCandidate {
+    pub match_id: Uuid,
+    pub competition_id: Uuid,
+    pub market: String,
+    pub outcome: String,
+    pub line: f64,
+    /// A modell nyers valószínűsége (a kalibrációt a `edge` alkalmazza).
+    pub model_probability: f64,
+    /// A kickoff előtti piaci szorzó (a tényleges fogadási ár).
+    pub odds: f64,
+    /// A piac de-vigolt (margin nélküli) valószínűsége erre a kimenetelre.
+    pub fair_probability: f64,
+    pub home_ft: i16,
+    pub away_ft: i16,
+}
+
+impl LabCandidate {
+    pub fn calibrated_probability(&self) -> f64 {
+        calibrated_probability(&self.market, self.model_probability)
+    }
+
+    /// Kalibrált modell-valószínűség mínusz fair piaci valószínűség.
+    pub fn edge(&self) -> f64 {
+        self.calibrated_probability() - self.fair_probability
+    }
+
+    /// A láb nyert-e a 90 perces állásból. `None`: push vagy ismeretlen
+    /// kimenetel — ilyen láb kizárásra kerül, nem lesz csendben vesztes.
+    pub fn won(&self) -> Option<bool> {
+        football_prediction::market::settled(
+            &self.market,
+            &self.outcome,
+            self.line,
+            self.home_ft,
+            self.away_ft,
+        )
+    }
+}
+
+/// Egy kar kiválasztási szabálya.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub enum ArmRule {
+    /// Minden jelölt (a piac × kimenetel alap-etanolja).
+    All,
+    /// Kalibrált edge >= küszöb.
+    EdgeAtLeast(f64),
+    /// Odds >= küszöb.
+    OddsAtLeast(f64),
+    /// Odds < felső korlát.
+    OddsBelow(f64),
+    /// Odds sáv: alsó <= odds < felső.
+    OddsBetween(f64, f64),
+    /// Csak egy adott piac adott kimenetele (pl. 1x2 döntetlen).
+    MarketOutcome(&'static str, &'static str),
+    /// Meccsenként a legnagyobb edge-ű jelölt.
+    BestEdgePerMatch,
+    /// Meccsenként a legvalószínűbb (kalibrált) jelölt.
+    BestProbabilityPerMatch,
+    /// Odds >= küszöb és edge >= küszöb.
+    OddsAtLeastWithEdge(f64, f64),
+}
+
+#[derive(Debug, Clone)]
+pub struct LabArm {
+    pub name: &'static str,
+    pub description: &'static str,
+    pub rule: ArmRule,
+}
+
+/// A széles alap-készlet a 3 régi piacra (1x2, ou 2.5, btts). A sorrend
+/// determinisztikus, a riport ezt a sorrendet tartja.
+pub fn default_arms() -> Vec<LabArm> {
+    vec![
+        LabArm {
+            name: "all-flat",
+            description: "minden jelölt, lapos tét",
+            rule: ArmRule::All,
+        },
+        LabArm {
+            name: "edge>=0.03",
+            description: "kalibrált edge legalább 3%",
+            rule: ArmRule::EdgeAtLeast(0.03),
+        },
+        LabArm {
+            name: "edge>=0.05",
+            description: "kalibrált edge legalább 5%",
+            rule: ArmRule::EdgeAtLeast(0.05),
+        },
+        LabArm {
+            name: "edge>=0.08",
+            description: "kalibrált edge legalább 8%",
+            rule: ArmRule::EdgeAtLeast(0.08),
+        },
+        LabArm {
+            name: "edge>=0.10",
+            description: "kalibrált edge legalább 10%",
+            rule: ArmRule::EdgeAtLeast(0.10),
+        },
+        LabArm {
+            name: "best-edge-per-match",
+            description: "meccsenként a legnagyobb edge-ű jelölt",
+            rule: ArmRule::BestEdgePerMatch,
+        },
+        LabArm {
+            name: "best-prob-per-match",
+            description: "meccsenként a legvalószínűbb jelölt",
+            rule: ArmRule::BestProbabilityPerMatch,
+        },
+        LabArm {
+            name: "high-odds>=3.5",
+            description: "magas odds vadászat (3.50+)",
+            rule: ArmRule::OddsAtLeast(3.5),
+        },
+        LabArm {
+            name: "high-odds>=5.0",
+            description: "magas odds vadászat (5.00+)",
+            rule: ArmRule::OddsAtLeast(5.0),
+        },
+        LabArm {
+            name: "high-odds>=3.5 & edge>=0.03",
+            description: "magas odds pozitív edge-dzsel",
+            rule: ArmRule::OddsAtLeastWithEdge(3.5, 0.03),
+        },
+        LabArm {
+            name: "favorites<2.0",
+            description: "favorit sáv (odds 2.00 alatt)",
+            rule: ArmRule::OddsBelow(2.0),
+        },
+        LabArm {
+            name: "odds-2.0-3.5",
+            description: "középső odds-sáv (2.00–3.50)",
+            rule: ArmRule::OddsBetween(2.0, 3.5),
+        },
+        LabArm {
+            name: "longshots>=4.0",
+            description: "hosszú odds sáv (4.00+)",
+            rule: ArmRule::OddsAtLeast(4.0),
+        },
+        LabArm {
+            name: "draw-hunt",
+            description: "csak 1x2 döntetlen",
+            rule: ArmRule::MarketOutcome("1x2", "draw"),
+        },
+    ]
+}
+
+/// Egy kar eredménye. A `staked` lapos tét miatt a fogadások száma (1 egység/láb).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmResult {
+    pub arm: String,
+    pub description: String,
+    pub bets: usize,
+    pub matches: usize,
+    /// Kizárt lábak (push / ismeretlen kimenetel) — nem számítanak bele.
+    pub excluded: usize,
+    pub staked: f64,
+    pub payout: f64,
+    pub profit: f64,
+    pub roi: f64,
+    pub roi_ci_low: f64,
+    pub roi_ci_high: f64,
+    pub hit_rate: f64,
+    pub avg_odds: f64,
+    pub avg_edge: f64,
+}
+
+/// A teljes backtest-riport.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BacktestReport {
+    pub from: NaiveDate,
+    pub to: NaiveDate,
+    pub model_version: String,
+    pub markets: Vec<String>,
+    /// Összes betöltött jelölt (meccs × piac × kimenetel).
+    pub samples: usize,
+    /// Azon meccsek száma, amelyekhez legalább egy jelölt tartozik.
+    pub matches: usize,
+    pub arms: Vec<ArmResult>,
+}
+
+/// Egy kar kiválasztott lábai. Determinisztikus sorrend.
+pub fn select_for_rule(rule: ArmRule, candidates: &[LabCandidate]) -> Vec<&LabCandidate> {
+    match rule {
+        ArmRule::All => candidates.iter().collect(),
+        ArmRule::EdgeAtLeast(min) => candidates.iter().filter(|c| c.edge() >= min).collect(),
+        ArmRule::OddsAtLeast(min) => candidates.iter().filter(|c| c.odds >= min).collect(),
+        ArmRule::OddsBelow(max) => candidates.iter().filter(|c| c.odds < max).collect(),
+        ArmRule::OddsBetween(lo, hi) => candidates
+            .iter()
+            .filter(|c| c.odds >= lo && c.odds < hi)
+            .collect(),
+        ArmRule::MarketOutcome(market, outcome) => candidates
+            .iter()
+            .filter(|c| c.market == market && c.outcome == outcome)
+            .collect(),
+        ArmRule::OddsAtLeastWithEdge(min_odds, min_edge) => candidates
+            .iter()
+            .filter(|c| c.odds >= min_odds && c.edge() >= min_edge)
+            .collect(),
+        ArmRule::BestEdgePerMatch => best_per_match(candidates, |c| c.edge()),
+        ArmRule::BestProbabilityPerMatch => {
+            best_per_match(candidates, |c| c.calibrated_probability())
+        }
+    }
+}
+
+/// Meccsenként a legnagyobb pontszámú jelölt. Az egyenlőséget a kulcs
+/// (meccs, piac, kimenetel) dönti el, hogy a sorrend determinisztikus legyen.
+fn best_per_match<F>(candidates: &[LabCandidate], score: F) -> Vec<&LabCandidate>
+where
+    F: Fn(&LabCandidate) -> f64,
+{
+    let mut best: BTreeMap<Uuid, &LabCandidate> = BTreeMap::new();
+    for c in candidates {
+        best.entry(c.match_id)
+            .and_modify(|current| {
+                if score(c) > score(current) {
+                    *current = c;
+                }
+            })
+            .or_insert(c);
+    }
+    best.into_values().collect()
+}
+
+/// Egy kar pontozása lapos tét mellett.
+pub fn score_arm(arm: &LabArm, candidates: &[LabCandidate]) -> ArmResult {
+    let selected = select_for_rule(arm.rule, candidates);
+    let mut bets = 0usize;
+    let mut excluded = 0usize;
+    let mut wins = 0usize;
+    let mut payout = 0.0;
+    let mut odds_sum = 0.0;
+    let mut edge_sum = 0.0;
+    let mut returns: Vec<f64> = Vec::new();
+    let mut match_ids: Vec<Uuid> = Vec::new();
+
+    for c in selected {
+        let Some(won) = c.won() else {
+            excluded += 1;
+            continue;
+        };
+        bets += 1;
+        odds_sum += c.odds;
+        edge_sum += c.edge();
+        if !match_ids.contains(&c.match_id) {
+            match_ids.push(c.match_id);
+        }
+        if won {
+            wins += 1;
+            payout += c.odds;
+            returns.push(c.odds - 1.0);
+        } else {
+            returns.push(-1.0);
+        }
+    }
+
+    let staked = bets as f64;
+    let profit = payout - staked;
+    let roi = if bets > 0 { profit / staked } else { 0.0 };
+    let hit_rate = if bets > 0 {
+        wins as f64 / bets as f64
+    } else {
+        0.0
+    };
+    let avg_odds = if bets > 0 {
+        odds_sum / bets as f64
+    } else {
+        0.0
+    };
+    let avg_edge = if bets > 0 {
+        edge_sum / bets as f64
+    } else {
+        0.0
+    };
+    let (roi_ci_low, roi_ci_high) = roi_interval(&returns);
+
+    ArmResult {
+        arm: arm.name.to_string(),
+        description: arm.description.to_string(),
+        bets,
+        matches: match_ids.len(),
+        excluded,
+        staked,
+        payout,
+        profit,
+        roi,
+        roi_ci_low,
+        roi_ci_high,
+        hit_rate,
+        avg_odds,
+        avg_edge,
+    }
+}
+
+/// A ROI 95%-os konfidencia-intervalluma a tét-enkénti hozamok normál
+/// közelítésével (`mean ± 1.96 · SE`). 2 fogadás alatt nincs értelmes
+/// intervallum (`NaN`).
+fn roi_interval(returns: &[f64]) -> (f64, f64) {
+    let n = returns.len();
+    if n < 2 {
+        return (f64::NAN, f64::NAN);
+    }
+    let mean = returns.iter().sum::<f64>() / n as f64;
+    let variance = returns.iter().map(|r| (r - mean).powi(2)).sum::<f64>() / (n as f64 - 1.0);
+    let se = (variance / n as f64).sqrt();
+    (mean - 1.96 * se, mean + 1.96 * se)
+}
+
+/// A backtest lefuttatása a memóriában lévő jelölteken.
+pub fn run_backtest_memory(
+    from: NaiveDate,
+    to: NaiveDate,
+    model_version: String,
+    markets: &[String],
+    candidates: &[LabCandidate],
+) -> BacktestReport {
+    let matches = {
+        let mut ids: Vec<Uuid> = candidates.iter().map(|c| c.match_id).collect();
+        ids.sort();
+        ids.dedup();
+        ids.len()
+    };
+    let arms = default_arms()
+        .iter()
+        .map(|arm| score_arm(arm, candidates))
+        .collect();
+    BacktestReport {
+        from,
+        to,
+        model_version,
+        markets: markets.to_vec(),
+        samples: candidates.len(),
+        matches,
+        arms,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn cand(
+        match_id: u128,
+        market: &str,
+        outcome: &str,
+        odds: f64,
+        p: f64,
+        fair: f64,
+    ) -> LabCandidate {
+        LabCandidate {
+            match_id: Uuid::from_u128(match_id),
+            competition_id: Uuid::from_u128(1),
+            market: market.into(),
+            outcome: outcome.into(),
+            line: if market == "ou" { 2.5 } else { 0.0 },
+            model_probability: p,
+            odds,
+            fair_probability: fair,
+            home_ft: 2,
+            away_ft: 1,
+        }
+    }
+
+    fn arm(name: &'static str, rule: ArmRule) -> LabArm {
+        LabArm {
+            name,
+            description: "teszt",
+            rule,
+        }
+    }
+
+    #[test]
+    fn all_flat_scores_every_outcome_and_losing_bets() {
+        // 2:1 → a hazai 1x2 nyer; a döntetlen és a vendég veszít.
+        let cs = vec![
+            cand(1, "1x2", "home", 2.0, 0.6, 0.5),
+            cand(1, "1x2", "draw", 3.5, 0.2, 0.28),
+            cand(1, "1x2", "away", 4.0, 0.2, 0.22),
+        ];
+        let r = score_arm(&arm("all-flat", ArmRule::All), &cs);
+        assert_eq!(r.bets, 3);
+        assert_eq!(r.matches, 1);
+        assert_eq!(r.excluded, 0);
+        // Nyeremény 2.0, tét 3.0 → profit -1.0, ROI -1/3.
+        assert!((r.payout - 2.0).abs() < 1e-12);
+        assert!((r.staked - 3.0).abs() < 1e-12);
+        assert!((r.profit + 1.0).abs() < 1e-12);
+        assert!((r.roi + 1.0 / 3.0).abs() < 1e-12);
+        assert!((r.hit_rate - 1.0 / 3.0).abs() < 1e-12);
+        assert!((r.avg_odds - (2.0 + 3.5 + 4.0) / 3.0).abs() < 1e-12);
+    }
+
+    #[test]
+    fn edge_arm_uses_calibrated_probability_minus_fair() {
+        // A kalibráció 1x2-n: p=0.99 → ~0.97 (edge ~+0.47), p=0.40 → ~0.39
+        // (edge ~-0.11). Ezért az edge>=0.10 csak a magas p-s lábat veszi be.
+        let cs = vec![
+            cand(1, "1x2", "home", 2.0, 0.99, 0.5),
+            cand(2, "1x2", "home", 2.0, 0.40, 0.5),
+        ];
+        let r = score_arm(&arm("edge>=0.10", ArmRule::EdgeAtLeast(0.10)), &cs);
+        assert_eq!(r.bets, 1, "csak a magas edge-ű láb");
+        assert_eq!(r.matches, 1);
+        assert!(r.avg_edge >= 0.10, "avg_edge={}", r.avg_edge);
+    }
+
+    #[test]
+    fn odds_filters_and_high_odds_with_edge_select_correctly() {
+        let cs = vec![
+            cand(1, "1x2", "home", 1.5, 0.99, 0.5),
+            cand(2, "1x2", "home", 2.5, 0.99, 0.5),
+            cand(3, "1x2", "away", 4.5, 0.99, 0.5),
+            cand(4, "1x2", "away", 6.0, 0.40, 0.5),
+        ];
+        assert_eq!(score_arm(&arm("fav", ArmRule::OddsBelow(2.0)), &cs).bets, 1);
+        assert_eq!(
+            score_arm(&arm("mid", ArmRule::OddsBetween(2.0, 3.5)), &cs).bets,
+            1
+        );
+        assert_eq!(
+            score_arm(&arm("high", ArmRule::OddsAtLeast(3.5)), &cs).bets,
+            2
+        );
+        assert_eq!(
+            score_arm(&arm("high5", ArmRule::OddsAtLeast(5.0)), &cs).bets,
+            1
+        );
+        // 3.5+ és edge>=0.03: a 4.5-ös (p=0.99) bekerül, a 6.0-s (p=0.40) nem.
+        let high_edge = score_arm(
+            &arm("high-edge", ArmRule::OddsAtLeastWithEdge(3.5, 0.03)),
+            &cs,
+        );
+        assert_eq!(high_edge.bets, 1);
+        assert!((high_edge.avg_odds - 4.5).abs() < 1e-12);
+    }
+
+    #[test]
+    fn per_match_rules_pick_exactly_one_candidate_per_match() {
+        let cs = vec![
+            cand(1, "1x2", "home", 2.0, 0.60, 0.50),
+            cand(1, "1x2", "away", 4.0, 0.90, 0.30),
+            cand(2, "1x2", "home", 2.2, 0.65, 0.50),
+            cand(2, "1x2", "draw", 3.2, 0.25, 0.28),
+        ];
+        let best_edge = score_arm(&arm("best-edge", ArmRule::BestEdgePerMatch), &cs);
+        assert_eq!(best_edge.bets, 2);
+        assert_eq!(best_edge.matches, 2);
+        let best_prob = score_arm(&arm("best-prob", ArmRule::BestProbabilityPerMatch), &cs);
+        assert_eq!(best_prob.bets, 2);
+        assert_eq!(best_prob.matches, 2);
+    }
+
+    #[test]
+    fn draw_hunt_only_takes_1x2_draw() {
+        let mut draw = cand(1, "1x2", "draw", 3.5, 0.30, 0.28);
+        draw.home_ft = 1;
+        draw.away_ft = 1;
+        let cs = vec![
+            draw,
+            cand(2, "1x2", "home", 2.0, 0.60, 0.50),
+            cand(2, "btts", "yes", 2.0, 0.60, 0.50),
+        ];
+        let r = score_arm(
+            &arm("draw-hunt", ArmRule::MarketOutcome("1x2", "draw")),
+            &cs,
+        );
+        assert_eq!(r.bets, 1);
+        assert_eq!(r.excluded, 0);
+        assert!((r.roi - 2.5).abs() < 1e-12, "3.5-es nyerés → +250%");
+    }
+
+    #[test]
+    fn push_is_excluded_not_a_loss() {
+        // ou 2.0, eredmény 1:1 → push (None) → kizárás, nem -1.
+        let mut c = cand(1, "ou", "over", 1.9, 0.9, 0.5);
+        c.line = 2.0;
+        c.home_ft = 1;
+        c.away_ft = 1;
+        let r = score_arm(&arm("all", ArmRule::All), &[c]);
+        assert_eq!(r.bets, 0);
+        assert_eq!(r.excluded, 1);
+        assert_eq!(r.profit, 0.0);
+        assert!(r.roi_ci_low.is_nan() && r.roi_ci_high.is_nan());
+    }
+
+    #[test]
+    fn confidence_interval_brackets_zero_for_break_even_bets() {
+        // Két tét 2.00 oddson: egy nyer (+1), egy veszít (-1) → ROI 0.
+        let mut win = cand(1, "1x2", "home", 2.0, 0.6, 0.5);
+        win.home_ft = 2;
+        win.away_ft = 1;
+        let mut lose = cand(2, "1x2", "home", 2.0, 0.6, 0.5);
+        lose.home_ft = 0;
+        lose.away_ft = 1;
+        let r = score_arm(&arm("two", ArmRule::All), &[win, lose]);
+        assert!((r.roi).abs() < 1e-12);
+        assert!(
+            (r.roi_ci_low + 1.96).abs() < 1e-9,
+            "ci_low={}",
+            r.roi_ci_low
+        );
+        assert!(
+            (r.roi_ci_high - 1.96).abs() < 1e-9,
+            "ci_high={}",
+            r.roi_ci_high
+        );
+    }
+
+    #[test]
+    fn default_arms_are_deterministic_and_cover_the_base_set() {
+        let names: Vec<&str> = default_arms().iter().map(|a| a.name).collect();
+        assert_eq!(names[0], "all-flat");
+        assert!(names.contains(&"high-odds>=3.5"));
+        assert!(names.contains(&"draw-hunt"));
+        assert!(names.contains(&"edge>=0.05"));
+        assert!(names.contains(&"best-edge-per-match"));
+        assert_eq!(
+            names,
+            default_arms().iter().map(|a| a.name).collect::<Vec<_>>()
+        );
+    }
+}

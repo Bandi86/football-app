@@ -857,6 +857,7 @@ version = "0.1.0"
 dependencies = [
  "anyhow",
  "chrono",
+ "football-prediction",
  "football-storage",
  "serde",
  "serde_json",

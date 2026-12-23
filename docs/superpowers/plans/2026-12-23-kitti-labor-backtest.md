@@ -1,0 +1,93 @@
+# Kitti Labor — backtest-motor (2026-12-23)
+
+Státusz: jóváhagyott első szelet (külön labor, a core bot változatlan).
+Kapcsolódó: `docs/superpowers/plans/2026-12-21-kitti-bot-felulvizsgalat-es-bovites.md`,
+`docs/superpowers/plans/2026-12-21-meres-kiterjesztese-9-piacra.md`.
+
+## 1. Döntés
+
+A Kitti Bot cél-orientált (csak pozitív edge-re fogad) része marad a `kitti_bot.*`
+séma és portfólió. Mellé **külön Kitti Labor** kerül, ahol a cél nem a profit,
+hanem a mérés: sok szelvény/láb, minden piac, magas odds, több stratégia-kar
+(arm), és utólagos összehasonlítás. A labor nem ír a core portfólióba.
+
+Első szelet: **olvasó backtest-motor** a 3 régi piacra (1x2, ou 2.5, btts),
+mert csak ezekhez van hosszabb történelmi predikció + kickoff előtti ár.
+A napi labor-futtatás és a többi piac (dc, dnb, odd_even, clean sheet) külön
+szelet, amikor a kar-keretrendszer már bevált.
+
+## 2. Miért most
+
+- A modell minden mért piacon a piac alatt van (1x2 Brier 0.645 vs piac 0.579,
+  ou 0.478 vs 0.462, btts 0.509 vs 0.482), ezért a core bot helyesen `no_bet`.
+- Emiatt viszont naponta szinte semmi adat nem keletkezik; a stratégiák
+  összehasonlítása nem lehetséges.
+- Mérve (dev DB, 2026-12-23): `dixon-coles-eb-v2-temp-opp-rho` 1x2/ou/btts
+  predikció 2026-12-18 – 12-22 (770 meccs); a régebbi `dixon-coles-eb-v1`
+  2026-11-27 – 12-13 (4 674 meccs). A `stage.observation` kickoff előtti
+  `match_odds` sor 2026-11-20 óta fed (3 688 meccs).
+- A backtest-motor `--model-version` paramétert kap, így a régi verzióval
+  hosszabb ablak mérhető, az újjal a friss.
+
+## 3. Karok (széles alapkészlet, 3 régi piac)
+
+Minden láb fix, lapos tét (1 egység), nincs edge-kapu a laborban; az edge
+jellemző. A karok:
+
+| Kar | Szabály |
+|---|---|
+| `all-flat` | minden jelölt (piac × kimenetel), alap-etanol |
+| `edge>=0.03`, `>=0.05`, `>=0.08`, `>=0.10` | kalibrált edge a fair piac felett (küszöb) |
+| `best-edge-per-match` | meccsenként a legnagyobb edge-ű jelölt |
+| `best-prob-per-match` | meccsenként a legvalószínűbb (kalibrált) jelölt |
+| `high-odds>=3.5`, `>=5.0` | magas odds vadászat |
+| `high-odds>=3.5 & edge>=0.03` | magas odds pozitív edge-dzsel |
+| `favorites<2.0` | alacsony odds (favorit) sáv |
+| `odds-2.0-3.5` | középső odds-sáv |
+| `longshots>=4.0` | hosszú odds sáv |
+| `draw-hunt` | csak 1x2 döntetlen |
+
+## 4. Mérési szerződés
+
+- Bemenet as-of: `analytics.prediction` `as_of <= kickoff_at`, `quality='ok'`,
+  ou csak `line=2.5` (`prediction_market_samples`), kickoff előtti
+  legkésőbbi `match_odds` megfigyelés (`observation_market_samples`), egy
+  fogadóiroda, de-vig Shin / dc félösszeg (`market::fair_probabilities`).
+- Elszámolás a 90 perces állásból (`prediction::market::settled`), push
+  (`ou` pontos vonal) és ismeretlen kimenetel **kizárva**, nem csendben nulla.
+- Kar-mutatók: `bets`, `matches`, `staked`, `payout`, `profit`,
+  `roi = profit/staked`, `hit_rate`, `avg_odds`, `avg_edge` (kalibrált - fair),
+  95% CI a tét-enkénti hozam normál közelítésével (`±1.96·SE`), `excluded`.
+- Bemenet: `football-storage` analytics lekérdezései + `football-prediction`
+  `market` modul; a számítás tiszta `kittybot::lab` modulban (DB nélkül).
+
+## 5. Fájlok
+
+- `rust/crates/kittybot/src/lab.rs` — tiszta kar-definíció, kiválasztás, pontozás, riport.
+- `rust/crates/kittybot/src/lab_repository.rs` — olvasó adatbetöltés + `run_backtest`.
+- `rust/crates/kittybot/src/lib.rs` — modulok exportja.
+- `rust/crates/kittybot/Cargo.toml` — `football-storage`, `football-prediction` függőség.
+- `rust/bins/footballctl/src/main.rs` — `footballctl kitty-bot lab --from --to [--model-version] [--markets]`.
+- `rust/crates/kittybot/tests/lab_backtest.rs` — integrációs teszt (seedelt meccs, predikció, match_odds).
+- `rust/crates/kittybot/src/lab.rs` tesztjei — tiszta egységtesztek.
+
+## 6. Kapu
+
+- `cargo fmt --all --check`
+- `cargo clippy -p football-kittybot -p footballctl --all-targets -- -D warnings`
+- `cargo test -p football-kittybot -- --test-threads=1`
+- Élő (olvasó) futás a dev DB-n: `footballctl kitty-bot lab --from 2026-12-18 --to 2026-12-22`
+  és a régi modellel `--model-version dixon-coles-eb-v1 --from 2026-11-27 --to 2026-12-13`.
+- Nem kell migráció (csak olvasás), a core `kitti_bot.*` táblák érintetlenek.
+
+## 7. Visszaállítás
+
+Csak új fájlok + egy CLI-variant; `git revert` a szelet commitjára. Adatbázis
+nem változik, a core bot és portfólió sértetlen.
+
+## 8. Következő döntési pont
+
+1. A backtest eredménye alapján mely karok menjenek napi labor-futtatásba,
+   és milyen keret (lapos tét, napi láb-szám, bankroll) kell hozzá.
+2. Napi labor táblák + futtatás (külön `kitti_lab.*` séma, core portfólió nélkül).
+3. A 4 új piac (dc, dnb, odd_even, clean sheet) bekötése a laborba (12-18 óta van adat).

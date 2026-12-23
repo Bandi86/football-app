@@ -7,11 +7,12 @@ rust-version.workspace = true
 [dependencies]
 anyhow.workspace = true
 chrono.workspace = true
+football-prediction = { path = "../prediction" }
+football-storage = { path = "../storage" }
 serde.workspace = true
 serde_json.workspace = true
 sqlx.workspace = true
 uuid.workspace = true
 
 [dev-dependencies]
-football-storage = { path = "../storage" }
 tokio.workspace = true

@@ -106,6 +106,20 @@ enum KittyBotAction {
         #[arg(long)]
         to: NaiveDate,
     },
+    /// Kitti Labor: olvasó backtest a történelmi predikciókon és a kickoff
+    /// előtti piaci árakon (stratégia-karok, lapos tét, edge-kapu nélkül).
+    Lab {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        /// Modellverzió (alap: a legfrissebb az analytics.prediction-ben).
+        #[arg(long)]
+        model_version: Option<String>,
+        /// Piacok vesszővel elválasztva (alap: 1x2,ou,btts).
+        #[arg(long, default_value = "1x2,ou,btts")]
+        markets: String,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1542,6 +1556,61 @@ async fn main() -> Result<()> {
                         d.lessons.len()
                     ),
                     None => println!("kittibot {date}: nincs adat"),
+                }
+            }
+            KittyBotAction::Lab {
+                from,
+                to,
+                model_version,
+                markets,
+            } => {
+                let market_list: Vec<&str> = markets
+                    .split(',')
+                    .map(|m| m.trim())
+                    .filter(|m| !m.is_empty())
+                    .collect();
+                let report = football_kittybot::lab_repository::run_backtest(
+                    &pool,
+                    from,
+                    to,
+                    model_version.as_deref(),
+                    &market_list,
+                )
+                .await?;
+                println!(
+                    "Kitti Labor backtest [{} – {}] modell={} piacok={} jelölt={} meccs={}",
+                    report.from,
+                    report.to,
+                    report.model_version,
+                    report.markets.join(","),
+                    report.samples,
+                    report.matches
+                );
+                println!(
+                    "{:<28} {:>5} {:>7} {:>9} {:>8} {:>17} {:>9} {:>9}",
+                    "kar", "tét", "találat", "találat%", "ROI", "CI95", "átl.odds", "átl.edge"
+                );
+                for arm in &report.arms {
+                    let ci = if arm.roi_ci_low.is_finite() && arm.roi_ci_high.is_finite() {
+                        format!(
+                            "[{:>5.1}%, {:>5.1}%]",
+                            arm.roi_ci_low * 100.0,
+                            arm.roi_ci_high * 100.0
+                        )
+                    } else {
+                        "-".to_string()
+                    };
+                    println!(
+                        "{:<28} {:>5} {:>7} {:>8.1}% {:>7.1}% {:>17} {:>9.2} {:>8.1}%",
+                        arm.arm,
+                        arm.bets,
+                        arm.matches,
+                        arm.hit_rate * 100.0,
+                        arm.roi * 100.0,
+                        ci,
+                        arm.avg_odds,
+                        arm.avg_edge * 100.0
+                    );
                 }
             }
         },
