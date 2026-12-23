@@ -89,6 +89,7 @@ use crate::error::ApiError;
         crate::routes::weather::weather,
         crate::routes::on_this_day::on_this_day,
         crate::routes::trends::trends,
+        crate::routes::goal_windows::goal_windows,
         crate::routes::ai::ask,
         crate::routes::model::overview,
         crate::routes::model::markets,
@@ -138,6 +139,8 @@ use crate::error::ApiError;
         football_storage::repositories::trends::TrendsResponse,
         football_storage::repositories::trends::TrendBoard,
         football_storage::repositories::trends::TrendRow,
+        football_storage::repositories::goal_windows::GoalWindowsResponse,
+        football_storage::repositories::goal_windows::GoalWindowRow,
         SearchResponse,
         PlayerResponse,
         football_storage::repositories::search::SearchHit,
@@ -263,7 +266,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 49, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 50, "dokumentált útvonalak: {paths:?}");
         assert!(paths.contains_key("/v1/match/{id}/analysis"));
         assert!(paths.contains_key("/v1/day/{date}/summary"));
         for (path, item) in paths {

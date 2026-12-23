@@ -116,6 +116,7 @@ pub fn router(state: AppState) -> Router {
             get(routes::on_this_day::on_this_day),
         )
         .route("/v1/trends", get(routes::trends::trends))
+        .route("/v1/goal-windows", get(routes::goal_windows::goal_windows))
         .route("/v1/ops/status", get(routes::ops::status))
         .route("/v1/ops/sources", get(routes::ops::sources))
         .route("/v1/ops/system", get(routes::ops_system::system))

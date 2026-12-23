@@ -11,6 +11,7 @@ pub mod day_summary;
 pub mod dedupe;
 pub mod detect;
 pub mod duplicate_fix;
+pub mod goal_windows;
 pub mod history;
 pub mod history_on_this_day;
 pub mod identity;

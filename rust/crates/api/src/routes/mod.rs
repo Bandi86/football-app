@@ -6,6 +6,7 @@ pub mod competition;
 pub mod day;
 pub mod day_summary;
 pub mod edit;
+pub mod goal_windows;
 pub mod health;
 pub mod history;
 pub mod issue_action;

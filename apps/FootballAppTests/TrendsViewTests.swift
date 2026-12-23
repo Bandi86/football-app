@@ -34,13 +34,15 @@ final class TrendsViewTests: XCTestCase {
             TrendsAX.boardTab("result"),
             TrendsAX.boardTab("first_half_goal"),
             TrendsAX.row("result", 0),
-            TrendsAX.row("result", 1)
+            TrendsAX.row("result", 1),
+            TrendsAX.goalRow(0),
+            TrendsAX.goalRow(1)
         ]
         XCTAssertEqual(Set(ids).count, ids.count)
         XCTAssertTrue(ids.allSatisfy { $0.hasPrefix("trends.") })
         for required in ["trends.view", "trends.title", "trends.reload", "trends.error",
                          "trends.retry", "trends.board.empty", "trends.board.result",
-                         "trends.row.result.0"] {
+                         "trends.row.result.0", "trends.goal.section", "trends.goal.row.0"] {
             XCTAssertTrue(ids.contains(required), "Hiányzó azonosító: \(required)")
         }
     }

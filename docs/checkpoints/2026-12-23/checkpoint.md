@@ -419,3 +419,42 @@ board a következő napokban játszó csapatokra. Külön worktree-ben készült
 - [ ] Nem ellenőrzött: a telepített app/daemon még nem tartalmazza a
   változást; `install-footballd-agent.sh` / app-telepítés külön lépés.
 - Visszaállítás: `git revert` erre a commitra; adatbázis nem változott.
+
+
+## Gólablakok (Best Goal Windows) (2026-12-23, `feat/trends-board`)
+
+A FootyLab fotó „BEST GOAL WINDOWS · NEXT 24H” sávjából: a következő órák
+meccseinek legvalószínűbb 15 perces gólsávja a kanonikus gólidőzítésből.
+
+- [x] `docs/superpowers/specs/2026-12-23-goal-windows-design.md`.
+- [x] `rust/crates/storage/src/repositories/goal_windows.rs`: 6 ablak
+  (0–15 … 76–90+), csapatonként utolsó 20 esemény-adatos meccs, minimum 5
+  minta, meccsenként egy preferált esemény-forrás (`research` előbb, hogy a
+  kettős forrás ne duplázzon), `finished` + `valid` + nem hosszabbításos
+  meccsek, `lift_pct` a meccs 6 ablakos átlagához mérve; 5 unit teszt.
+- [x] `GET /v1/goal-windows?at&hours&limit` route + OpenAPI (50 útvonal),
+  read scope, 400 validáció, `at` alapból most; `api/tests/goal_windows.rs`:
+  seedelt DB-n dupla forrású gól egyszer számol, void/hosszabbítás/at utáni
+  meccs kizárva, kevés mintás meccs skipped, száraz 1 órás ablak üres,
+  401/400; `openapi.rs` 49 → 50.
+- [x] Dev DB mérés (2026-12-23, 105 következő meccs): következő-meccs
+  lekérdezés 2,7 ms, csapat-gólidőzítés lekérdezés 231,8 ms (hideg, 105
+  meccs / ~200 csapat, 20 meccses ablak).
+- [x] Kliens: `GoalWindowsModels/Presentation/Service` (DTO, magyar szövegek,
+  visszaszámlálás, HTTP-kliens), a `TrendsView` tetején „Legjobb gólablakok ·
+  következő 24 óra” kártya a top 3 meccsel (páros, ablak, lift, countdown,
+  verseny), külön gólablak-hibaállapot; fixture `tests/fixtures/ui/goal-windows.json`
+  + `--goal-windows-fixture` a fixture-szerveren; UI-teszt assertion
+  kiegészítve.
+- [x] Tesztek: Rust `cargo test -p football-storage --lib repositories::goal_windows`
+  → 5 passed; `cargo test -p football-api --test goal_windows` → 1 passed;
+  `cargo test -p football-api --test openapi` → 7 passed; clippy
+  (`-p football-storage -p football-api --all-targets -- -D warnings`) exit 0.
+  Swift Core: 95 XCTest + 226 Swift Testing zöld (új GoalWindowsModelsTests 4);
+  app unit: 166 zöld; `xcodebuild` UI-test target fordult.
+- [x] Valódi macOS ellenőrzés fixture-ön: Trendek fül → AX-fában
+  „Team A – Team B, 31–45' ablak, +275% emelés, 2ó 0p múlva, Comp One, minta 5/5”
+  és a második gólablak-sor; képernyőkép `/tmp/trends-goal-windows.png`.
+- [ ] XCUITest futtatás továbbra sem indult (`Timed out while enabling automation
+  mode`); a teljes UI-suite nem futott. Daemon/app telepítés nem történt.
+- Visszaállítás: `git revert` a szelet commitjára; séma nem változott.

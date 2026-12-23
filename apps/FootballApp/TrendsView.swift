@@ -15,13 +15,20 @@ enum TrendsAX {
     static let boardTitle = "trends.board.title"
     static let boardDescription = "trends.board.description"
     static let boardEmpty = "trends.board.empty"
+    static let goalSection = "trends.goal.section"
+    static let goalLoading = "trends.goal.loading"
+    static let goalError = "trends.goal.error"
+    static let goalEmpty = "trends.goal.empty"
+    static let goalSummary = "trends.goal.summary"
 
     static func boardTab(_ key: String) -> String { "trends.board.\(key)" }
     static func row(_ board: String, _ index: Int) -> String { "trends.row.\(board).\(index)" }
+    static func goalRow(_ index: Int) -> String { "trends.goal.row.\(index)" }
 
     static let all = [
         view, title, summary, reload, loading, error, retry, empty,
-        boardTitle, boardDescription, boardEmpty
+        boardTitle, boardDescription, boardEmpty,
+        goalSection, goalLoading, goalError, goalEmpty, goalSummary
     ]
 }
 
@@ -33,10 +40,18 @@ struct TrendsView: View {
     @State private var selectedBoardKey = "result"
     @State private var isLoading = true
     @State private var message = ""
+    @State private var goalWindows: GoalWindowsResponseDTO?
+    @State private var goalLoading = true
+    @State private var goalMessage = ""
     private let serviceFactory: ((RuntimeInfo) -> TrendsServing)?
+    private let goalWindowsFactory: ((RuntimeInfo) -> GoalWindowsServing)?
 
-    init(serviceFactory: ((RuntimeInfo) -> TrendsServing)? = nil) {
+    init(
+        serviceFactory: ((RuntimeInfo) -> TrendsServing)? = nil,
+        goalWindowsFactory: ((RuntimeInfo) -> GoalWindowsServing)? = nil
+    ) {
         self.serviceFactory = serviceFactory
+        self.goalWindowsFactory = goalWindowsFactory
     }
 
     var body: some View {
@@ -58,6 +73,8 @@ struct TrendsView: View {
                     if !message.isEmpty {
                         errorCard
                     }
+
+                    goalWindowsSection
 
                     if let response {
                         if response.boards.isEmpty {
@@ -144,6 +161,89 @@ struct TrendsView: View {
         .frame(maxWidth: .infinity, alignment: .leading)
         .padding(AppTheme.Spacing.m)
         .appCard(elevated: false)
+    }
+
+    // MARK: - Legjobb gólablakok
+
+    private var goalWindowsSection: some View {
+        VStack(alignment: .leading, spacing: AppTheme.Spacing.s) {
+            HStack(alignment: .firstTextBaseline) {
+                Text("Legjobb gólablakok").sectionLabel()
+                Spacer()
+                Text("következő 24 óra")
+                    .font(.appLabel(9))
+                    .foregroundStyle(AppTheme.tertiaryText)
+            }
+
+            if goalLoading {
+                HStack(spacing: AppTheme.Spacing.s) {
+                    ProgressView().controlSize(.small)
+                    Text("Gólablakok betöltése…")
+                        .font(.appText(11))
+                        .foregroundStyle(AppTheme.secondaryText)
+                }
+                .accessibilityElement(children: .combine)
+                .accessibilityIdentifier(TrendsAX.goalLoading)
+            } else if !goalMessage.isEmpty {
+                Text(goalMessage)
+                    .font(.appText(11))
+                    .foregroundStyle(AppTheme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier(TrendsAX.goalError)
+            } else if let goalWindows {
+                if goalWindows.windows.isEmpty {
+                    Text("Nincs elég mintás meccs a következő 24 órában.")
+                        .font(.appText(11))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityIdentifier(TrendsAX.goalEmpty)
+                } else {
+                    Text(GoalWindowsPresentation.summaryText(goalWindows))
+                        .font(.appText(10))
+                        .foregroundStyle(AppTheme.secondaryText)
+                        .accessibilityIdentifier(TrendsAX.goalSummary)
+                    ForEach(Array(goalWindows.windows.prefix(3).enumerated()), id: \.element.matchId) { index, row in
+                        goalWindowsRow(row, index: index, asOf: goalWindows.asOf)
+                    }
+                }
+            }
+        }
+        .padding(AppTheme.Spacing.m)
+        .frame(maxWidth: .infinity, alignment: .leading)
+        .appCard(elevated: false)
+        .accessibilityIdentifier(TrendsAX.goalSection)
+    }
+
+    private func goalWindowsRow(_ row: GoalWindowRowDTO, index: Int, asOf: String) -> some View {
+        HStack(alignment: .center, spacing: AppTheme.Spacing.m) {
+            Text("\(index + 1)")
+                .font(.scoreboard(15))
+                .foregroundStyle(AppTheme.tertiaryText)
+                .frame(width: 20, alignment: .leading)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(GoalWindowsPresentation.matchTitle(row))
+                    .font(.appText(12.5, weight: .semibold))
+                    .foregroundStyle(AppTheme.primaryText)
+                    .lineLimit(1)
+                Text("\(row.competitionName) · \(GoalWindowsPresentation.countdownText(from: asOf, to: row.kickoffAt))")
+                    .font(.appText(10))
+                    .foregroundStyle(AppTheme.secondaryText)
+                    .lineLimit(1)
+            }
+            Spacer()
+            VStack(alignment: .trailing, spacing: 2) {
+                Text(row.windowLabel)
+                    .font(.scoreboard(15))
+                    .foregroundStyle(AppTheme.accent)
+                Text(GoalWindowsPresentation.liftText(row))
+                    .font(.appText(11, weight: .semibold))
+                    .foregroundStyle(AppTheme.liveGreen)
+                    .monospacedDigit()
+            }
+        }
+        .padding(.vertical, 5)
+        .accessibilityElement(children: .ignore)
+        .accessibilityLabel(GoalWindowsPresentation.rowAccessibilityLabel(row, asOf: asOf))
+        .accessibilityIdentifier(TrendsAX.goalRow(index))
     }
 
     private var emptyState: some View {
@@ -317,27 +417,56 @@ struct TrendsView: View {
 
     private func load() async {
         message = ""
+        goalMessage = ""
         isLoading = true
-        defer { isLoading = false }
+        goalLoading = true
+        defer {
+            isLoading = false
+            goalLoading = false
+        }
         do {
             let info = try RuntimeInfoLoader().load()
-            let service: TrendsServing
+            let trendsService: TrendsServing
             if let serviceFactory {
-                service = serviceFactory(info)
+                trendsService = serviceFactory(info)
             } else {
                 guard let baseURL = URL(string: "http://127.0.0.1:\(info.port)") else {
                     throw APIError.runtimeMissing
                 }
-                service = HTTPTrendsService(baseURL: baseURL, readToken: info.readToken)
+                trendsService = HTTPTrendsService(baseURL: baseURL, readToken: info.readToken)
             }
-            let loaded = try await service.trends(date: nil, window: 20, days: 7, limit: 30)
-            response = loaded
-            if !loaded.boards.contains(where: { $0.key == selectedBoardKey }) {
-                selectedBoardKey = loaded.boards.first?.key ?? "result"
+            let goalService: GoalWindowsServing
+            if let goalWindowsFactory {
+                goalService = goalWindowsFactory(info)
+            } else {
+                guard let baseURL = URL(string: "http://127.0.0.1:\(info.port)") else {
+                    throw APIError.runtimeMissing
+                }
+                goalService = HTTPGoalWindowsService(baseURL: baseURL, readToken: info.readToken)
+            }
+            async let trendsLoad = trendsService.trends(date: nil, window: 20, days: 7, limit: 30)
+            async let goalsLoad = goalService.goalWindows(at: nil, hours: 24, limit: 14)
+            do {
+                let loaded = try await trendsLoad
+                response = loaded
+                if !loaded.boards.contains(where: { $0.key == selectedBoardKey }) {
+                    selectedBoardKey = loaded.boards.first?.key ?? "result"
+                }
+            } catch {
+                response = nil
+                message = "Nem sikerült betölteni a trendeket: \(Self.userMessage(error))"
+            }
+            do {
+                goalWindows = try await goalsLoad
+            } catch {
+                goalWindows = nil
+                goalMessage = "A gólablakok nem tölthetők be: \(Self.userMessage(error))"
             }
         } catch {
             response = nil
+            goalWindows = nil
             message = "Nem sikerült betölteni a trendeket: \(Self.userMessage(error))"
+            goalMessage = "A gólablakok nem tölthetők be: \(Self.userMessage(error))"
         }
     }
 

@@ -1003,6 +1003,13 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(element("trends.view", in: app).waitForExistence(timeout: 20),
                       "a Trendek nézet nem töltődött be")
 
+        let goalRow = element("trends.goal.row.0", in: app)
+        XCTAssertTrue(goalRow.waitForExistence(timeout: 15), "a gólablak sor hiányzik")
+        XCTAssertTrue(goalRow.label.contains("Team A – Team B"), goalRow.label)
+        XCTAssertTrue(goalRow.label.contains("31–45' ablak"), goalRow.label)
+        XCTAssertTrue(goalRow.label.contains("+275% emelés"), goalRow.label)
+        XCTAssertTrue(goalRow.label.contains("2ó 0p múlva"), goalRow.label)
+
         let row = element("trends.row.result.0", in: app)
         XCTAssertTrue(row.waitForExistence(timeout: 15), "az első eredmény-sor hiányzik")
         XCTAssertTrue(row.label.contains("Team A"), row.label)

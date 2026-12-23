@@ -71,6 +71,7 @@ def main() -> int:
     parser.add_argument("--kittibot-stats-fixture", help="opcionális Kitti Bot téma-statisztika JSON")
     parser.add_argument("--kittibot-overlap-fixture", help="opcionális Kitti Bot átfedés JSON")
     parser.add_argument("--trends-fixture", help="opcionális /v1/trends streak board JSON")
+    parser.add_argument("--goal-windows-fixture", help="opcionális /v1/goal-windows JSON")
     parser.add_argument("--relative-kickoffs", action="store_true",
                         help="a fixture kickoff_offset_seconds értékeit a kérés időpontjához igazítja")
     args = parser.parse_args()
@@ -133,6 +134,7 @@ def main() -> int:
     kittibot_stats_payload = read_fixture(args.kittibot_stats_fixture)
     kittibot_overlap_payload = read_fixture(args.kittibot_overlap_fixture)
     trends_payload = read_fixture(args.trends_fixture)
+    goal_windows_payload = read_fixture(args.goal_windows_fixture)
 
     class Handler(http.server.BaseHTTPRequestHandler):
         protocol_version = "HTTP/1.1"
@@ -285,6 +287,8 @@ def main() -> int:
                 body, status = kittibot_overlap_payload, 200
             elif path == "/v1/trends" and trends_payload is not None:
                 body, status = trends_payload, 200
+            elif path == "/v1/goal-windows" and goal_windows_payload is not None:
+                body, status = goal_windows_payload, 200
             elif self.path == "/v1/health":
                 body, status = b'{"status":"ok","service":"footballd"}', 200
             else:
