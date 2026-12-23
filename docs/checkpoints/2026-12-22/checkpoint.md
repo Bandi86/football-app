@@ -699,3 +699,103 @@ Branch: `feat/forebet-research-integracio` (`4b72eb7`); a párhuzamos
 - Globális (teljes történetre vetített) `footballctl integrity` (~20 perc)
   nem futott ebben a körben; a 2026-11-01…12-23 ablak + célzott SQL/match-ref
   ellenőrzések futottak.
+
+## 2026-12-23-i folytatás III — belga footballdata/v1 csapat-szétválás elemzése (read-only, döntési pont)
+
+### Induló állapot
+
+- A 12-23-i előző két szelet (Ciprus/Gabon javítások, 32 cross-day placeholder
+  cancel) után nyitott pont maradt a belga `footballdata` (2026-11-17) és a
+  `v1-import` (2026-12-06) réteg csapat-szétválása. Ez a szelet read-only
+  elemzés: nem módosított adatbázist, nem volt merge/cancel/ref-változás.
+- Cél: páronként eldönteni, mely entitások ugyanazok a klubok (merge-jelöltek)
+  és melyek külön klubok (megtartandók), a `Beveren`/`KSK Beveren` bonyolult
+  esetét leválasztva.
+
+### Elemzés
+
+- Két generációs import réteg van ugyanarra a belga történelmi adatra:
+  - `footballdata` (2026-11-17): rövid nevek, football-data.co.uk slugok
+    (`aalst`, `germinal`, `lokeren`, `standard`, `beveren`, `lommel-sk`,
+    `molenbeek`); a meccseken nincs saját match-ref, a proveniencia
+    observation-szinten él (`footballdata-<dátum>-<home>-<away>`).
+  - `v1-import` (2026-12-06): hosszú nevek, `v1t-*` source ID-k; a meccsein
+    `v1-import:v1-<id>` match-ref (`exact_external_id`, 0 ref nélküli meccs).
+    A futás a footballdata meccsek egy részéhez match-ref-et rendelt (pl.
+    `Germinal` 222/472, `Lokeren` 541/642, `Standard` 470/578, `Lommel`
+    888/925, `Aalst` 125/164, `RWD Molenbeek` 705/710), a többit új sorként
+    hozta létre a hosszú nevű csapatokkal (`Beerschot VAC` 1535, `Eendracht
+    Aalst` 431, `Lokeren Oost-Vlaanderen` 1014, `Standard Liège` 1973,
+    `KFC Lommel` 126 stb.) — ahol a két oldal ugyanarra a napra esik és az
+    eredmény egyezik, valódi duplikátum-pár keletkezik.
+- **6 azonos klub, merge-jelölt pár** (shared date / azonos eredmény, DB-ből):
+  - `Aalst` (footballdata, 164 meccs, 1997–2002) ↔ `Eendracht Aalst`
+    (v1, 431 meccs, 1960–2023): 16 shared date, 16 azonos eredmény;
+    ellenfél azonos vagy névvariáns.
+  - `Germinal` (472, 1997–2013) ↔ `Beerschot VAC` (1535, 1960–2027): 157
+    shared date, 157 azonos eredmény; mind a 101 eltérő ellenfél névvariáns
+    (`Aalst` vs `Eendracht Aalst`, `Standard` vs `Standard Liège` stb.).
+    A `Germinal` a Germinal Ekeren 1997-es Beerschot VAC-val egyesülése
+    utáni név (Germinal Beerschot), a v1 `Beerschot VAC` a teljes
+    klubtörténetet fedi (a 2026-12-22-i `Beerschot`→`Beerschot VAC` merge
+    után a jelenlegi csapatot is).
+  - `Lokeren` (642, 1996–2026) ↔ `Lokeren Oost-Vlaanderen` (1014, 1974–2027):
+    62 shared date, 61 azonos eredmény; 1 valódi eltérés (2019-08-24:
+    `Lommel–Lokeren 4:0` a footballdata oldalon vs `Heist–Lokeren
+    Oost-Vlaanderen 0:4` a v1 oldalon). Ide tartozik a v1 `Sporting Lokeren`
+    (30 meccs, 7 szezon, Europa League 1976/77–2014/15): a KSC Lokeren
+    európai kupaszereplése, ugyanaz a klub (a `KSC Lokeren` már 2026-12-20-án
+    beolvadt a `Lokeren Oost-Vlaanderen`-be).
+  - `Standard` (578, 1995–2015) ↔ `Standard Liège` (1973, 1973–2027): 66
+    shared date, 66 azonos eredmény. A másik `Standard` entitás (v1t-7188,
+    0 meccs) nem érintett.
+  - `Lommel` (925, 1995–2027; 2026-11-21-én `Lommel SK` beolvadva) ↔ `KFC
+    Lommel` (126, 1992–2002): 16 shared date, 16 azonos eredmény.
+  - `RWD Molenbeek` (710, 1973–2026) ↔ `Molenbeek` (66, 1997–2002): 6 shared
+    date, 6 azonos eredmény; a `Molenbeek` a footballdata rövid neve az RWD
+    Molenbeekre.
+- **Külön klubok, nem merge:** `Eendracht Aalst Lede` (24, v1t-19424),
+  `Lutlommel` (19, v1t-12205), `Daring Club Molenbeek` (0), `Jeunesse
+  Molenbeek` (1), `Beerschot VA` (0, `footballdata:beerschot-va`).
+- **`Beveren` ↔ `KSK Beveren`: nem egyszerű merge, az entitás kevert.**
+  - `Beveren` (footballdata név, 1076 meccs): 1995–2007 394 meccs (footballdata
+    observation 328 + 329 v1-import match-ref) a KSK Beveren adatai; 2007-07-01
+    – 2010-07-01 111 meccs, mind v1-import (v1t-4735, a Waasland-Beveren/Red
+    Star Waasland Challenger Pro League meccsei); 2010-07-01 után 571 meccs
+    (566 v1-import + 90 footballdata observation), a Waasland-Beveren
+    2010 utáni meccsei. A `Waasland-Beveren` research entitás 2026-12-20-án
+    beolvadt a `Beveren`-be.
+  - `KSK Beveren` (v1, 1065 meccs): 1967–2010 (Pro League 907, Challenger 108,
+    EL 26, Cup 18, CL 6), a történelmi KSK Beveren; mellette 2025–2026-ban 5
+    nyári kupa/alsóbb osztályú meccs.
+  - A két entitás között **7 direct meccs** van (mind 2026-12-06-i created):
+    2005-11-12 Cup `Beveren–KSK Beveren 0:1`, 2007-11-14 `KSK Beveren–Beveren
+    3:0`, 2008-04-02 `Beveren–KSK Beveren 1:0`, 2008-12-20 `KSK Beveren–Beveren
+    2:1`, 2009-05-03 `Beveren–KSK Beveren 2:1`, 2009-09-19 `KSK Beveren–Beveren
+    1:2`, 2010-02-06 `Beveren–KSK Beveren 2:0` — bizonyítja, hogy a 2007–2010-es
+    `Beveren` (Waasland-Beveren) és a `KSK Beveren` két külön csapat volt
+    ugyanabban a ligában.
+  - 105 shared date, ebből 46 azonos eredmény (1995–2007, duplikátumok) és 59
+    eltérő (mind 2007–2010, mert két külön csapat más ellenféllel).
+
+### Döntési pont
+
+- [ ] A 6 azonos klub pár merge-je külön, auditált szeletben: előbb a csapat-
+  merge-ek (`identity merge-team --via-alias --apply`, javasolt túlélő a
+  gazdagabb v1/hosszú nevű entitás: `Eendracht Aalst`, `Beerschot VAC`,
+  `Lokeren Oost-Vlaanderen` a `Sporting Lokeren`-nel is, `Standard Liège`,
+  `Lommel`, `RWD Molenbeek`), majd kötelező `dedupe fixtures` dry-run /
+  `--apply`, `reverify`, `integrity`. A merge-ek sorrendje számít: az
+  ellenfél-névvariánsok miatt a duplikátum-felismerés csak az összes merge
+  után teljes.
+- [ ] A `Beveren`/`KSK Beveren` szétválasztása külön, nagyobb szelet: a
+  `Beveren` entitás 2010-07-01 előtti (KSK Beveren) és utáni (Waasland-Beveren)
+  meccseinek szétválasztása, a 2007–2010-es 111 v1-import meccs és a 7 direct
+  meccs miatt nem merge.
+- A klubtörténeti megfeleltetés (Germinal→Beerschot, Beveren szétválás) itt
+  ismert klubtörténet + DB-bizonyíték; a merge-ek előtt külön forrásellenőrzés
+  javasolt.
+
+### Visszaállítás
+
+- Nincs adatváltozás (read-only elemzés), nincs rollback.
