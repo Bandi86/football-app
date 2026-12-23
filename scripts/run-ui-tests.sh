@@ -40,7 +40,8 @@ python3 scripts/ui-fixture-server.py --port "$PORT_LOADED" \
     --kittibot-day-fixture tests/fixtures/ui/kittibot-day.json \
     --kittibot-rules-fixture tests/fixtures/ui/kittibot-rules.json \
     --kittibot-stats-fixture tests/fixtures/ui/kittibot-stats.json \
-    --kittibot-overlap-fixture tests/fixtures/ui/kittibot-overlap.json &
+    --kittibot-overlap-fixture tests/fixtures/ui/kittibot-overlap.json \
+    --trends-fixture tests/fixtures/ui/trends.json &
 pids+=("$!")
 python3 scripts/ui-fixture-server.py --port "$PORT_EMPTY" --fixture tests/fixtures/ui/empty-day.json \
     --ops-status-fixture tests/fixtures/ui/ops-status.json \

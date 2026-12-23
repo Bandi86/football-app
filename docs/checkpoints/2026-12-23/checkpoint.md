@@ -385,3 +385,37 @@ board a következő napokban játszó csapatokra. Külön worktree-ben készült
   következő szelet; élő HTTP válaszidő a daemonon nem mért.
 - Visszaállítás: csak új fájlok + 5 érintett fájl egy soros módosításai;
   `git revert` a szelet commitjára. Adatbázis-séma nem változott.
+
+
+## Trend-tábla kliens (2026-12-23, `feat/trends-board`)
+
+- [x] `apps/FootballAppCore/.../TrendsModels.swift`, `TrendsPresentation.swift`,
+  `TrendsService.swift`: `/v1/trends` DTO-k, magyar szövegek (sorozat, minta,
+  chip, következő meccs, akadálymentességi címke) és HTTP-kliens (date opcionális,
+  window/days/limit, 400 szerverüzenet, 401/500/decoding hibák).
+- [x] `apps/FootballApp/TrendsView.swift`: új „Trendek” fül (a Modell után),
+  vízszintes tábla-választó 8 táblával, ranglistás sorok (csapat, sorozat-címke,
+  következő meccs + helyi idő, verseny, minta/known, sorozat-chip-ek), üres
+  tábla és betöltés/hiba állapot; AppFocus Tab-sorrend `.tab(.trends)`.
+- [x] `apps/FootballApp/AppFocus.swift` + `HomeView.swift`: `.trends` tab és
+  pill (`nav.tab.trends`); `AppFocus.order` hét fül.
+- [x] Fixture: `tests/fixtures/ui/trends.json` + `scripts/ui-fixture-server.py`
+  `--trends-fixture` (`/v1/trends`) + `scripts/run-ui-tests.sh` loaded szerver;
+  új UI-teszt `testTrendsBoardShowsStreaksAndSwitchesBoards`, a Tab-sorrend
+  tesztje kiegészítve a Trendek füllel.
+- [x] Tesztek: Core `swift test` → XCTest **91** (új TrendsModelsTests 4) +
+  Swift Testing **226** zöld; app `xcodebuild test -only-testing:FootballAppTests`
+  → **166** teszt zöld (új TrendsViewTests 4).
+- [x] Valódi macOS ellenőrzés: a Debug app a fixture-szerverre
+  (`FOOTBALL_APP_RUNTIME_FILE`) mutatva elindult, `ax-press` „Trendek” lap;
+  AX-fa: 8 tábla-gomb és `Team A, 3× Győzelem, 5 meccs, következő: vs Opp 1,
+  12. 27. 18:00, Comp One, sorozat: Gy Gy Gy V D`; „Over 2.5” váltás után
+  a sor, „Under 2.5” után „Ebben a táblában nincs aktív sorozat.” A két
+  képernyőkép mentve (`/tmp/trends-view.png`, `/tmp/trends-empty.png`).
+- [ ] XCUITest futtatás: a runner `Timed out while enabling automation mode`
+  hibával elbukott (kétszer, a futó app bezárása után is) — környezeti/TCC
+  ok, nem a nézet; a build és a UI-tesztek fordultak, a viselkedést AX-szel
+  kézzel ellenőriztük. A teljes UI-suite nem futott.
+- [ ] Nem ellenőrzött: a telepített app/daemon még nem tartalmazza a
+  változást; `install-footballd-agent.sh` / app-telepítés külön lépés.
+- Visszaállítás: `git revert` erre a commitra; adatbázis nem változott.

@@ -1,0 +1,105 @@
+{
+  "as_of": "2026-12-23",
+  "window": 20,
+  "days": 7,
+  "boards": [
+    {
+      "key": "result",
+      "title": "Eredmény-sorozat",
+      "description": "Az aktuális győzelem/döntetlen/vereség sorozat a legutóbbi lezárt meccsekből.",
+      "rows": [
+        {
+          "team_id": "11111111-1111-1111-1111-111111111111",
+          "team_name": "Team A",
+          "competition_id": "22222222-2222-2222-2222-222222222222",
+          "competition_name": "Comp One",
+          "next_kickoff_at": "2026-12-27T17:00:00Z",
+          "next_opponent": "Opp 1",
+          "next_is_home": true,
+          "value": "W",
+          "label": "Győzelem",
+          "length": 3,
+          "known": 5,
+          "sample": 5,
+          "hits": 3,
+          "sequence": ["W", "W", "W", "L", "D"]
+        },
+        {
+          "team_id": "33333333-3333-3333-3333-333333333333",
+          "team_name": "Team B",
+          "competition_id": "44444444-4444-4444-4444-444444444444",
+          "competition_name": "Comp Two",
+          "next_kickoff_at": "2026-12-26T18:00:00Z",
+          "next_opponent": "Opp 2",
+          "next_is_home": false,
+          "value": "W",
+          "label": "Győzelem",
+          "length": 2,
+          "known": 3,
+          "sample": 3,
+          "hits": 2,
+          "sequence": ["W", "W", "D"]
+        }
+      ]
+    },
+    {
+      "key": "over25",
+      "title": "3+ gól (Over 2.5)",
+      "description": "Soron lévő meccsek, ahol legalább 3 gól esett.",
+      "rows": [
+        {
+          "team_id": "11111111-1111-1111-1111-111111111111",
+          "team_name": "Team A",
+          "competition_id": "22222222-2222-2222-2222-222222222222",
+          "competition_name": "Comp One",
+          "next_kickoff_at": "2026-12-27T17:00:00Z",
+          "next_opponent": "Opp 1",
+          "next_is_home": true,
+          "value": "Y",
+          "label": "3+ gól",
+          "length": 3,
+          "known": 5,
+          "sample": 5,
+          "hits": 3,
+          "sequence": ["Y", "Y", "Y", "N", "N"]
+        }
+      ]
+    },
+    {
+      "key": "under25",
+      "title": "Legfeljebb 2 gól (Under 2.5)",
+      "description": "Soron lévő meccsek, ahol legfeljebb 2 gól esett.",
+      "rows": []
+    },
+    {
+      "key": "btts",
+      "title": "Mindkét csapat betalál (BTTS)",
+      "description": "Soron lévő meccsek, ahol mindkét csapat szerzett gólt.",
+      "rows": []
+    },
+    {
+      "key": "clean_sheet",
+      "title": "Kapott gól nélkül",
+      "description": "Soron lévő meccsek, ahol a csapat nem kapott gólt.",
+      "rows": []
+    },
+    {
+      "key": "first_half_goal",
+      "title": "Gól az 1. félidőben",
+      "description": "Soron lévő meccsek, ahol az első félidőben esett gól (csak félidő-adattal).",
+      "rows": []
+    },
+    {
+      "key": "ht_lead",
+      "title": "Vezetés a félidőben",
+      "description": "Soron lévő meccsek, ahol a csapat a félidőben vezetett (csak félidő-adattal).",
+      "rows": []
+    },
+    {
+      "key": "ht_ft",
+      "title": "Félidő/végeredmény (HT/FT)",
+      "description": "Az aktuális félidő–végeredmény kombináció sorozat (csak félidő-adattal).",
+      "rows": []
+    }
+  ]
+}
