@@ -799,3 +799,82 @@ Branch: `feat/forebet-research-integracio` (`4b72eb7`); a párhuzamos
 ### Visszaállítás
 
 - Nincs adatváltozás (read-only elemzés), nincs rollback.
+
+## 2026-12-23-i folytatás IV — belga footballdata/v1 csapat-merge-ek (7 áldozat) + dedupe
+
+Branch: `feat/forebet-research-integracio` (`f1aeeda`); a párhuzamos
+`feat/kitti-labor-backtest` és a WIP fájl érintetlen.
+
+### Induló állapot
+
+- [x] A folytatás III read-only elemzése 6 azonos klub párt (7 áldozat entitás)
+  azonosított a 2026-11-17-i `footballdata` és a 2026-12-06-i `v1-import` réteg
+  között; a `Beveren`/`KSK Beveren` szétválasztás külön szelet marad.
+
+### Elvégzett javítások
+
+- [x] 7 `identity merge-team --via-alias --apply` a javasolt túlélőkkel (a
+  bizonyíték-szöveg a 2026-12-23-i elemzés számaival; mind `reviewed/import`
+  alias a túlélőn, `eldobva 0` minden kategóriában):
+  - `Aalst` → `Eendracht Aalst` (164 meccs, 0 cancel, 10 lehetséges
+    duplikátum, 1 ref, 1 asset);
+  - `Germinal` → `Beerschot VAC` (472 meccs, 62 lehetséges duplikátum, 2 alias,
+    1 ref);
+  - `Lokeren` → `Lokeren Oost-Vlaanderen` (643 meccs [1 canceled], 61 lehetséges
+    duplikátum, 2 alias, 1 ref, 2 asset);
+  - `Sporting Lokeren` → `Lokeren Oost-Vlaanderen` (30 meccs, 0 lehetséges
+    duplikátum, 1 ref);
+  - `Standard` → `Standard Liège` (578 meccs, 66 lehetséges duplikátum, 1 alias,
+    1 ref, 1 asset);
+  - `KFC Lommel` → `Lommel` (126 meccs, 16 lehetséges duplikátum, 1 alias,
+    1 ref);
+  - `Molenbeek` → `RWD Molenbeek` (66 meccs, 6 lehetséges duplikátum, 1 ref).
+- [x] `dedupe fixtures --from 1958-01-01 --to 2027-12-31` dry-run:
+  **229 fixture-csoport, 229 biztonságos pár, 2 kockázatos** (dátumon-átnyúló
+  Europa League: `Halmstad–Benfica` 2000-09-13 exact / 09-14 date_only és
+  2000-09-27 exact / 09-28 date_only), 0 merge. Majd `--apply`: **231 merge**
+  (229 biztonságos + 2 S319b dátumon-átnyúló), kockázatos 0.
+- [x] **Összesített hatás**: `core.match` **1 234 803 → 1 234 572** (−231),
+  ebből kanonikus (nem canceled) 1 227 492; `ops.dedupe_archive`
+  **49 053 → 49 284** (+231); `ops.entity_merge_archive` **2 621 → 2 628**
+  (+7). A 7 áldozat entitás mindegyikén `merged_into_id` kitöltve; áldozatra
+  mutató `core.match` 0, aktív `source_entity_ref` 0, `identity.alias` 0. A
+  túlélők élő meccsszámai a merge-ek után: `Beerschot VAC` 1883, `Eendracht
+  Aalst` 579, `Lokeren Oost-Vlaanderen` 1617, `Lommel` 1035, `RWD Molenbeek`
+  770, `Standard Liège` 2485.
+
+### Ellenőrzések
+
+- [x] `dedupe fixtures --from 1958-01-01 --to 2027-12-31` dry-run az apply
+  után: **0 csoport, 0 biztonságos, 0 kockázatos, 0 merge**.
+- [x] `footballctl integrity-check match-refs`: 0, exit 0.
+- [x] `reverify` az érintett napokra (az áldozati csapatok meccseinek napjai a
+  provenance-ból + a 2026-12-23 08:40 utáni `dedupe_archive` survivor napjai:
+  1256 nap, 1976-09-14…2026-12-23):
+  **197 509 meccs kész, 0 hiba**, 0 WARN/FAIL sor (`reverify` naponta hívva,
+  10:10:45–10:22:11).
+- [x] globális `footballctl integrity --json` (teljes történelem): exit 0,
+  **0 hard-fail** (duplikált kickoff 0, duplikált fixture-csoport 0, feloldatlan
+  cross-source 0, same-instant 0, árva provenance 0, aktív ref összevont
+  entitásra 0, aktív match-ref meccs nélkül 0, pending review 0, failed job 0,
+  nyitott breaker 0); `stale_scheduled_without_result` 49, `withheld_gates`
+  2541, `same_pair_same_day_groups` 42 (ismert, nem hard-fail), hiányzó
+  finished eredmény 0.
+
+### Visszaállítás
+
+- A 7 merge és a 231 dedupe az `ops.entity_merge_archive` (7 új sor payloadja)
+  és az `ops.dedupe_archive` (231 új sor, a duplikátum meccs teljes payloadjával)
+  alapján visszafordítható; külön rollback szkript ebben a szeletben nem
+  készült. A 2 S319b dátumon-átnyúló pár a `note`-ban `S319b` jelöléssel
+  szerepel.
+
+### Nyitott pontok
+
+- [ ] `Beveren`/`KSK Beveren` szétválasztása külön, nagyobb szelet: a
+  `Beveren` entitás 2010-07-01 előtti (KSK Beveren) és utáni (Waasland-Beveren)
+  meccseinek szétválasztása; a 2007–2010-es 111 v1-import meccs és a 7 direct
+  meccs miatt nem merge.
+- [ ] Ghána `Medeama`/`Medeama SC`, katari név-szétválások (`Qatar`/`Al-Shamal`/
+  `Al-Ahli` vs `Shamal`/`Al Ahli Doha`) és a 9 db 11-29-i elavult exact
+  `scheduled` sor (a folytatás II nyitott pontjai).
