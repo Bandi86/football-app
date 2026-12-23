@@ -198,7 +198,8 @@ pub enum LabOutcome {
     },
 }
 
-const RUN_EXISTS_SQL: &str = "SELECT EXISTS(SELECT 1 FROM kitti_lab.run WHERE run_date = $1)";
+const RUN_EXISTS_SQL: &str =
+    "SELECT EXISTS(SELECT 1 FROM kitti_lab.run WHERE run_date = $1 AND scope = 'all')";
 
 /// A napi labor futtatása, ha esedékes. `Ok` a döntés, `Err` csak valódi
 /// hiba (a hívó naplózza és folytatja).
@@ -234,44 +235,73 @@ async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<L
         LabDecision::BeforeTime => Ok(LabOutcome::BeforeTime),
         LabDecision::AlreadyRan => Ok(LabOutcome::AlreadyRan),
         LabDecision::Due { run_date, from, to } => {
-            let model_version = match cfg.model_version.clone() {
-                Some(version) => version,
+            // Az ablakban predikciót adó produkciós verziók (`-bt-` nélkül).
+            // Így a korábbi verzió (pl. v1) a saját történetén is mérődik, nem
+            // csak a legfrissebb.
+            let versions: Vec<String> = match cfg.model_version.clone() {
+                Some(version) => vec![version],
                 None => {
-                    match football_kittybot::lab_repository::latest_model_version(pool).await? {
-                        Some(version) => version,
-                        None => return Ok(LabOutcome::NoPredictions),
-                    }
+                    football_kittybot::lab_repository::production_model_versions_in_window(
+                        pool, from, to,
+                    )
+                    .await?
                 }
             };
+            if versions.is_empty() {
+                return Ok(LabOutcome::NoPredictions);
+            }
             let started = Instant::now();
             let markets = football_kittybot::lab::DEFAULT_LAB_MARKETS;
-            let (_run_id, report) = football_kittybot::lab_store::run_daily(
-                pool,
-                run_date,
-                from,
-                to,
-                Some(&model_version),
-                &markets,
-            )
-            .await
-            .context("napi Kitti Labor futtatása")?;
+            let mut runs = 0usize;
+            let mut arms = 0usize;
+            let mut samples = 0usize;
+            let mut matches = 0usize;
+            for version in &versions {
+                let reports = football_kittybot::lab_store::run_daily_scopes(
+                    pool,
+                    run_date,
+                    from,
+                    to,
+                    Some(version),
+                    &markets,
+                )
+                .await
+                .context("napi Kitti Labor futtatása")?;
+                runs += reports.len();
+                if let Some((_, all)) = reports.iter().find(|(scope, _)| scope == "all") {
+                    arms = all.arms.len();
+                    samples += all.samples;
+                    matches += all.matches;
+                    tracing::info!(
+                        %run_date,
+                        date_from = %all.from,
+                        date_to = %all.to,
+                        model_version = %version,
+                        runs = reports.len(),
+                        samples = all.samples,
+                        matches = all.matches,
+                        arms = all.arms.len(),
+                        "napi Kitti Labor verzió kész"
+                    );
+                }
+            }
             let elapsed_ms = started.elapsed().as_millis() as u64;
             tracing::info!(
                 %run_date,
-                date_from = %report.from,
-                date_to = %report.to,
-                model_version = %report.model_version,
-                markets = report.markets.len(),
-                samples = report.samples,
-                matches = report.matches,
-                arms = report.arms.len(),
+                date_from = %from,
+                date_to = %to,
+                versions = versions.len(),
+                runs,
+                arms,
+                samples,
+                matches,
                 elapsed_ms,
                 "napi Kitti Labor kész"
             );
             Ok(LabOutcome::Ran {
-                arms: report.arms.len(),
-                samples: report.samples,
-                matches: report.matches,
+                arms,
+                samples,
+                matches,
                 elapsed_ms,
             })
         }

@@ -157,3 +157,39 @@ nem változik, a core bot és portfólió sértetlen.
   arms=18 elapsed_ms=10941`; 1 `run` sor, 18 `arm_result` sor, a következő
   tickek nem ismételték, a core portfólió 134 sor maradt.
 - Üzemeltetési útmutató: `docs/operations/kitti-labor.md`.
+
+
+## 11. 2026-12-23 késő este — follow-up 1–7
+
+1. **Több verzió + hosszabb minta.** Migráció `0056_kitti_lab_scopes.sql`:
+   `kitti_lab.run.scope` (`all` / `market:<piac>`) és egyedi kulcs
+   `(run_date, model_version, scope)`. A worker most minden produkciós
+   verzióra lefut (`-bt-` nélkül; `lab_repository::production_model_versions_in_window`),
+   `lab_store::run_daily_scopes` egy `all` és piaconként egy piac-szűrt futást
+   tárol. Élő próba: v1 (11-23 – 12-22) 11 883 minta / 1815 meccs, v2 4 139 /
+   328.
+2. **Kar-döntési keret.** `lab::arm_verdict`: `bets < 200` vagy CI a 0-t
+   tartalmazza → `figyeld`; CI felső < 0 → `nyugdíjazd`; CI alsó > 0 →
+   `tartsd`. Döntési dokumentum:
+   `docs/decisions/2026-12-23-kitti-labor-kar-dontesi-keret.md`.
+3. **Kalibráció a 4 új piacra.** Mérve (v2, 12-18 – 12-22): a ≈ 1.02–1.04,
+   b ≈ 0, Brier-nyereség < 0.0001 → a kalibráció azonosság marad
+   (`math::is_new_measured_market` + teszt).
+4. **Magas odds sáv bontása.** Új kar `high-odds-3.5-5.0` (19 kar); a régi
+   `high-odds>=3.5` és `high-odds>=5.0` megmarad összehasonlításra. Élő v2:
+   3.5–5.0 sáv −21,9% (377 láb), 5.0+ −59,1% (177 láb, `figyeld`).
+5. **Riport.** `footballctl kitty-bot lab-report --days N`: a tárolt futások
+   listája és verciónként a legutóbbi `all` futás karjai verdikttel
+   (`lab_store::recent_runs`, `latest_all_runs`, `run_arms`).
+6. **Piac-szűrt futás.** `scope = market:<piac>` futások (lásd 1. pont).
+7. **`odd_even` árforrás.** Ellenőrizve a dev DB `stage.observation`
+   `match_odds` payloadján: nincs páros/páratlan piac egyik néven sem
+   (0 találat); a piac kimarad, új forrás kell hozzá.
+
+- **Élesítés:** a futó daemon még a 10:39-i binárist futtatja (a scope-os
+  napi futás és a több verzió a következő daemon újratelepítésig nem él);
+  a CLI-vel élőben lefutott a v1 és v2 `all` futás és a `lab-report`.
+- **Kapu:** fmt, clippy (`-p football-kittybot -p football-worker
+  -p footballctl --all-targets -- -D warnings`), `cargo test -p
+  football-kittybot -- --test-threads=1` (33 + 4 + 1), `cargo test -p
+  football-worker --test lab_schedule` (6), `db-reset.sh` + `db-check.sh`.

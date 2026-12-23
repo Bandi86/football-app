@@ -147,6 +147,11 @@ pub fn default_arms() -> Vec<LabArm> {
             rule: ArmRule::OddsAtLeast(5.0),
         },
         LabArm {
+            name: "high-odds-3.5-5.0",
+            description: "magas odds sáv (3.50–5.00)",
+            rule: ArmRule::OddsBetween(3.5, 5.0),
+        },
+        LabArm {
             name: "high-odds>=3.5 & edge>=0.03",
             description: "magas odds pozitív edge-dzsel",
             rule: ArmRule::OddsAtLeastWithEdge(3.5, 0.03),
@@ -343,6 +348,51 @@ pub fn score_arm(arm: &LabArm, candidates: &[LabCandidate]) -> ArmResult {
         hit_rate,
         avg_odds,
         avg_edge,
+    }
+}
+
+/// A kar-döntési keret alsó mintaküszöbe: ennyi láb alatt a verdikt
+/// `Review` (kevés minta), nem nyugdíjazás.
+pub const MIN_BETS_FOR_VERDICT: usize = 200;
+
+/// Egy kar verdiktje a legutóbbi `all` futás alapján.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ArmVerdict {
+    /// A 95% CI teljesen a nulla felett: tartsd.
+    Keep,
+    /// Kevés minta, vagy a CI a nullát tartalmazza: figyeld.
+    Review,
+    /// Legalább 200 láb és a 95% CI teljesen a nulla alatt: nyugdíjazd.
+    Retire,
+}
+
+impl ArmVerdict {
+    pub fn as_str(self) -> &'static str {
+        match self {
+            ArmVerdict::Keep => "tartsd",
+            ArmVerdict::Review => "figyeld",
+            ArmVerdict::Retire => "nyugdíjazd",
+        }
+    }
+}
+
+/// A kar-döntési keret szabálya (2026-12-23):
+/// - `bets < MIN_BETS_FOR_VERDICT` → `Review` (kevés minta);
+/// - a 95% CI felső határa < 0 → `Retire`;
+/// - a 95% CI alsó határa > 0 → `Keep`;
+/// - különben (a CI a nullát tartalmazza) → `Review`.
+///
+/// A hiányzó CI (`NaN`) is `Review`.
+pub fn arm_verdict(bets: usize, roi_ci_low: f64, roi_ci_high: f64) -> ArmVerdict {
+    if bets < MIN_BETS_FOR_VERDICT || !roi_ci_low.is_finite() || !roi_ci_high.is_finite() {
+        return ArmVerdict::Review;
+    }
+    if roi_ci_high < 0.0 {
+        ArmVerdict::Retire
+    } else if roi_ci_low > 0.0 {
+        ArmVerdict::Keep
+    } else {
+        ArmVerdict::Review
     }
 }
 
@@ -578,10 +628,31 @@ mod tests {
     }
 
     #[test]
+    fn arm_verdict_uses_sample_size_and_ci() {
+        // Kevés minta: Review, még akkor is, ha a CI a nulla alatt van.
+        assert_eq!(arm_verdict(199, -0.5, -0.01), ArmVerdict::Review);
+        // Elég minta, CI a nulla alatt: Retire.
+        assert_eq!(arm_verdict(200, -0.3, -0.05), ArmVerdict::Retire);
+        // Elég minta, CI a nulla felett: Keep.
+        assert_eq!(arm_verdict(500, 0.01, 0.08), ArmVerdict::Keep);
+        // CI a nullát tartalmazza: Review.
+        assert_eq!(arm_verdict(500, -0.05, 0.08), ArmVerdict::Review);
+        // Hiányzó CI: Review.
+        assert_eq!(arm_verdict(500, f64::NAN, f64::NAN), ArmVerdict::Review);
+        assert_eq!(ArmVerdict::Retire.as_str(), "nyugdíjazd");
+        assert_eq!(ArmVerdict::Keep.as_str(), "tartsd");
+        assert_eq!(ArmVerdict::Review.as_str(), "figyeld");
+    }
+
+    #[test]
     fn default_arms_are_deterministic_and_cover_the_base_set() {
         let names: Vec<&str> = default_arms().iter().map(|a| a.name).collect();
         assert_eq!(names[0], "all-flat");
         assert!(names.contains(&"high-odds>=3.5"));
+        assert!(
+            names.contains(&"high-odds-3.5-5.0"),
+            "a 3.5–5.0 sáv külön kar"
+        );
         assert!(names.contains(&"draw-hunt"));
         assert!(names.contains(&"edge>=0.05"));
         assert!(names.contains(&"best-edge-per-match"));

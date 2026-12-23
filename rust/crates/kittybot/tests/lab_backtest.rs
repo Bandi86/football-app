@@ -512,3 +512,104 @@ async fn daily_lab_run_stores_arms_in_kitti_lab_and_leaves_core_portfolio_alone(
 
     drop(guard);
 }
+
+#[tokio::test]
+async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
+    let pool = test_pool().await;
+    let guard = Cleanup {
+        url: test_database_url(),
+    };
+    let (match_id, _source_id) = seed_min_match(&pool).await;
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,2,1)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .expect("eredmény");
+    seed_predictions(&pool, match_id, "2026-11-14T12:00:00Z").await;
+    seed_1x2_odds(&pool, match_id, "2026-11-14T10:00:00Z").await;
+    seed_dc_dnb_predictions(&pool, match_id, "2026-11-14T12:00:00Z").await;
+    seed_dc_dnb_odds(&pool, match_id, "2026-11-14T10:00:00Z").await;
+    // Egy hangoló (`-bt-`) változat: a labor verziólistája kihagyja.
+    sqlx::query(
+        "INSERT INTO analytics.prediction
+         (id, match_id, model_version, market, outcome, line, probability,
+          fair_odds, edge, quality, inputs_hash, as_of)
+         VALUES ($1,$2,'lab-bt-2026-12-01','1x2','home',0,0.5,2.0,0,'ok','h',$3)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(match_id)
+    .bind(
+        chrono::DateTime::parse_from_rfc3339("2026-11-14T12:00:00Z")
+            .expect("as_of")
+            .with_timezone(&chrono::Utc),
+    )
+    .execute(&pool)
+    .await
+    .expect("bt predikció");
+
+    let day = NaiveDate::from_ymd_opt(2026, 11, 14).unwrap();
+    let versions =
+        football_kittybot::lab_repository::production_model_versions_in_window(&pool, day, day)
+            .await
+            .expect("verziók");
+    assert_eq!(
+        versions,
+        vec!["lab-test".to_string(), "lab-test-new".to_string()]
+    );
+    assert!(
+        versions.iter().all(|v| !v.contains("-bt-")),
+        "a hangoló változat kimarad"
+    );
+
+    // Egy napi futás a v2 verzióra: 1 all + 2 piac-szűrt futás.
+    let reports = football_kittybot::lab_store::run_daily_scopes(
+        &pool,
+        day,
+        day,
+        day,
+        Some("lab-test-new"),
+        &["dc", "dnb"],
+    )
+    .await
+    .expect("scoped futás");
+    let scopes: Vec<&str> = reports.iter().map(|(s, _)| s.as_str()).collect();
+    assert_eq!(scopes, vec!["all", "market:dc", "market:dnb"]);
+
+    // A piac-szűrt futás csak az adott piac mintáját tartalmazza.
+    let arms_len = football_kittybot::lab::default_arms().len() as i64;
+    let runs: Vec<(String, i32, i32, i64)> = sqlx::query_as(
+        "SELECT r.scope, r.samples, r.matches,
+                (SELECT count(*) FROM kitti_lab.arm_result a WHERE a.run_id = r.id)
+           FROM kitti_lab.run r WHERE r.run_date = $1 ORDER BY r.scope",
+    )
+    .bind(day)
+    .fetch_all(&pool)
+    .await
+    .expect("futások");
+    assert_eq!(runs.len(), 3);
+    let dc = runs.iter().find(|r| r.0 == "market:dc").expect("dc futás");
+    assert_eq!(dc.1, 3, "csak a 3 dc kimenetel");
+    assert_eq!(dc.2, 1);
+    assert_eq!(dc.3, arms_len, "minden kar tárolva piac-szűrten is");
+    let all = runs.iter().find(|r| r.0 == "all").expect("all futás");
+    assert_eq!(all.1, 5, "3 dc + 2 dnb");
+
+    // A riport olvasó: recent_runs, latest_all_runs, run_arms.
+    // 60 nap: a teszt meccse 2026-11-14, a mai dátum 2026-12-23.
+    let recent = football_kittybot::lab_store::recent_runs(&pool, 60)
+        .await
+        .expect("recent");
+    assert_eq!(recent.len(), 3);
+    let latest = football_kittybot::lab_store::latest_all_runs(&pool)
+        .await
+        .expect("latest");
+    assert_eq!(latest.len(), 1);
+    assert_eq!(latest[0].model_version, "lab-test-new");
+    let arms = football_kittybot::lab_store::run_arms(&pool, latest[0].id)
+        .await
+        .expect("arms");
+    assert_eq!(arms.len() as i64, arms_len);
+    assert!(arms.iter().any(|a| a.arm == "high-odds-3.5-5.0"));
+
+    drop(guard);
+}

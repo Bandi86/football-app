@@ -28,6 +28,32 @@ pub async fn latest_model_version(pool: &PgPool) -> Result<Option<String>> {
     Ok(version)
 }
 
+/// Az ablakban predikciót adó produkciós modellverziók. A `-bt-` jelölésű
+/// backtest/hangoló változatok kimaradnak: a labor a produkciós vonalat méri,
+/// nem a napi hangolási pillanatképeket. A korábbi verziók (pl. v1) így a
+/// saját történetükön mérhetők, nem csak a legfrissebb.
+pub async fn production_model_versions_in_window(
+    pool: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+) -> Result<Vec<String>> {
+    let versions: Vec<String> = sqlx::query_scalar(
+        "SELECT p.model_version
+           FROM analytics.prediction p
+           JOIN core.match m ON m.id = p.match_id
+          WHERE (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
+            AND p.model_version NOT LIKE '%-bt-%'
+          GROUP BY p.model_version
+          ORDER BY min(p.as_of), p.model_version",
+    )
+    .bind(from)
+    .bind(to)
+    .fetch_all(pool)
+    .await
+    .context("produkciós modellverziók lekérése")?;
+    Ok(versions)
+}
+
 /// Történelmi labor-jelöltek: predikció + kickoff előtti ár + devigolt fair
 /// valószínűség + eredmény. Minden láb csak akkor kerül be, ha van hozzá
 /// kickoff előtti piaci ár az adott piacon.

@@ -106,6 +106,12 @@ enum KittyBotAction {
         #[arg(long)]
         to: NaiveDate,
     },
+    /// Kitti Labor riport: a tárolt kitti_lab.* futások és kar-verdiktek.
+    LabReport {
+        /// Hány nap futásait listázza (alap: 3).
+        #[arg(long, default_value_t = 3)]
+        days: i64,
+    },
     /// Kitti Labor: olvasó backtest a történelmi predikciókon és a kickoff
     /// előtti piaci árakon (stratégia-karok, lapos tét, edge-kapu nélkül).
     Lab {
@@ -1625,13 +1631,72 @@ async fn main() -> Result<()> {
                 }
                 if apply {
                     let day = run_date.unwrap_or_else(|| chrono::Local::now().date_naive());
-                    let run_id =
-                        football_kittybot::lab_store::store_report(&pool, day, &report).await?;
+                    let run_id = football_kittybot::lab_store::store_report(
+                        &pool,
+                        day,
+                        &report.model_version,
+                        football_kittybot::lab_store::SCOPE_ALL,
+                        &report,
+                    )
+                    .await?;
                     println!(
                         "kitti_lab.run írva: nap={day} id={run_id} karok={} tét={:.0}/láb",
                         report.arms.len(),
                         football_kittybot::lab_store::STAKE_UNIT
                     );
+                }
+            }
+            KittyBotAction::LabReport { days } => {
+                let runs = football_kittybot::lab_store::recent_runs(&pool, days).await?;
+                println!(
+                    "Kitti Labor riport (utolsó {days} nap): {} futás",
+                    runs.len()
+                );
+                for run in &runs {
+                    println!(
+                        "  {} {:<36} scope={:<24} minta={} meccs={}",
+                        run.run_date, run.model_version, run.scope, run.samples, run.matches
+                    );
+                }
+                let latest = football_kittybot::lab_store::latest_all_runs(&pool).await?;
+                for run in &latest {
+                    let arms = football_kittybot::lab_store::run_arms(&pool, run.id).await?;
+                    println!();
+                    println!(
+                        "Legutóbbi all futás: {} ({}, ablak {} – {}, minta={}, meccs={})",
+                        run.model_version,
+                        run.run_date,
+                        run.date_from,
+                        run.date_to,
+                        run.samples,
+                        run.matches
+                    );
+                    println!(
+                        "{:<28} {:>5} {:>7} {:>9} {:>17} {:<10}",
+                        "kar", "tét", "meccs", "ROI", "CI95", "verdikt"
+                    );
+                    for arm in &arms {
+                        let ci = match (arm.roi_ci_low, arm.roi_ci_high) {
+                            (Some(lo), Some(hi)) => {
+                                format!("[{:>5.1}%, {:>5.1}%]", lo * 100.0, hi * 100.0)
+                            }
+                            _ => "-".to_string(),
+                        };
+                        let verdict = football_kittybot::lab::arm_verdict(
+                            arm.bets as usize,
+                            arm.roi_ci_low.unwrap_or(f64::NAN),
+                            arm.roi_ci_high.unwrap_or(f64::NAN),
+                        );
+                        println!(
+                            "{:<28} {:>5} {:>7} {:>8.1}% {:>17} {:<10}",
+                            arm.arm,
+                            arm.bets,
+                            arm.matches,
+                            arm.roi * 100.0,
+                            ci,
+                            verdict.as_str()
+                        );
+                    }
                 }
             }
         },

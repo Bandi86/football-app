@@ -232,3 +232,28 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
   ismételték (naplóban 1 sor, 0 lab/tick hiba); DB: `kitti_lab.run` 1 sor,
   `kitti_lab.arm_result` 18 sor, minden kar `staked = bets` (lapos tét),
   core portfólió 134 → 134.
+
+
+## Este 3 — Kitti Labor follow-up 1–7
+
+- [x] 1. Több modellverzió: `0056_kitti_lab_scopes.sql` (`scope` oszlop,
+  `(run_date, model_version, scope)` egyedi kulcs); `lab_repository::production_model_versions_in_window`
+  (`-bt-` nélkül); `lab_store::run_daily_scopes`; worker verziólistás futás.
+- [x] 2. Kar-döntési keret: `lab::arm_verdict` + `docs/decisions/2026-12-23-kitti-labor-kar-dontesi-keret.md`.
+- [x] 3. Kalibráció (dc, dnb, clean sheet): mérés v2 12-18 – 12-22 (n=2409 /
+  1214 / 1606 / 1606): a ≈ 1.02–1.04, b ≈ 0, Brier-nyereség < 0.0001 →
+  azonosság; `math::is_new_measured_market` + teszt.
+- [x] 4. `high-odds-3.5-5.0` kar (19 kar); a régi sávok megmaradnak.
+- [x] 5. `footballctl kitty-bot lab-report --days N` (futáslista + legutóbbi
+  `all` futás karjai verdikttel).
+- [x] 6. Piac-szűrt futások (`scope = market:<piac>`).
+- [x] 7. `odd_even`: nincs árforrás (dev DB payload piacnevek: 1x2, ou, dc,
+  btts, other, double_chance, home_clean_sheet, away_clean_sheet, dnb,
+  exact_score, total_goals_band, handicap, ht_1x2, ht_double_chance; 0 találat
+  páros/páratlanra) — dokumentálva, nem kód.
+- [x] Élő próba (CLI): v1 `all` futás 2026-12-23 (11 883 minta, 1815 meccs),
+  v2 `all` futás újraszámolva 19 karral (4139 / 328); `lab-report --days 5`:
+  v2-n 13 `nyugdíjazd`, 6 `figyeld`, 0 `tartsd`; v1-en 13 / 6 / 0.
+- [ ] Nem történt meg: a daemon újratelepítése (a futó daemon a 10:39-i
+  binárist futtatja; a több verziós, scope-os napi futás a következő
+  telepítésig nem él élesben).

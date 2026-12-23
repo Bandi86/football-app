@@ -208,6 +208,15 @@ impl Calibration {
                 a: 1.0,
                 b: BTTS_CAL_B,
             }
+        } else if is_new_measured_market(&m) {
+            // 2026-12-23: a dc, dnb, home_clean_sheet, away_clean_sheet mérése
+            // (dixon-coles-eb-v2-temp-opp-rho, 2026-12-18 – 12-22, quality=ok,
+            // as_of <= kickoff): a Brier-minimum sigmoid a ≈ 1.02–1.04, b ≈ 0,
+            // a nyers és a illesztett Brier különbsége < 0.0001 (dc 0.2044,
+            // dnb 0.2174, home cs 0.1916, away cs 0.1615). A minta alapján a
+            // helyes kalibráció az azonosság; a görbét nem illesztjük a minta
+            // alapján, mert a kétlépcsős illesztés a 770 meccsen overfit lenne.
+            Calibration { a: 1.0, b: 0.0 }
         } else {
             // ismeretlen piac: nincs mért kalibráció → azonositás, NEM kitalált.
             Calibration { a: 1.0, b: 0.0 }
@@ -232,6 +241,15 @@ pub fn is_ou(market: &str) -> bool {
 }
 pub fn is_btts(market: &str) -> bool {
     market.eq_ignore_ascii_case("btts")
+}
+
+/// A 2026-12-23-án bekötött, mért új piacok (a kalibráció mérése szerint
+/// azonosság, lásd `Calibration::for_market`).
+pub fn is_new_measured_market(market: &str) -> bool {
+    matches!(
+        market,
+        "dc" | "dnb" | "home_clean_sheet" | "away_clean_sheet"
+    )
 }
 
 fn logit(p: f64) -> f64 {
@@ -1311,6 +1329,20 @@ mod tests {
         assert!((calibrated_probability("btts", 0.738) - 0.565).abs() < 0.01);
         // Ismeretlen piac: identitás, nem kitalált torzítás.
         assert!((calibrated_probability("ah", 0.60) - 0.60).abs() < 1e-9);
+    }
+
+    #[test]
+    fn new_measured_markets_calibrate_to_identity() {
+        // 2026-12-23: a dc, dnb és clean sheet piacok mérése (v2, 12-18 – 12-22)
+        // a ≈ 1.02–1.04, b ≈ 0; a kalibráció ezért azonosság.
+        for market in ["dc", "dnb", "home_clean_sheet", "away_clean_sheet"] {
+            assert!(
+                (calibrated_probability(market, 0.60) - 0.60).abs() < 1e-9,
+                "{market}"
+            );
+            assert!(is_new_measured_market(market));
+        }
+        assert!(!is_new_measured_market("odd_even"));
     }
 
     #[test]

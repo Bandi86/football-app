@@ -8,14 +8,35 @@ Kelly, nincs portfólió, nincs edge-kapu. A karok a backtest alap készlete
 
 ## Táblák
 
-- `kitti_lab.run`: napi futás (`run_date` egyedi, helyi nap), modellverzió,
+- `kitti_lab.run`: napi futás (helyi nap, `run_date`), modellverzió, `scope`,
   ablak (`date_from`, `date_to`), piacok, `samples`, `matches`, `stake_unit`.
+  Egy napon, verzióra és scope-ra egy sor van: `scope = 'all'` (minden piac
+  együtt) és piaconként `scope = 'market:<piac>'` (pl. `market:dc`).
 - `kitti_lab.arm_result`: karonkénti eredmény a futáshoz (`bets`, `matches`,
   `excluded`, `staked`, `payout`, `profit`, `roi`, 95% CI, `hit_rate`,
   `avg_odds`, `avg_edge`). 2 láb alatt a CI `NULL` (nincs értelmes
   intervallum), nem hamis nulla.
 
-Ugyanarra a `run_date`-ra egy új futás felülírja a régit (tranzakcióban).
+Ugyanarra a `(run_date, model_version, scope)` kulcsra egy új futás felülírja
+a régit (tranzakcióban).
+
+## Több modellverzió és piac-szűrt futások (2026-12-23)
+
+- A napi futás minden olyan **produkciós modellverzióra** lefut, amelyik az
+  ablakban predikciót ad (a `-bt-` jelölésű hangoló változatok kimaradnak).
+  Így a régebbi verzió (pl. `dixon-coles-eb-v1`) a saját történetén is mérődik,
+  nem csak a legfrissebb.
+- Verziónként egy `all` futás és piaconként egy-egy `market:<piac>` futás
+  készül, ugyanazon a betöltött mintán. A piac-szűrt futás csak az adott piac
+  jelöltjeit pontozza, így a piacok nem keverednek.
+- A karok a `default_arms()` listája (19 kar, benne a `high-odds-3.5-5.0` sáv).
+
+## Kar-verdikt
+
+A `lab-report` a legutóbbi `all` futásból verdiktet is ad karonként:
+`tartsd` (a 95% CI a 0 felett), `nyugdíjazd` (legalább 200 láb és a CI a 0
+alatt), `figyeld` (kevés minta vagy a CI tartalmazza a 0-t). Részletek:
+`docs/decisions/2026-12-23-kitti-labor-kar-dontesi-keret.md`.
 
 ## Automatikus napi futás (worker)
 
@@ -56,6 +77,29 @@ cargo run -q -p footballctl -- kitty-bot lab --from 2026-12-18 --to 2026-12-22
 cargo run -q -p footballctl -- kitty-bot lab --from 2026-12-18 --to 2026-12-22 \
   --apply --run-date 2026-12-23
 ```
+
+## Riport
+
+```bash
+footballctl kitty-bot lab-report --days 5
+```
+
+## `odd_even` — nincs árforrás (2026-12-23)
+
+A `stage.observation` `match_odds` payloadjában a piacnevek: `1x2`, `ou`, `dc`,
+`btts`, `other`, `double_chance`, `home_clean_sheet`, `away_clean_sheet`,
+`dnb`, `exact_score`, `total_goals_band`, `handicap`, `ht_1x2`,
+`ht_double_chance`. Páros/páratlan (semmilyen néven: `odd_even`, `odd`,
+`even`, `paros`, `paratlan`) nincs köztük: 0 találat. A piac ezért marad ki a
+laborból; új forrás kell hozzá, nem kód.
+
+## Kalibráció a 4 új piacra (2026-12-23)
+
+Mérés (`dixon-coles-eb-v2-temp-opp-rho`, 2026-12-18 – 12-22, quality=ok,
+as_of <= kickoff): a Brier-minimum sigmoid `a ≈ 1.02–1.04`, `b ≈ 0`, a nyers
+és az illesztett Brier különbsége < 0.0001 (dc 0.2044, dnb 0.2174, home clean
+sheet 0.1916, away clean sheet 0.1615). A minta alapján a helyes kalibráció
+az azonosság; a görbét nem illesztjük a rövid mintára.
 
 ## Ellenőrzés
 
