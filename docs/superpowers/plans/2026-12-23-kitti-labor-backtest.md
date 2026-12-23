@@ -46,6 +46,7 @@ jellemző. A karok:
 | `odds-2.0-3.5` | középső odds-sáv |
 | `longshots>=4.0` | hosszú odds sáv |
 | `draw-hunt` | csak 1x2 döntetlen |
+| `market-dc`, `market-dnb`, `market-odd-even`, `market-home-clean-sheet`, `market-away-clean-sheet` | piaconkénti alapmérték a 2026-12-23-án bekötött piacokra (csak az adott piac minden kimenetele) |
 
 ## 4. Mérési szerződés
 
@@ -90,4 +91,21 @@ nem változik, a core bot és portfólió sértetlen.
 1. A backtest eredménye alapján mely karok menjenek napi labor-futtatásba,
    és milyen keret (lapos tét, napi láb-szám, bankroll) kell hozzá.
 2. Napi labor táblák + futtatás (külön `kitti_lab.*` séma, core portfólió nélkül).
-3. A 4 új piac (dc, dnb, odd_even, clean sheet) bekötése a laborba (12-18 óta van adat).
+3. Az `odd_even` piac árforrása hiányzik (nincs árajánlat egyik forrásban sem):
+   a `market-odd-even` kar 0 láb; új forrás kell hozzá, nem kód.
+
+## 9. 2026-12-23 kiegészítés — a 4 új piac bekötése
+
+- Az alapértelmezett piaclista a CLI-ben immár mind a 8 mért piac:
+  `1x2,ou,btts,dc,dnb,odd_even,home_clean_sheet,away_clean_sheet`.
+- Új `ArmRule::Market(market)` és öt piac-kar (`market-dc`, `market-dnb`,
+  `market-odd-even`, `market-home-clean-sheet`, `market-away-clean-sheet`).
+- A motor változatlanul a `prediction_market_samples` +
+  `observation_market_samples` + `market::fair_probabilities` +
+  `market::settled` úton dolgozik; a `dc` a Tippmix `double_chance` aliasát is
+  olvassa. A dc/dnb/odd_even/clean sheet piacokra nincs mért kalibráció, ezért
+  a `calibrated_probability` ott azonosság (nem kitalált érték).
+- Primer mérés 2026-12-18 – 12-22 (`dixon-coles-eb-v2-temp-opp-rho`): 2 681
+  jelölt, 328 meccs; `market-dc` 642 láb (−14,6% ROI), `market-dnb` 134
+  (−45,1%), `market-home-clean-sheet` 134 (−23,6%), `market-away-clean-sheet`
+  134 (−12,9%), `market-odd-even` 0 láb (nincs piaci ár).

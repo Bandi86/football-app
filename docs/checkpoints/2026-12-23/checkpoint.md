@@ -90,10 +90,48 @@ lehet mérni, és a core bot ezt nem érinti.
 Csak új fájlok + egy CLI-variant; `git revert` a szelet commitjára. Adatbázis
 nem változott, a `kitti_bot.*` táblák és a core portfólió érintetlenek.
 
+## Kiegészítés (délután) — a 4 új piac bekötése és mérése
+
+- [x] Az alapértelmezett piaclista: `1x2,ou,btts,dc,dnb,odd_even,
+  home_clean_sheet,away_clean_sheet`.
+- [x] `ArmRule::Market(market)` + 5 piac-kar (`market-dc`, `market-dnb`,
+  `market-odd-even`, `market-home-clean-sheet`, `market-away-clean-sheet`).
+- [x] Új integrációs teszt (`lab_backtest_binds_dc_and_dnb_markets`): dc a
+  Tippmix `double_chance` aliasával és dnb; a `market-dc` 3 láb / 2.70 payout,
+  a `market-dnb` 2 láb / 1.80 payout, az `odd_even` 0 láb.
+- [x] `cargo fmt --all --check` exit 0; `cargo clippy -p football-kittybot -p
+  footballctl --all-targets -- -D warnings` exit 0; `cargo test -p
+  football-kittybot -- --test-threads=1` → **33 passed, 0 failed** (30 unit +
+  2 `lab_backtest` + 1 `settle_lessons`); `./scripts/db-check.sh` exit 0
+  (test DB 0 sor).
+
+### Mért eredmény — mind a 8 piac, 2026-12-18 – 12-22 (v2 modell)
+
+2 681 jelölt, 328 meccs. A régi karok a teljes 8-piacos poolon; az új piac-karok:
+
+| kar | tét | találat% | ROI | CI95 | átl.odds |
+|---|---:|---:|---:|---|---:|
+| all-flat (8 piac) | 2681 | 48.3% | -15.8% | [-19.7%, -11.9%] | 2.31 |
+| best-prob-per-match | 328 | 74.1% | +1.5% | [-6.8%, +9.8%] | 1.58 |
+| market-dc | 642 | 66.7% | -14.6% | [-19.5%, -9.8%] | 1.36 |
+| market-dnb | 134 | 33.6% | -45.1% | [-59.2%, -31.1%] | 2.14 |
+| market-odd-even | 0 | - | - | - | - |
+| market-home-clean-sheet | 134 | 50.0% | -23.6% | [-39.4%, -7.9%] | 2.35 |
+| market-away-clean-sheet | 134 | 50.0% | -12.9% | [-33.1%, +7.4%] | 2.58 |
+| high-odds>=3.5 | 362 | 15.2% | -33.3% | [-50.0%, -16.6%] | 5.35 |
+| high-odds>=5.0 | 117 | 6.8% | -56.6% | [-86.1%, -27.2%] | 8.05 |
+
+- Az `odd_even` piacra nincs árajánlat egyik forrásban sem (`stage.observation`
+  payload: 0 találat a 12-18 – 12-22 ablakban) → a kar 0 láb; forrás kell, nem kód.
+- A dc/dnb/clean sheet piacokra nincs mért kalibráció, a `calibrated_probability`
+  ott azonosság (az edge tehát nyers modell-p − fair p).
+- Továbbra is minden érdemi kar negatív; a `best-prob-per-match` +1,5%-a
+  CI-je tartalmazza a nullát, nem bizonyított edge.
+
 ## Következő döntési pont
 
 1. Az eredmény alapján: engedjük-e napi labor-futtatásba a karokat (külön
    `kitti_lab.*` séma, lapos tét), és mely karok kapjanak nagyobb keretet?
-2. A 4 új piac (dc, dnb, odd_even, clean sheet) bekötése a laborba (12-18 óta van adat).
+2. Az `odd_even` piac árforrásának beszerzése (jelenleg 0 láb).
 3. A magas odds kar csökkentése/tiltása a laborban a mért -28…-59% ROI alapján,
    vagy maradjon referencia-mérceként?

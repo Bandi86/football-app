@@ -166,6 +166,174 @@ async fn seed_1x2_odds(pool: &PgPool, match_id: Uuid, observed_at: &str) {
     .expect("ref");
 }
 
+async fn seed_dc_dnb_predictions(pool: &PgPool, match_id: Uuid, as_of: &str) {
+    let rows = [
+        ("dc", "home_draw", 0.80),
+        ("dc", "home_away", 0.80),
+        ("dc", "draw_away", 0.50),
+        ("dnb", "home", 0.65),
+        ("dnb", "away", 0.35),
+    ];
+    for (market, outcome, probability) in rows {
+        sqlx::query(
+            "INSERT INTO analytics.prediction
+             (id, match_id, model_version, market, outcome, line, probability,
+              fair_odds, edge, quality, inputs_hash, as_of)
+             VALUES ($1,$2,'lab-test-new',$3,$4,0,$5,2.0,0,'ok','h',$6)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(match_id)
+        .bind(market)
+        .bind(outcome)
+        .bind(probability)
+        .bind(
+            chrono::DateTime::parse_from_rfc3339(as_of)
+                .expect("as_of")
+                .with_timezone(&chrono::Utc),
+        )
+        .execute(pool)
+        .await
+        .expect("predikció");
+    }
+}
+
+async fn seed_dc_dnb_odds(pool: &PgPool, match_id: Uuid, observed_at: &str) {
+    let source_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO ops.source (id, code, display_name) VALUES ($1,'research','Research')
+         ON CONFLICT (code) DO UPDATE SET display_name=EXCLUDED.display_name RETURNING id",
+    )
+    .bind(Uuid::now_v7())
+    .fetch_one(pool)
+    .await
+    .expect("source");
+    let artifact_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO raw.artifact
+         (id, content_sha256, compression, byte_size, storage_key, media_type)
+         VALUES ($1,$2,'none',0,$3,'application/json')",
+    )
+    .bind(artifact_id)
+    .bind(format!("sha-{artifact_id}"))
+    .bind(format!("key-{artifact_id}"))
+    .execute(pool)
+    .await
+    .expect("artifact");
+    let capture_id = Uuid::now_v7();
+    sqlx::query(
+        "INSERT INTO raw.capture
+         (id, source_id, artifact_id, endpoint_key, request_url, requested_at,
+          received_at, http_status, adapter_version, parser_version, request_key)
+         VALUES ($1,$2,$3,'day','https://example.test/day',now(),now(),200,'t','p',$4)",
+    )
+    .bind(capture_id)
+    .bind(source_id)
+    .bind(artifact_id)
+    .bind(format!("req-{capture_id}"))
+    .execute(pool)
+    .await
+    .expect("capture");
+
+    // A dc a Tippmix régi kétesély-neveivel jön (`1x`/`12`/`2x`).
+    let payload = serde_json::json!({
+        "quotes": [
+            {"market":"double_chance","outcome":"1x","line":0,"price":1.40,"bookmaker":"Tippmix","phase":"opening"},
+            {"market":"double_chance","outcome":"12","line":0,"price":1.30,"bookmaker":"Tippmix","phase":"opening"},
+            {"market":"double_chance","outcome":"2x","line":0,"price":1.60,"bookmaker":"Tippmix","phase":"opening"},
+            {"market":"dnb","outcome":"home","line":0,"price":1.80,"bookmaker":"Tippmix","phase":"opening"},
+            {"market":"dnb","outcome":"away","line":0,"price":2.10,"bookmaker":"Tippmix","phase":"opening"},
+        ],
+        "market_count": 2,
+    });
+    let natural_key = format!("fm:lab-new-{match_id}");
+    sqlx::query(
+        "INSERT INTO stage.observation
+         (id, source_id, capture_id, entity_kind, aspect, natural_key,
+          source_record_key, observed_at, normalized_payload,
+          schema_version, quality_flags, content_hash)
+         VALUES ($1,$2,$3,'match','match_odds',$4,$4,$5,$6,'1.0','{}',$7)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(source_id)
+    .bind(capture_id)
+    .bind(&natural_key)
+    .bind(
+        chrono::DateTime::parse_from_rfc3339(observed_at)
+            .expect("observed_at")
+            .with_timezone(&chrono::Utc),
+    )
+    .bind(&payload)
+    .bind(format!("hash-new-{match_id}"))
+    .execute(pool)
+    .await
+    .expect("observation");
+
+    sqlx::query(
+        "INSERT INTO identity.source_entity_ref
+         (id, source_id, entity_kind, source_entity_id, entity_id, method)
+         VALUES ($1,$2,'match',$3,$4,'fixture_seed')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(source_id)
+    .bind(&natural_key)
+    .bind(match_id)
+    .execute(pool)
+    .await
+    .expect("ref");
+}
+
+#[tokio::test]
+async fn lab_backtest_binds_dc_and_dnb_markets() {
+    let pool = test_pool().await;
+    let guard = Cleanup {
+        url: test_database_url(),
+    };
+    let (match_id, _source_id) = seed_min_match(&pool).await;
+    // 2:1 → dc: home_draw és home_away nyer; dnb: home nyer.
+    sqlx::query("INSERT INTO core.match_result (match_id, home_ft, away_ft) VALUES ($1,2,1)")
+        .bind(match_id)
+        .execute(&pool)
+        .await
+        .expect("eredmény");
+    seed_dc_dnb_predictions(&pool, match_id, "2026-11-14T12:00:00Z").await;
+    seed_dc_dnb_odds(&pool, match_id, "2026-11-14T10:00:00Z").await;
+
+    let day = NaiveDate::from_ymd_opt(2026, 11, 14).unwrap();
+    let report =
+        lab_repository::run_backtest(&pool, day, day, Some("lab-test-new"), &["dc", "dnb"])
+            .await
+            .expect("backtest");
+    assert_eq!(report.samples, 5, "3 dc + 2 dnb kimenetel");
+    assert_eq!(report.matches, 1);
+
+    let dc = report
+        .arms
+        .iter()
+        .find(|a| a.arm == "market-dc")
+        .expect("market-dc kar");
+    assert_eq!(dc.bets, 3, "dc három kimenetele");
+    assert!((dc.payout - 2.70).abs() < 1e-9, "payout={}", dc.payout);
+    assert!((dc.roi + 0.10).abs() < 1e-9, "roi={}", dc.roi);
+
+    let dnb = report
+        .arms
+        .iter()
+        .find(|a| a.arm == "market-dnb")
+        .expect("market-dnb kar");
+    assert_eq!(dnb.bets, 2, "dnb két kimenetele");
+    assert!((dnb.payout - 1.80).abs() < 1e-9, "payout={}", dnb.payout);
+    assert!((dnb.roi + 0.10).abs() < 1e-9, "roi={}", dnb.roi);
+
+    // Az odd_even-nek ebben a payloadban nincs ára → nulla láb, nem hiba.
+    let odd_even = report
+        .arms
+        .iter()
+        .find(|a| a.arm == "market-odd-even")
+        .expect("market-odd-even kar");
+    assert_eq!(odd_even.bets, 0);
+
+    drop(guard);
+}
+
 #[tokio::test]
 async fn lab_backtest_scores_arms_from_predictions_and_pre_kickoff_odds() {
     let pool = test_pool().await;

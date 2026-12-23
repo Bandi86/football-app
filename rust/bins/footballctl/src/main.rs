@@ -116,8 +116,11 @@ enum KittyBotAction {
         /// Modellverzió (alap: a legfrissebb az analytics.prediction-ben).
         #[arg(long)]
         model_version: Option<String>,
-        /// Piacok vesszővel elválasztva (alap: 1x2,ou,btts).
-        #[arg(long, default_value = "1x2,ou,btts")]
+        /// Piacok vesszővel elválasztva (alap: mind a 8 mért piac).
+        #[arg(
+            long,
+            default_value = "1x2,ou,btts,dc,dnb,odd_even,home_clean_sheet,away_clean_sheet"
+        )]
         markets: String,
     },
 }

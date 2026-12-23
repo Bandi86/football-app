@@ -68,6 +68,8 @@ pub enum ArmRule {
     OddsBetween(f64, f64),
     /// Csak egy adott piac adott kimenetele (pl. 1x2 döntetlen).
     MarketOutcome(&'static str, &'static str),
+    /// Csak egy adott piac minden kimenetele (piaconkénti alapmérték).
+    Market(&'static str),
     /// Meccsenként a legnagyobb edge-ű jelölt.
     BestEdgePerMatch,
     /// Meccsenként a legvalószínűbb (kalibrált) jelölt.
@@ -157,6 +159,33 @@ pub fn default_arms() -> Vec<LabArm> {
             description: "csak 1x2 döntetlen",
             rule: ArmRule::MarketOutcome("1x2", "draw"),
         },
+        // Piaconkénti alapmérték a 2026-12-23-án bekötött piacokra (dc, dnb,
+        // odd_even, clean sheetek), hogy mindegyik külön is látható legyen.
+        LabArm {
+            name: "market-dc",
+            description: "csak dc piac (minden kimenetel)",
+            rule: ArmRule::Market("dc"),
+        },
+        LabArm {
+            name: "market-dnb",
+            description: "csak dnb piac (minden kimenetel)",
+            rule: ArmRule::Market("dnb"),
+        },
+        LabArm {
+            name: "market-odd-even",
+            description: "csak páros/páratlan piac",
+            rule: ArmRule::Market("odd_even"),
+        },
+        LabArm {
+            name: "market-home-clean-sheet",
+            description: "csak hazai kapott gól nélkül piac",
+            rule: ArmRule::Market("home_clean_sheet"),
+        },
+        LabArm {
+            name: "market-away-clean-sheet",
+            description: "csak vendég kapott gól nélkül piac",
+            rule: ArmRule::Market("away_clean_sheet"),
+        },
     ]
 }
 
@@ -209,6 +238,7 @@ pub fn select_for_rule(rule: ArmRule, candidates: &[LabCandidate]) -> Vec<&LabCa
             .iter()
             .filter(|c| c.market == market && c.outcome == outcome)
             .collect(),
+        ArmRule::Market(market) => candidates.iter().filter(|c| c.market == market).collect(),
         ArmRule::OddsAtLeastWithEdge(min_odds, min_edge) => candidates
             .iter()
             .filter(|c| c.odds >= min_odds && c.edge() >= min_edge)
@@ -487,6 +517,23 @@ mod tests {
     }
 
     #[test]
+    fn market_arm_takes_all_outcomes_of_one_market_only() {
+        // dc: 2:1 hazai győzelem → home_draw és home_away nyer, draw_away veszít.
+        let cs = vec![
+            cand(1, "dc", "home_draw", 1.40, 0.8, 0.7),
+            cand(1, "dc", "home_away", 1.30, 0.8, 0.7),
+            cand(1, "dc", "draw_away", 1.60, 0.5, 0.6),
+            cand(2, "dnb", "home", 1.80, 0.7, 0.6),
+        ];
+        let r = score_arm(&arm("market-dc", ArmRule::Market("dc")), &cs);
+        assert_eq!(r.bets, 3, "csak a dc három kimenetele");
+        assert_eq!(r.matches, 1);
+        // Nyeremény 1.40 + 1.30 = 2.70, tét 3.00 → profit -0.30.
+        assert!((r.payout - 2.70).abs() < 1e-9, "payout={}", r.payout);
+        assert!((r.profit + 0.30).abs() < 1e-9);
+    }
+
+    #[test]
     fn push_is_excluded_not_a_loss() {
         // ou 2.0, eredmény 1:1 → push (None) → kizárás, nem -1.
         let mut c = cand(1, "ou", "over", 1.9, 0.9, 0.5);
@@ -531,6 +578,11 @@ mod tests {
         assert!(names.contains(&"draw-hunt"));
         assert!(names.contains(&"edge>=0.05"));
         assert!(names.contains(&"best-edge-per-match"));
+        assert!(names.contains(&"market-dc"));
+        assert!(names.contains(&"market-dnb"));
+        assert!(names.contains(&"market-odd-even"));
+        assert!(names.contains(&"market-home-clean-sheet"));
+        assert!(names.contains(&"market-away-clean-sheet"));
         assert_eq!(
             names,
             default_arms().iter().map(|a| a.name).collect::<Vec<_>>()
