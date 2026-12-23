@@ -27,8 +27,92 @@ pub fn market_scope(market: &str) -> String {
     format!("market:{market}")
 }
 
-/// A riport tárolása egy tranzakcióban. Ugyanarra a napra, verzióra és
-/// scope-ra a korábbi futtatás felülíródik: a napi futás idempotens.
+/// Egy verzió összes riportjának tárolása EGY tranzakcióban. Ha bármelyik
+/// scope írása elhasal, semmi sem íródik be (nincs félkész verzió), így a
+/// következő tick a teljes verziót újra lefuttatja. Ugyanarra a napra,
+/// verzióra és scope-ra a korábbi sor felülíródik.
+pub async fn store_reports(
+    pool: &PgPool,
+    run_date: NaiveDate,
+    model_version: &str,
+    reports: &[(&str, &BacktestReport)],
+) -> Result<Vec<Uuid>> {
+    let mut tx = pool
+        .begin()
+        .await
+        .context("kitti_lab tranzakció indítása")?;
+    let mut ids = Vec::with_capacity(reports.len());
+
+    for (scope, report) in reports {
+        sqlx::query(
+            "DELETE FROM kitti_lab.run
+              WHERE run_date = $1 AND model_version = $2 AND scope = $3",
+        )
+        .bind(run_date)
+        .bind(model_version)
+        .bind(*scope)
+        .execute(&mut *tx)
+        .await
+        .context("korábbi kitti_lab futtatás törlése")?;
+
+        let run_id = Uuid::now_v7();
+        sqlx::query(
+            "INSERT INTO kitti_lab.run
+             (id, run_date, model_version, scope, date_from, date_to, markets,
+              samples, matches, stake_unit)
+             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
+        )
+        .bind(run_id)
+        .bind(run_date)
+        .bind(model_version)
+        .bind(*scope)
+        .bind(report.from)
+        .bind(report.to)
+        .bind(&report.markets)
+        .bind(report.samples as i32)
+        .bind(report.matches as i32)
+        .bind(STAKE_UNIT)
+        .execute(&mut *tx)
+        .await
+        .context("kitti_lab.run írása")?;
+
+        for arm in &report.arms {
+            // A CI 2 fogadás alatt NaN; ez a DB-ben NULL, nem hamis nulla.
+            let ci_low = arm.roi_ci_low.is_finite().then_some(arm.roi_ci_low);
+            let ci_high = arm.roi_ci_high.is_finite().then_some(arm.roi_ci_high);
+            sqlx::query(
+                "INSERT INTO kitti_lab.arm_result
+                 (run_id, arm, description, bets, matches, excluded, staked, payout,
+                  profit, roi, roi_ci_low, roi_ci_high, hit_rate, avg_odds, avg_edge)
+                 VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
+            )
+            .bind(run_id)
+            .bind(&arm.arm)
+            .bind(&arm.description)
+            .bind(arm.bets as i32)
+            .bind(arm.matches as i32)
+            .bind(arm.excluded as i32)
+            .bind(arm.staked)
+            .bind(arm.payout)
+            .bind(arm.profit)
+            .bind(arm.roi)
+            .bind(ci_low)
+            .bind(ci_high)
+            .bind(arm.hit_rate)
+            .bind(arm.avg_odds)
+            .bind(arm.avg_edge)
+            .execute(&mut *tx)
+            .await
+            .context("kitti_lab.arm_result írása")?;
+        }
+        ids.push(run_id);
+    }
+
+    tx.commit().await.context("kitti_lab tranzakció mentése")?;
+    Ok(ids)
+}
+
+/// Egyetlen riport tárolása (a többit a `store_reports` írja egyben).
 pub async fn store_report(
     pool: &PgPool,
     run_date: NaiveDate,
@@ -36,74 +120,8 @@ pub async fn store_report(
     scope: &str,
     report: &BacktestReport,
 ) -> Result<Uuid> {
-    let mut tx = pool
-        .begin()
-        .await
-        .context("kitti_lab tranzakció indítása")?;
-    sqlx::query(
-        "DELETE FROM kitti_lab.run
-          WHERE run_date = $1 AND model_version = $2 AND scope = $3",
-    )
-    .bind(run_date)
-    .bind(model_version)
-    .bind(scope)
-    .execute(&mut *tx)
-    .await
-    .context("korábbi kitti_lab futtatás törlése")?;
-
-    let run_id = Uuid::now_v7();
-    sqlx::query(
-        "INSERT INTO kitti_lab.run
-         (id, run_date, model_version, scope, date_from, date_to, markets,
-          samples, matches, stake_unit)
-         VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10)",
-    )
-    .bind(run_id)
-    .bind(run_date)
-    .bind(model_version)
-    .bind(scope)
-    .bind(report.from)
-    .bind(report.to)
-    .bind(&report.markets)
-    .bind(report.samples as i32)
-    .bind(report.matches as i32)
-    .bind(STAKE_UNIT)
-    .execute(&mut *tx)
-    .await
-    .context("kitti_lab.run írása")?;
-
-    for arm in &report.arms {
-        // A CI 2 fogadás alatt NaN; ez a DB-ben NULL, nem hamis nulla.
-        let ci_low = arm.roi_ci_low.is_finite().then_some(arm.roi_ci_low);
-        let ci_high = arm.roi_ci_high.is_finite().then_some(arm.roi_ci_high);
-        sqlx::query(
-            "INSERT INTO kitti_lab.arm_result
-             (run_id, arm, description, bets, matches, excluded, staked, payout,
-              profit, roi, roi_ci_low, roi_ci_high, hit_rate, avg_odds, avg_edge)
-             VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,$13,$14,$15)",
-        )
-        .bind(run_id)
-        .bind(&arm.arm)
-        .bind(&arm.description)
-        .bind(arm.bets as i32)
-        .bind(arm.matches as i32)
-        .bind(arm.excluded as i32)
-        .bind(arm.staked)
-        .bind(arm.payout)
-        .bind(arm.profit)
-        .bind(arm.roi)
-        .bind(ci_low)
-        .bind(ci_high)
-        .bind(arm.hit_rate)
-        .bind(arm.avg_odds)
-        .bind(arm.avg_edge)
-        .execute(&mut *tx)
-        .await
-        .context("kitti_lab.arm_result írása")?;
-    }
-
-    tx.commit().await.context("kitti_lab tranzakció mentése")?;
-    Ok(run_id)
+    let ids = store_reports(pool, run_date, model_version, &[(scope, report)]).await?;
+    Ok(ids[0])
 }
 
 /// Egy napi labor-futtatás az `all` scope-ra: backtest + tárolás.
@@ -147,7 +165,6 @@ pub async fn run_daily_scopes(
     let mut out = Vec::new();
 
     let all = lab::run_backtest_memory(from, to, version.clone(), &market_names, &samples);
-    store_report(pool, run_date, &version, SCOPE_ALL, &all).await?;
     out.push((SCOPE_ALL.to_string(), all));
 
     for market in markets {
@@ -163,10 +180,15 @@ pub async fn run_daily_scopes(
             &[(*market).to_string()],
             &filtered,
         );
-        let scope = market_scope(market);
-        store_report(pool, run_date, &version, &scope, &report).await?;
-        out.push((scope, report));
+        out.push((market_scope(market), report));
     }
+    // A verzió minden scope-ja egy tranzakcióban íródik: részleges verzió
+    // nem maradhat a DB-ben, különben a napi őr késznek látná a napot.
+    let pairs: Vec<(&str, &BacktestReport)> = out
+        .iter()
+        .map(|(scope, report)| (scope.as_str(), report))
+        .collect();
+    store_reports(pool, run_date, &version, &pairs).await?;
     Ok(out)
 }
 

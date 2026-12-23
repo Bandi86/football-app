@@ -547,11 +547,12 @@ async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
     .await
     .expect("bt predikció");
 
-    let day = NaiveDate::from_ymd_opt(2026, 11, 14).unwrap();
-    let versions =
-        football_kittybot::lab_repository::production_model_versions_in_window(&pool, day, day)
-            .await
-            .expect("verziók");
+    let window_day = NaiveDate::from_ymd_opt(2026, 11, 14).unwrap();
+    let versions = football_kittybot::lab_repository::production_model_versions_in_window(
+        &pool, window_day, window_day,
+    )
+    .await
+    .expect("verziók");
     assert_eq!(
         versions,
         vec!["lab-test".to_string(), "lab-test-new".to_string()]
@@ -561,12 +562,15 @@ async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
         "a hangoló változat kimarad"
     );
 
+    // A nap (`run_date`) a mai nap, hogy a `recent_runs` időablaka ne függjön
+    // attól, mikor fut a teszt; az ablak (`from`–`to`) a seedelt meccs napja.
+    let run_date = chrono::Utc::now().date_naive();
     // Egy napi futás a v2 verzióra: 1 all + 2 piac-szűrt futás.
     let reports = football_kittybot::lab_store::run_daily_scopes(
         &pool,
-        day,
-        day,
-        day,
+        run_date,
+        window_day,
+        window_day,
         Some("lab-test-new"),
         &["dc", "dnb"],
     )
@@ -582,7 +586,7 @@ async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
                 (SELECT count(*) FROM kitti_lab.arm_result a WHERE a.run_id = r.id)
            FROM kitti_lab.run r WHERE r.run_date = $1 ORDER BY r.scope",
     )
-    .bind(day)
+    .bind(run_date)
     .fetch_all(&pool)
     .await
     .expect("futások");
@@ -595,8 +599,8 @@ async fn scoped_runs_cover_all_and_each_market_and_versions_are_listed() {
     assert_eq!(all.1, 5, "3 dc + 2 dnb");
 
     // A riport olvasó: recent_runs, latest_all_runs, run_arms.
-    // 60 nap: a teszt meccse 2026-11-14, a mai dátum 2026-12-23.
-    let recent = football_kittybot::lab_store::recent_runs(&pool, 60)
+    // 3 nap: a futás a mai napra készült, így a teszt dátum-független.
+    let recent = football_kittybot::lab_store::recent_runs(&pool, 3)
         .await
         .expect("recent");
     assert_eq!(recent.len(), 3);

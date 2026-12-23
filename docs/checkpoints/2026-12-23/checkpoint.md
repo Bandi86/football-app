@@ -280,3 +280,22 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
 - [ ] Nem ellenőrzött élesben: riasztás tényleges kiváltása (a mai futás az
   első baseline; holnaptól van összehasonlítás); a futás költsége kb. 45 s/tick
   naponta egyszer.
+
+
+## Este 5 — az őr és a tárolás javítása (review 1. és 3. találat)
+
+- [x] Napi őr: a nap csak akkor kész, ha minden várt verzióhoz és scope-hoz
+  (`all` + 7 `market:*`) van sor (`worker::lab::day_complete`,
+  `expected_scopes`, `version_complete`); a tick csak a hiányzó verziókat
+  pótolja. Az idő-döntés (`plan`) tiszta marad; új `window()` segéd.
+- [x] Tárolás: `lab_store::store_reports` egy verzió minden scope-ját EGY
+  tranzakcióban írja (félkész verzió nem marad); `store_report` ennek
+  egyelemű wrappere; `run_daily_scopes` ezt használja.
+- [x] Teszt: `scoped_runs_cover_all...` a mai napra (`Utc::now`) ír és
+  `recent_runs(3)`-at hív (dátum-független); új `day_is_complete_only_when_every_version_and_scope_is_present`
+  a worker tesztekben (7 passed).
+- [x] Ellenőrzés: fmt exit 0; clippy exit 0; `cargo test -p football-kittybot
+  -- --test-threads=1` → 35 + 4 + 1 passed; `cargo test -p football-worker
+  --test lab_schedule` → 7 passed.
+- [ ] Nem történt meg: a daemon újratelepítése (a futó daemon még a régi őrrel
+  fut; a javítás a következő telepítésig nem él élesben).

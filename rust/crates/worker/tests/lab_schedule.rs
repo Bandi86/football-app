@@ -1,7 +1,9 @@
 //! A napi Kitti Labor őrének tesztjei (2026-12-23). Tiszta döntés, nincs DB-írás.
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
-use football_worker::lab::{DEFAULT_WINDOW_DAYS, LabConfig, LabDecision, plan};
+use football_worker::lab::{
+    DEFAULT_WINDOW_DAYS, LabConfig, LabDecision, day_complete, expected_scopes, plan,
+};
 
 fn t(s: &str) -> DateTime<Utc> {
     DateTime::parse_from_rfc3339(s).unwrap().with_timezone(&Utc)
@@ -125,4 +127,43 @@ fn config_defaults_and_env_parsing() {
     assert_eq!(cfg.at, LabConfig::default().at);
     assert_eq!(cfg.window_days, 30);
     assert_eq!(warnings.len(), 2);
+}
+
+#[test]
+fn day_is_complete_only_when_every_version_and_scope_is_present() {
+    let versions = vec!["v1".to_string(), "v2".to_string()];
+    let scopes = expected_scopes(&["dc", "dnb"]);
+    assert_eq!(scopes, vec!["all", "market:dc", "market:dnb"]);
+    let pair = |v: &str, s: &str| (v.to_string(), s.to_string());
+
+    // v1 teljes, v2 csak az all: a nap NEM kész → a következő tick pótol.
+    let partial = vec![
+        pair("v1", "all"),
+        pair("v1", "market:dc"),
+        pair("v1", "market:dnb"),
+        pair("v2", "all"),
+    ];
+    assert!(!day_complete(&versions, &scopes, &partial));
+
+    // v2-ből hiányzik egy piac: még mindig nem kész.
+    let mut almost = partial.clone();
+    almost.push(pair("v2", "market:dc"));
+    assert!(!day_complete(&versions, &scopes, &almost));
+
+    // Minden verzió × scope megvan: kész.
+    let mut full = almost;
+    full.push(pair("v2", "market:dnb"));
+    assert!(day_complete(&versions, &scopes, &full));
+
+    // Üres lista (nincs predikció): nincs értelmes hiány, késznek számít.
+    assert!(day_complete(&[], &scopes, &[]));
+    // Idegen verzió sora nem számít pótlásnak.
+    let mut foreign = full.clone();
+    foreign.push(pair("v3", "all"));
+    assert!(day_complete(&versions, &scopes, &foreign));
+    assert!(!day_complete(
+        &["v1".to_string(), "v3".to_string()],
+        &scopes,
+        &foreign
+    ));
 }

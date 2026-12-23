@@ -44,9 +44,12 @@ A worker ciklusában, a ciklus-lock alatt, a tick és a napi predikció-mérés
 után fut:
 
 - **Mikor:** helyi (Europe/Budapest) idő szerint `LAB_AT` (alap 09:00) után
-  naponta egyszer. A „már futott ma” állapot a DB-ből jön: ha van
-  `kitti_lab.run` sor a mai helyi napra, a kör kihagyja. Hiba esetén 60 perc
-  múlva újrapróbál (`FailureThrottle`).
+  naponta egyszer. A „kész” állapot a DB-ből jön: a nap csak akkor kész, ha
+  minden várt verzióhoz és minden scope-hoz (`all` + 7 `market:*`) van sor a
+  mai helyi napra. Ha egy verzió vagy piac kimaradt (megszakadt futás), a
+  következő tick csak a hiányzó verziókat pótolja; egy verzió minden scope-ja
+  egyetlen tranzakcióban íródik, így félkész verzió nem marad a DB-ben. Hiba
+  esetén 60 perc múlva újrapróbál (`FailureThrottle`).
 - **Ablak:** gördülő `LAB_WINDOW_DAYS` nap (alap 30), a helyi **tegnapi**
   napig (a mai meccsek még nincsenek lezárva).
 - **Verzió:** a legfrissebb rögzített predikció verziója, vagy

@@ -5,9 +5,11 @@
 //! predikció-mérés mintájára a ciklus-lock alatt, a tick után fut.
 //!
 //! Őr: helyi (Europe/Budapest) idő szerint `LAB_AT` (alap 09:00) után napi
-//! egyszer. A „már futott ma” állapot a DB-ből jön: ha van `kitti_lab.run` sor
-//! a mai helyi napra, a kör kihagyja. Így a daemon újraindítása nem futtat
-//! kétszer, és egy sikertelen futás a következő tickben újrapróbál.
+//! egyszer. A „kész” állapot a DB-ből jön: a nap csak akkor kész, ha minden
+//! várt modellverzióhoz és minden scope-hoz (`all` + `market:*`) van sor a mai
+//! helyi napra. Ha egy verzió vagy piac kimaradt, a következő tick csak a
+//! hiányzó verziókat pótolja (a kész verziókat nem futtatja újra). Így a
+//! daemon újraindítása nem futtat kétszer, és egy megszakadt futás kiegészül.
 //!
 //! Ablak: gördülő `LAB_WINDOW_DAYS` nap (alap 30), a helyi tegnapi napig
 //! (a mai meccsek még nincsenek lezárva). Verzió: a legfrissebb rögzített
@@ -138,9 +140,18 @@ pub enum LabDecision {
     },
 }
 
-/// A napi őr: tiszta döntés a beállításból, az aktuális időből és a mai
-/// futás tényéből. Nincs I/O, ezért tesztelhető.
-pub fn plan(cfg: &LabConfig, now: DateTime<Utc>, already_ran_today: bool) -> LabDecision {
+/// A napi ablak: a helyi mai nap (`run_date`) és a tegnappal végződő gördülő
+/// ablaksáv (`from`, `to`). A mai meccsek még nincsenek lezárva.
+pub fn window(cfg: &LabConfig, now: DateTime<Utc>) -> (NaiveDate, NaiveDate, NaiveDate) {
+    let run_date = now.with_timezone(&Budapest).date_naive();
+    let to = run_date - Duration::days(1);
+    let from = to - Duration::days(cfg.window_days - 1);
+    (run_date, from, to)
+}
+
+/// A napi őr: tiszta döntés a beállításból, az aktuális időből és a mai nap
+/// készségéből (`day_complete`). Nincs I/O, ezért tesztelhető.
+pub fn plan(cfg: &LabConfig, now: DateTime<Utc>, day_complete: bool) -> LabDecision {
     if !cfg.enabled {
         return LabDecision::Disabled;
     }
@@ -148,14 +159,47 @@ pub fn plan(cfg: &LabConfig, now: DateTime<Utc>, already_ran_today: bool) -> Lab
     if local.time() < cfg.at {
         return LabDecision::BeforeTime;
     }
-    if already_ran_today {
+    if day_complete {
         return LabDecision::AlreadyRan;
     }
-    let run_date = local.date_naive();
-    // A mai meccsek még nincsenek lezárva: az ablak a tegnapi napon végződik.
-    let to = run_date - Duration::days(1);
-    let from = to - Duration::days(cfg.window_days - 1);
+    let (run_date, from, to) = window(cfg, now);
     LabDecision::Due { run_date, from, to }
+}
+
+/// A napi futás scope-jai: `all` és piaconként egy `market:<piac>`.
+pub fn expected_scopes(markets: &[&str]) -> Vec<String> {
+    let mut scopes = vec![football_kittybot::lab_store::SCOPE_ALL.to_string()];
+    scopes.extend(
+        markets
+            .iter()
+            .map(|market| football_kittybot::lab_store::market_scope(market)),
+    );
+    scopes
+}
+
+/// Kész-e a mai nap: minden várt verzióhoz és minden várt scope-hoz van sor.
+/// Egy hiányzó pár → `false`, ilyenkor a következő tick pótol.
+pub fn day_complete(
+    expected_versions: &[String],
+    expected_scopes: &[String],
+    present: &[(String, String)],
+) -> bool {
+    expected_versions.iter().all(|version| {
+        expected_scopes
+            .iter()
+            .all(|scope| present.iter().any(|(v, s)| v == version && s == scope))
+    })
+}
+
+/// Egy verzió kész-e: az összes várt scope-ja megvan.
+fn version_complete(
+    version: &str,
+    expected_scopes: &[String],
+    present: &[(String, String)],
+) -> bool {
+    expected_scopes
+        .iter()
+        .all(|scope| present.iter().any(|(v, s)| v == version && s == scope))
 }
 
 /// A folyamat-szintű hiba-throttle (mint a mérésé).
@@ -198,8 +242,7 @@ pub enum LabOutcome {
     },
 }
 
-const RUN_EXISTS_SQL: &str =
-    "SELECT EXISTS(SELECT 1 FROM kitti_lab.run WHERE run_date = $1 AND scope = 'all')";
+const RUN_SCOPES_SQL: &str = "SELECT model_version, scope FROM kitti_lab.run WHERE run_date = $1";
 
 /// A napi labor futtatása, ha esedékes. `Ok` a döntés, `Err` csak valódi
 /// hiba (a hívó naplózza és folytatja).
@@ -320,92 +363,101 @@ async fn emit_alerts(pool: &PgPool, versions: &[String], run_date: NaiveDate) ->
 }
 
 async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<LabOutcome> {
-    let today = now.with_timezone(&Budapest).date_naive();
-    let already_ran: bool = sqlx::query_scalar(RUN_EXISTS_SQL)
-        .bind(today)
-        .fetch_one(pool)
+    // Először a tiszta idő-döntés: letiltva vagy még korai → nincs DB-munka.
+    match plan(cfg, now, false) {
+        LabDecision::Disabled => return Ok(LabOutcome::Disabled),
+        LabDecision::BeforeTime => return Ok(LabOutcome::BeforeTime),
+        _ => {}
+    }
+    let (run_date, from, to) = window(cfg, now);
+    // Az ablakban predikciót adó produkciós verziók (`-bt-` nélkül).
+    // Így a korábbi verzió (pl. v1) a saját történetén is mérődik, nem
+    // csak a legfrissebb.
+    let versions: Vec<String> = match cfg.model_version.clone() {
+        Some(version) => vec![version],
+        None => {
+            football_kittybot::lab_repository::production_model_versions_in_window(pool, from, to)
+                .await?
+        }
+    };
+    if versions.is_empty() {
+        return Ok(LabOutcome::NoPredictions);
+    }
+    let markets = football_kittybot::lab::DEFAULT_LAB_MARKETS;
+    let scopes = expected_scopes(&markets);
+    let present: Vec<(String, String)> = sqlx::query_as(RUN_SCOPES_SQL)
+        .bind(run_date)
+        .fetch_all(pool)
         .await
-        .context("mai kitti_lab futtatás ellenőrzése")?;
-    match plan(cfg, now, already_ran) {
-        LabDecision::Disabled => Ok(LabOutcome::Disabled),
-        LabDecision::BeforeTime => Ok(LabOutcome::BeforeTime),
-        LabDecision::AlreadyRan => Ok(LabOutcome::AlreadyRan),
-        LabDecision::Due { run_date, from, to } => {
-            // Az ablakban predikciót adó produkciós verziók (`-bt-` nélkül).
-            // Így a korábbi verzió (pl. v1) a saját történetén is mérődik, nem
-            // csak a legfrissebb.
-            let versions: Vec<String> = match cfg.model_version.clone() {
-                Some(version) => vec![version],
-                None => {
-                    football_kittybot::lab_repository::production_model_versions_in_window(
-                        pool, from, to,
-                    )
-                    .await?
-                }
-            };
-            if versions.is_empty() {
-                return Ok(LabOutcome::NoPredictions);
-            }
-            let started = Instant::now();
-            let markets = football_kittybot::lab::DEFAULT_LAB_MARKETS;
-            let mut runs = 0usize;
-            let mut arms = 0usize;
-            let mut samples = 0usize;
-            let mut matches = 0usize;
-            for version in &versions {
-                let reports = football_kittybot::lab_store::run_daily_scopes(
-                    pool,
-                    run_date,
-                    from,
-                    to,
-                    Some(version),
-                    &markets,
-                )
-                .await
-                .context("napi Kitti Labor futtatása")?;
-                runs += reports.len();
-                if let Some((_, all)) = reports.iter().find(|(scope, _)| scope == "all") {
-                    arms = all.arms.len();
-                    samples += all.samples;
-                    matches += all.matches;
-                    tracing::info!(
-                        %run_date,
-                        date_from = %all.from,
-                        date_to = %all.to,
-                        model_version = %version,
-                        runs = reports.len(),
-                        samples = all.samples,
-                        matches = all.matches,
-                        arms = all.arms.len(),
-                        "napi Kitti Labor verzió kész"
-                    );
-                }
-            }
-            let elapsed_ms = started.elapsed().as_millis() as u64;
+        .context("mai kitti_lab sorok ellenőrzése")?;
+    if day_complete(&versions, &scopes, &present) {
+        return Ok(LabOutcome::AlreadyRan);
+    }
+
+    let started = Instant::now();
+    let mut runs = 0usize;
+    let mut arms = 0usize;
+    let mut samples = 0usize;
+    let mut matches = 0usize;
+    let mut ran_versions = 0usize;
+    for version in &versions {
+        // A már teljes verziót nem futtatjuk újra: csak a hiányzókat pótoljuk.
+        if version_complete(version, &scopes, &present) {
+            continue;
+        }
+        let reports = football_kittybot::lab_store::run_daily_scopes(
+            pool,
+            run_date,
+            from,
+            to,
+            Some(version),
+            &markets,
+        )
+        .await
+        .context("napi Kitti Labor futtatása")?;
+        ran_versions += 1;
+        runs += reports.len();
+        if let Some((_, all)) = reports.iter().find(|(scope, _)| scope == "all") {
+            arms = all.arms.len();
+            samples += all.samples;
+            matches += all.matches;
             tracing::info!(
                 %run_date,
-                date_from = %from,
-                date_to = %to,
-                versions = versions.len(),
-                runs,
-                arms,
-                samples,
-                matches,
-                elapsed_ms,
-                "napi Kitti Labor kész"
+                date_from = %all.from,
+                date_to = %all.to,
+                model_version = %version,
+                runs = reports.len(),
+                samples = all.samples,
+                matches = all.matches,
+                arms = all.arms.len(),
+                "napi Kitti Labor verzió kész"
             );
-            // Napi összehasonlító riasztás: a tegnapi `all` futás és a mai
-            // mérés között romlott karok és piacok. A hiba nem állítja meg a
-            // futást (a tárolás már megtörtént).
-            if let Err(err) = emit_alerts(pool, &versions, run_date).await {
-                tracing::warn!(error = %err, "Kitti Labor riasztás hiba, a futás folytatódik");
-            }
-            Ok(LabOutcome::Ran {
-                arms,
-                samples,
-                matches,
-                elapsed_ms,
-            })
         }
     }
+    let elapsed_ms = started.elapsed().as_millis() as u64;
+    tracing::info!(
+        %run_date,
+        date_from = %from,
+        date_to = %to,
+        versions = versions.len(),
+        ran_versions,
+        runs,
+        arms,
+        samples,
+        matches,
+        elapsed_ms,
+        "napi Kitti Labor kész"
+    );
+    // Napi összehasonlító riasztás: a korábbi `all` futás és a mai mérés
+    // között romlott karok és piacok. A hiba nem állítja meg a futást (a
+    // tárolás már megtörtént).
+    if let Err(err) = emit_alerts(pool, &versions, run_date).await {
+        tracing::warn!(error = %err, "Kitti Labor riasztás hiba, a futás folytatódik");
+    }
+    Ok(LabOutcome::Ran {
+        arms,
+        samples,
+        matches,
+        elapsed_ms,
+    })
 }
