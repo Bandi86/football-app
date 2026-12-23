@@ -323,6 +323,95 @@ pub async fn upcoming_matches(
     .context("jövőbeli meccsek lekérése")
 }
 
+/// Közelgő meccs a napi előrejelzéshez: a cutoff utáni ablakban kezdődik, és
+/// még nem terminális állapotú.
+#[derive(Debug, Clone, FromRow)]
+pub struct ForecastMatchRow {
+    pub id: Uuid,
+    pub home: Uuid,
+    pub away: Uuid,
+    pub kickoff_at: DateTime<Utc>,
+}
+
+pub async fn forecast_matches(
+    pool: &PgPool,
+    cutoff: DateTime<Utc>,
+    window_hours: i64,
+) -> Result<Vec<ForecastMatchRow>> {
+    sqlx::query_as::<_, ForecastMatchRow>(
+        "SELECT id, home_team_id AS home, away_team_id AS away, kickoff_at
+           FROM core.match
+          WHERE kickoff_at > $1
+            AND kickoff_at <= $1 + ($2::int) * interval '1 hour'
+            AND status NOT IN ('finished','postponed','cancelled','canceled','awarded')
+          ORDER BY kickoff_at, id",
+    )
+    .bind(cutoff)
+    .bind(window_hours)
+    .fetch_all(pool)
+    .await
+    .context("közelgő meccsek lekérése az előrejelzéshez")
+}
+
+/// A darabszám-modell forrása: sárgalap vagy szöglet.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CountStat {
+    Cards,
+    Corners,
+}
+
+impl CountStat {
+    fn columns(self) -> (&'static str, &'static str) {
+        match self {
+            CountStat::Cards => ("home_yellow", "away_yellow"),
+            CountStat::Corners => ("home_corners", "away_corners"),
+        }
+    }
+}
+
+/// Egy lezárt meccs darabszám-statisztikája az as-of illesztéshez.
+#[derive(Debug, Clone, FromRow)]
+pub struct CountMatchRow {
+    pub kickoff_at: DateTime<Utc>,
+    pub home: Uuid,
+    pub away: Uuid,
+    pub home_count: f64,
+    pub away_count: f64,
+}
+
+/// Lezárt meccsek as-of darabszámai (csak kickoff < cutoff). A `fact.match_stats`
+/// sorából meccsenként a legfrissebb rögzítés számít; a hiányzó érték kimarad,
+/// nem nulla.
+pub async fn count_matches_before(
+    pool: &PgPool,
+    cutoff: DateTime<Utc>,
+    days_back: i64,
+    stat: CountStat,
+) -> Result<Vec<CountMatchRow>> {
+    let (home_col, away_col) = stat.columns();
+    let sql = format!(
+        "SELECT DISTINCT ON (m.id)
+                m.kickoff_at, m.home_team_id AS home, m.away_team_id AS away,
+                s.{home_col}::float8 AS home_count, s.{away_col}::float8 AS away_count
+           FROM core.match m
+           JOIN core.match_result r ON r.match_id = m.id
+           JOIN fact.match_stats s ON s.match_id = m.id
+          WHERE m.status = 'finished'
+            AND m.kickoff_at < $1
+            AND m.kickoff_at >= $1 - ($2::int) * interval '1 day'
+            AND s.{home_col} IS NOT NULL AND s.{away_col} IS NOT NULL
+          ORDER BY m.id, s.captured_at DESC"
+    );
+    let mut rows: Vec<CountMatchRow> = sqlx::query_as(&sql)
+        .bind(cutoff)
+        .bind(days_back)
+        .fetch_all(pool)
+        .await
+        .context("as-of darabszám-statisztikák lekérése")?;
+    rows.sort_by_key(|row| row.kickoff_at);
+    Ok(rows)
+}
+
 #[derive(Debug, Clone)]
 pub struct NewPrediction {
     pub match_id: Uuid,

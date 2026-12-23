@@ -347,3 +347,46 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
   core portfólió 134 sor. Hiba/riasztás nem volt (nincs korábbi napi futás).
 - [x] `db-reset.sh` + `db-check.sh` exit 0 (dev 70 tábla, test 0 sor).
 - Megjegyzés: a futás ideje 45 s → 11,8 s (3 verzió, egyszeri árbetöltés).
+
+## Este 8 — saját előrejelzés minden meccsre + Forebet-összehasonlítás
+
+- [x] Gólpiacok: a `GoalsModel` (Dixon–Coles + IPF + rho + kalibrálás) a
+  `football-worker::forecast` modulba került; a `prediction-fit` CLI ugyanazt
+  használja (a kimenet és a modellverzió változatlan).
+- [x] Darabszám-piacok: sárgalap (3.5/4.5/5.5) és szöglet (8.5/9.5/10.5) a
+  Poisson + ellenfél-korrigált (IPF) modellből, `fact.match_stats` as-of
+  adatból (365 nap, 180 napos felezési idő, K=8); új storage lekérdezés
+  `count_matches_before` (meccsenként a legfrissebb stats-sor, hiányzó érték
+  kimarad).
+- [x] Napi automatikus futás: worker tick után, mérés előtt, `FORECAST_*` env
+  (alap 06:00 helyi, 48 órás ablak, 20 órás őr, 60 perces hiba-throttle).
+  Új storage lekérdezés: `forecast_matches` (nem terminális, kickoff a
+  cutoff és a cutoff+ablak között).
+- [x] Kézi CLI: `footballctl forecast-run [--hours N] [--apply]`.
+- [x] Forebet-összehasonlítás: `footballctl prediction-compare-forebet
+  --from --to [--details] [--backtest]` — piaconként közös meccs, tipp-
+  egyezés %, átlag|Δp|, lezárt, saját/Forebet Brier, top-1 találat. Csak
+  olvas; a `--backtest` naponta as-of újraszámol.
+- [x] Tesztek: `cargo test -p football-prediction` → 51 passed;
+  `cargo test -p football-worker --lib --test forecast_schedule` → 19 + 6
+  passed; `cargo test -p footballctl --bin footballctl prediction_compare`
+  → 3 passed; `cargo test -p football-storage --test analytics --
+  --test-threads=1` → 5 passed.
+- [x] Kapuk: `cargo fmt --all --check` exit 0; `cargo clippy --workspace
+  --all-targets -- -D warnings` exit 0; `./scripts/db-check.sh` exit 0 (dev
+  70 tábla, test 0 sor).
+- [x] Élő próba: `forecast-run` dry-run 111 meccs (111 predikált, 111
+  sárgalap, 111 szöglet, 3,5 s); `forecast-run --apply` 110 meccs, 5390 sor
+  (49 sor/meccs: 37 gólpiac + 6 sárgalap + 6 szöglet); a tárolt összehasonlítás
+  a 12-23…12-25 ablakban 69 közös meccset talált (cards 61, corners 60).
+- [x] As-of backtest 2026-12-18…12-22, 1492 közös meccs:
+  1x2 Brier 0.2116 vs Forebet 0.2076; btts 0.2488 vs 0.2608; ou25 0.2470 vs
+  0.2638; exact_score top-1 11.0% vs 9.6%; cards (n=314) 0.2071 vs 0.2254
+  (top-1 69.7% vs 66.2%); corners (n=323) 0.2623 vs 0.2559 (top-1 53.6% vs
+  51.7%).
+- [ ] Nem történt meg: a daemon újratelepítése (a futó daemon még nem
+  tartalmazza a napi előrejelzés-lépést); a `forecast-run --apply` kézzel
+  futott.
+- Megjegyzés: a `football-storage` analytics teszt párhuzamos
+  (`--test-threads` alap) futásnál a meglévő `test_pool` miatt elakad;
+  `--test-threads=1`-gyel zöld. Ez nem ehhez a szelethez tartozik.

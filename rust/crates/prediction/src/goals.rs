@@ -227,6 +227,52 @@ pub fn all_market_probabilities(matrix: &[Vec<f64>]) -> Option<Vec<GoalMarketQuo
     Some(out)
 }
 
+/// Poisson-eloszlású darabszám over/under valószínűsége egy fél egész vonalra
+/// (`lambda` a teljes darabszám várható értéke). Visszaad: `(over, under)`.
+/// A vonal fél egész, ezért nincs tolódás (push).
+pub fn poisson_over_under(lambda: f64, line: f64) -> Option<(f64, f64)> {
+    if !lambda.is_finite() || lambda <= 0.0 || !line.is_finite() || line <= 0.0 {
+        return None;
+    }
+    let k_max = line.floor() as u32;
+    let mut under = 0.0;
+    for k in 0..=k_max {
+        under += poisson_pmf(lambda, k)?;
+    }
+    let under = under.clamp(0.0, 1.0);
+    Some(((1.0 - under).clamp(0.0, 1.0), under))
+}
+
+/// Darabszám-piac (sárgalap, szöglet) over/under ajánlatai a Poisson
+/// eloszlásból, a megadott vonalakra. A `market` kanonikus név
+/// (`cards`, `corners`); a kimenetelek `over`/`under`.
+pub fn count_market_quotes(
+    market: &'static str,
+    lambda_total: f64,
+    lines: &[f64],
+) -> Option<Vec<GoalMarketQuote>> {
+    if lines.is_empty() {
+        return None;
+    }
+    let mut out = Vec::with_capacity(lines.len() * 2);
+    for &line in lines {
+        let (over, under) = poisson_over_under(lambda_total, line)?;
+        out.push(GoalMarketQuote {
+            market,
+            outcome: "over".to_string(),
+            line,
+            probability: over,
+        });
+        out.push(GoalMarketQuote {
+            market,
+            outcome: "under".to_string(),
+            line,
+            probability: under,
+        });
+    }
+    Some(out)
+}
+
 /// A piacokhoz tartozó tisztességes szorzók (fair odds), azonos sorrendben:
 /// 1X2, O/U 2.5, BTTS.
 pub fn fair_odds_for_markets(p: &GoalMarketProbabilities) -> Option<[f64; 7]> {
@@ -372,6 +418,37 @@ mod tests {
             );
             assert!(q.probability >= 0.0);
         }
+    }
+
+    #[test]
+    fn poisson_over_under_sums_to_one_and_decreases_with_line() {
+        let (over, under) = poisson_over_under(2.6, 2.5).unwrap();
+        assert!((over + under - 1.0).abs() < 1e-12);
+        assert!(over > 0.0 && over < 1.0);
+        let (over_low, _) = poisson_over_under(2.6, 1.5).unwrap();
+        let (over_high, _) = poisson_over_under(2.6, 3.5).unwrap();
+        assert!(over_low > over && over > over_high);
+        assert!(poisson_over_under(0.0, 2.5).is_none());
+        assert!(poisson_over_under(2.0, 0.0).is_none());
+    }
+
+    #[test]
+    fn count_market_quotes_cover_all_lines_and_sum_to_one() {
+        let quotes = count_market_quotes("cards", 4.2, &[3.5, 4.5, 5.5]).unwrap();
+        assert_eq!(quotes.len(), 6);
+        for line in [3.5, 4.5, 5.5] {
+            let over = quotes
+                .iter()
+                .find(|q| q.outcome == "over" && (q.line - line).abs() < 1e-9)
+                .unwrap();
+            let under = quotes
+                .iter()
+                .find(|q| q.outcome == "under" && (q.line - line).abs() < 1e-9)
+                .unwrap();
+            assert!((over.probability + under.probability - 1.0).abs() < 1e-12);
+            assert!(over.probability > 0.0 && under.probability > 0.0);
+        }
+        assert!(count_market_quotes("corners", 9.5, &[]).is_none());
     }
 
     #[test]

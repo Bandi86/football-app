@@ -45,6 +45,7 @@ mod incident_import;
 mod issues;
 mod match_insight_import;
 mod player_import;
+mod prediction_compare;
 mod prediction_fit;
 mod prediction_measure;
 mod referee_alias_seed;
@@ -350,6 +351,31 @@ enum Command {
         model_version: Option<String>,
         #[arg(long, default_value_t = false)]
         apply: bool,
+    },
+    /// Napi előrejelzés a közelgő meccsekre (gólpiacok + sárgalap + szöglet)
+    /// ugyanazzal a motorral, mint a worker napi futása (`--apply` nélkül nem ír).
+    ForecastRun {
+        /// Előretekintő ablak órában (alap: 48).
+        #[arg(long)]
+        hours: Option<i64>,
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+    },
+    /// Saját előrejelzés és Forebet összehasonlítása a közös meccseken.
+    PredictionCompareForebet {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        /// Modellverzió (alap: a napi előrejelzés verziója).
+        #[arg(long)]
+        model_version: Option<String>,
+        /// Meccsenkénti részletes lista a piacokról.
+        #[arg(long, default_value_t = false)]
+        details: bool,
+        /// As-of backtest: naponta újraszámolt modell a tárolt predikciók helyett.
+        #[arg(long, default_value_t = false)]
+        backtest: bool,
     },
     /// Kitti Bot: teszt fogadórendszer kiválasztás, validáció, portfólió.
     KittyBot {
@@ -1030,6 +1056,39 @@ async fn main() -> Result<()> {
             apply,
         } => {
             prediction_measure::run(&pool, from, to, model_version.as_deref(), apply).await?;
+        }
+        Command::ForecastRun { hours, apply } => {
+            let started = std::time::Instant::now();
+            let summary = football_worker::forecast::run_daily(
+                &pool,
+                Utc::now(),
+                hours.unwrap_or(football_worker::forecast::DEFAULT_WINDOW_HOURS),
+                apply,
+            )
+            .await?;
+            println!(
+                "Előrejelzés [{}] modell={} meccsek={} predikált={} kimaradt={} sárgalap={} szöglet={} írt_sor={} idő={}ms{}",
+                Utc::now().to_rfc3339(),
+                football_worker::forecast::MODEL_VERSION,
+                summary.matches,
+                summary.predicted,
+                summary.skipped,
+                summary.cards,
+                summary.corners,
+                summary.written,
+                started.elapsed().as_millis(),
+                if apply { "" } else { " (dry-run)" }
+            );
+        }
+        Command::PredictionCompareForebet {
+            from,
+            to,
+            model_version,
+            details,
+            backtest,
+        } => {
+            prediction_compare::run(&pool, from, to, model_version.as_deref(), details, backtest)
+                .await?;
         }
         Command::Issues { action } => match action {
             IssuesAction::Detect { date, apply } => {

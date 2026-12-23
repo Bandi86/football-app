@@ -1,13 +1,16 @@
 //! S198: shadow predikciók as-of paraméterekből — csak olvasott kanonikus adat,
 //! `--apply` nélkül nem ír. A modell elfogadása a P0 mérési szerződés szerint
 //! külön lépés; ez a parancs nem ad fogadási tanácsot.
-
-use std::collections::HashMap;
+//!
+//! 2026-12-23: a számítás a `football-worker::forecast` modulban él (a napi
+//! automatikus futás is ugyanazt használja); ez a parancs a kézi/backtest
+//! futtatásé.
 
 use anyhow::{Context, Result};
 use chrono::{NaiveDate, Utc};
 use football_prediction::{fit, goals};
 use football_storage::repositories::analytics::{self, NewPrediction, ScoredMatchRow};
+use football_worker::forecast::GoalsModel;
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
 
@@ -56,38 +59,12 @@ pub async fn run(
         .collect();
     // S232: az illesztett rho külön modellverziót kap, hogy a régi fix
     // -0.05-ös sorok és mérések változatlanul összehasonlíthatók maradjanak.
-    let rho = if fit_rho {
-        let (hg, ag) = scored
-            .iter()
-            .fold((0.0, 0.0), |(h, a), m| (h + m.home_goals, a + m.away_goals));
-        let n = scored.len() as f64;
-        let fitted = (n > 0.0)
-            .then(|| {
-                fit::fit_rho(
-                    &scored,
-                    (hg / n).max(0.05),
-                    (ag / n).max(0.05),
-                    fit::V1_MIN_RHO_SAMPLES,
-                )
-            })
-            .flatten()
-            .unwrap_or(fit::V1_RHO_FALLBACK);
+    if fit_rho {
         model_version.push_str("-rho");
-        fitted
-    } else {
-        fit::V1_RHO_FALLBACK
-    };
+    }
+    let model = GoalsModel::from_history(cutoff, scored, fit_rho, opp)?;
+    let rho = model.rho();
     let upcoming = analytics::upcoming_matches(pool, date, cutoff).await?;
-    // 2026-12-16: az IPF erőtérkép cutoffonként EGYSZER (a meccsenkénti
-    // újraszámolás 579 meccsnél 10+ perc volt).
-    let opp_model = if opp {
-        Some(
-            fit::OpponentAdjustedModel::new(cutoff, &scored, fit::V1_HALF_LIFE_DAYS, 8.0)
-                .context("ellensúlyozott modell felépítése")?,
-        )
-    } else {
-        None
-    };
     if upcoming.is_empty() {
         println!("Nincs jövőbeli meccs a(z) {date} napon.");
         return Ok(());
@@ -102,38 +79,19 @@ pub async fn run(
 
     let mut written = 0usize;
     for match_row in &upcoming {
-        let fitted = match &opp_model {
-            Some(model) => model.lambdas(match_row.home, match_row.away),
-            None => fit::fit_lambdas(
-                match_row.home,
-                match_row.away,
-                cutoff,
-                &scored,
-                fit::V1_HALF_LIFE_DAYS,
-                fit::V1_K,
-            ),
-        };
-        let Some(params) = fitted else {
+        let Some(pred) = model.predict(match_row.home, match_row.away, calibrate) else {
             println!("  {} — nincs elég as-of adat, kimarad", match_row.id);
             continue;
         };
-        let Some(matrix) = goals::goal_matrix(params.lambda_home, params.lambda_away, rho, 14)
-        else {
-            continue;
-        };
-        let Some(markets) = goals::market_probabilities(&matrix) else {
-            continue;
-        };
-        let Some(mut all) = goals::all_market_probabilities(&matrix) else {
-            continue;
-        };
+        let markets = pred.markets;
+        let all = pred.quotes;
         let odds = goals::fair_odds_for_markets(&markets).context("fair odds")?;
         let report = serde_json::json!({
             "model": model_version.clone(),
             "match_id": match_row.id,
             "as_of": cutoff,
-            "lambda_home": params.lambda_home,
-            "lambda_away": params.lambda_away,
+            "lambda_home": pred.params.lambda_home,
+            "lambda_away": pred.params.lambda_away,
             "home": markets.home,
             "draw": markets.draw,
             "away": markets.away,
@@ -142,8 +100,8 @@ pub async fn run(
         println!(
             "  {} λ={:.3}/{:.3} 1X2={:.3}/{:.3}/{:.3} fair={:.2}/{:.2}/{:.2} markets={}",
             match_row.id,
-            params.lambda_home,
-            params.lambda_away,
+            pred.params.lambda_home,
+            pred.params.lambda_away,
             markets.home,
             markets.draw,
             markets.away,
@@ -153,35 +111,6 @@ pub async fn run(
             all.len()
         );
         if apply {
-            // Kalibrálás után a kimeneteket PIACONKÉNT (és gólszám-vonalonként)
-            // renormáljuk: kizáró piacokon összeg=1, a dc-nél összeg=2 (a
-            // kiválasztások nem kizáróak, 2026-12-21). A mérés és a bot is ezt
-            // a skálát használja. Ismeretlen piac hőmérséklete 1.0.
-            if calibrate {
-                let mut groups: HashMap<(&'static str, u64), Vec<usize>> = HashMap::new();
-                for (i, q) in all.iter().enumerate() {
-                    groups
-                        .entry((q.market, q.line.to_bits()))
-                        .or_default()
-                        .push(i);
-                }
-                for indices in groups.values() {
-                    let market = all[indices[0]].market;
-                    let mut values: Vec<f64> = indices
-                        .iter()
-                        .map(|&i| {
-                            football_prediction::calibration::transform(market, all[i].probability)
-                        })
-                        .collect();
-                    football_prediction::calibration::renormalize_to(
-                        &mut values,
-                        football_prediction::calibration::expected_sum(market),
-                    );
-                    for (&i, value) in indices.iter().zip(values) {
-                        all[i].probability = value;
-                    }
-                }
-            }
             let outcomes: Vec<(&'static str, String, f64, f64, f64, f64)> = all
                 .into_iter()
                 .map(|q| {
@@ -201,7 +130,7 @@ pub async fn run(
                 &NewPrediction {
                     match_id: match_row.id,
                     model_version: model_version.clone(),
-                    outcomes: outcomes.to_vec(),
+                    outcomes,
                     quality: "ok",
                     inputs_hash: hash.clone(),
                     as_of: cutoff,

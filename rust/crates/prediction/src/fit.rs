@@ -189,6 +189,22 @@ pub fn fit_count_lambdas(
     })
 }
 
+/// Darabszám-meccsek (szöglet, sárgalap) átemelése az ellenfél-korrigált
+/// (IPF) illesztéshez: ugyanaz az erőbecslés, csak a „gólok” helyén a
+/// darabszámok állnak.
+pub fn count_matches_to_scored(matches: &[CountMatch]) -> Vec<ScoredMatch> {
+    matches
+        .iter()
+        .map(|m| ScoredMatch {
+            kickoff_at: m.kickoff_at,
+            home: m.home,
+            away: m.away,
+            home_goals: m.home_count,
+            away_goals: m.away_count,
+        })
+        .collect()
+}
+
 /// Ellenfél-korrigált erőbecslés (IPF) — 2026-12-16 kísérlet.
 ///
 /// A `fit_lambdas` csak a csapat SAJÁT góljait számolja, ezért a modell
@@ -468,6 +484,42 @@ mod tests {
             fit.lambda_home > fit.lambda_away,
             "hazai több szögletet szerez: {fit:?}"
         );
+        assert!(fit.lambda_home > 0.0 && fit.lambda_away > 0.0);
+    }
+
+    #[test]
+    fn count_matches_feed_the_opponent_adjusted_model() {
+        let strong = Uuid::now_v7();
+        let weak = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        let mut counts = Vec::new();
+        for day in 1..=8 {
+            counts.push(CountMatch {
+                kickoff_at: at(day),
+                home: strong,
+                away: weak,
+                home_count: 9.0,
+                away_count: 2.0,
+            });
+            counts.push(CountMatch {
+                kickoff_at: at(day),
+                home: weak,
+                away: strong,
+                home_count: 2.0,
+                away_count: 6.0,
+            });
+            counts.push(CountMatch {
+                kickoff_at: at(day),
+                home: strong,
+                away: other,
+                home_count: 8.0,
+                away_count: 4.0,
+            });
+        }
+        let scored = count_matches_to_scored(&counts);
+        let model = OpponentAdjustedModel::new(at(10), &scored, V1_HALF_LIFE_DAYS, 8.0).unwrap();
+        let fit = model.lambdas(strong, weak).unwrap();
+        assert!(fit.lambda_home > fit.lambda_away, "fit={fit:?}");
         assert!(fit.lambda_home > 0.0 && fit.lambda_away > 0.0);
     }
 

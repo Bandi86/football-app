@@ -95,6 +95,11 @@ async fn run_cycle_unlocked(
     let policies = repo::list_enabled_policies(pool).await?;
     let generated = scheduler::generate_jobs(pool, &policies, now).await?;
     let outcome = tick::tick(pool, store, fetchers, adapters, worker_id, now).await?;
+    // Napi előrejelzés a közelgő meccsekre (2026-12-23), a mérés előtt: a
+    // 06:00-s futás így a 08:30-as mérés előtt már rögzíti a napi sorokat.
+    if let Err(err) = crate::forecast::maybe_run(pool, now).await {
+        tracing::warn!(error = %err, "worker: napi előrejelzés hiba, a ciklus folytatódik");
+    }
     // Napi predikció-mérés a tick után, a ciklus-lock alatt (M3). A hiba nem
     // állítja meg a ciklust: a következő tick újrapróbálja.
     // A sikeres futást a measurement modul naplózza (`napi predikció-mérés kész`).
