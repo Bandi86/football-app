@@ -481,3 +481,114 @@ A same-day review 3 nyitott döntési pontja lezárva:
    binárisokban benne van. A szelet `b434b4d` commitja pusholva
    (`origin/feat/forebet-research-integracio`), a párhuzamos `a01e479`,
    `9f60e53` commitok is felkerültek az originra; a WIP fájlok érintetlenek.
+
+## 2026-12-23-i folytatás — Gabon/Ciprus re-ingest utáni javítások
+
+Branch: `feat/forebet-research-integracio` (`0cf0e82`); a párhuzamos
+`feat/kitti-labor-backtest` (`fe6ed28`) és a
+`2026-12-20-nb1-women-2026-27-mlsz-prep.sql` WIP érintetlen.
+
+### Induló állapot
+
+- [x] 2026-12-23 reggeli research ingest: **175 új entitás, 110 új meccs**;
+  kezdeti SQL hard-fail **0/0/0**, `ops.job` failed 0; `footballctl integrity
+  --from 2026-12-01 --to 2026-12-23` exit 0 (0/0/0 hard-fail, 50 stale
+  scheduled, 2537 withheld).
+- [x] A re-ingest felszínre hozta a Ciprus-versenyek és csapatok
+  duplikátumait, valamint a Gabon `US Oyem` → `Oyem AC` téves kötést és a
+  `Lozo Sport FC` szétválást.
+
+### Elvégzett javítások
+
+- [x] **Ciprus – 5 csapat-merge** (`identity merge-team --via-alias --apply`):
+  `Ypsonas` → `Krasava Ypsonas FC` (3 meccs), `Krasava` → `Krasava Ypsonas
+  FC` (2 meccs), `Krasava Ypsonas` → `Krasava Ypsonas FC` (120 meccs),
+  `Aris` → `Aris Limassol` (1 meccs), `Karmiotissa Pano Polemidion` →
+  `Karmiotissa` (2 meccs).
+- [x] **Ciprus verseny-merge** (`identity merge-competition --force --apply`):
+  `1st Division` → `Cyprus League` (32 meccs átmozgatva, 1 ütköző season, 12
+  standing + 66 csapat-stat eldobva az archívumba, 2 alias, 2 ref; survivor
+  105 meccs, 1 szezon).
+- [x] **6 review jóváhagyva** (`identity approve`): forebet:4307 → Al Najma,
+  forebet:4319 → Club Africain, forebet:9344 → FC Libreville (alias
+  `FC 105 Libreville` reviewed), forebet:16302 → Vitesse FC, forebet:8623 →
+  Gala Fairydean Rovers, openfoot `team_krasava_ypsonas_cypr` → Krasava
+  Ypsonas FC; **1 elutasítva**: tipplap `mainz`.
+- [x] **Research re-ingest**: `scripts/research-sync.sh --enqueue-only
+  2026-12-23` discovery job (`8d2d6ea8-…`) `done`, 5 kimaradt forebet
+  fixture létrejött, pending review 0.
+- [x] **Gabon verseny-merge** (`--force --apply`): `Championnat National D1`
+  (`01a298e5-b326-…`) → `Championnat: Division 1` (`01a220db-18be-…`), 2 meccs
+  átmozgatva, 1 ütköző season, 1 standing archívumban, 1 alias, 1 ref;
+  utána a survivor a 2 dedupe után **34 meccs, 1 szezon**.
+- [x] **Lozo csapat-merge** (`merge-team --via-alias --apply`): `Lozo Sport
+  FC` (`01a298e5-bbc8-…`, forebet:13238) → `Lozo` (`01a220db-1f73-…`,
+  livescore:225140); 1 meccs, 2 alias, 1 ref, 1 tabella; bizonyíték a
+  research 2026-12-22 `fb2568270`.
+- [x] **Gabon auditált relink SQL**:
+  `scripts/archive/2026-12/corrections-2026-12-23-gabon-oyem-lozo.sql`
+  (policy `gabon-oyem-lozo-relink-2026-12-23`, dry-run majd `-v apply=true`,
+  rc=0): reviewed `US Oyem` alias (`und`, GA/male/senior/senior) +
+  `research:forebet:13227` team ref (`manual_review`, active) a `Union
+  Sportive d'Oyem` (`01a220db-1b49-…`) entitásra, és a Lozo entitáson maradt
+  pending `Lozo` alias (`01a29e87-042f-…`) elutasítása. Audit:
+  `identity_alias_add`, `identity_ref_link`, `alias_reject`. **Gyökér**: a
+  linker 4. lépése a `fold_name_without_club_tokens` kulccsal (`US`/`AC`
+  levágása után mindkettő `oyem`) kötötte a `US Oyem` forebet csapatot az
+  `Oyem AC` entitásra; a reviewed alias most a 3. lépésben megelőzi.
+- [x] **2 Gabon fixture `dedupe pair`** (rc=0):
+  - `01a2a199-64fa-7488-bb3f-4917c93c8b24` (survivor, livescore:1923316 +
+    forebet:2568265, FC Libreville–Union Sportive d'Oyem) ←
+    `01a2a1e0-6d66-7205-a876-665241eb4b3f` (forebet:2568265,
+    FC Libreville–Oyem AC);
+  - `01a298e5-bbd6-7284-b238-65c6e1382d46` (survivor, 12-22 14:30Z,
+    finished 3-0, HT 1-0, forebet:2568270 + livescore:1923306, Cercle Mberi
+    Sportif–Lozo) ← `01a2a199-634f-732f-8719-9b2a496d2ff5` (12-23 scheduled,
+    livescore:1923306).
+- [x] **Összesített hatás**: `core.match` **1 234 803**, aktív entitás
+  **155 202**, `ops.dedupe_archive` **49 053**, `ops.entity_merge_archive`
+  **2 621**, `merged_entities` 3368, pending review **0**; a 2 Gabon dedupe
+  survivor meccs refs ellenőrizve, a 2 duplicate törölve, `Oyem AC` meccsei
+  érintetlenek.
+
+### Ellenőrzések
+
+- [x] `reverify` a merge-ek archív `match_ids` + a 2 survivor alapján
+  meghatározott **140 érintett UTC-napra**: mindegyik **0 hiba** (2026-12-22
+  és 12-23 külön is zöld).
+- [x] `dedupe fixtures --from 2026-12-22 --to 2026-12-23` dry-run: 0 csoport,
+  0 biztonságos, 0 kockázatos, 0 merge; a 140 érintett napra naponkénti
+  dry-run: mindenhol 0 csoport.
+- [x] `footballctl integrity --from 2026-08-28 --to 2026-12-23`: exit 0,
+  `OK — de ADATHIÁNY`, 0/0/0 hard-fail (duplikált kickoff/fixture/feloldatlan
+  cross-source 0, same-instant 0, same-day 0, árva provenance 0, aktív ref
+  összevont entitásra 0, aktív match-ref meccs nélkül 0, pending review 0,
+  failed job 0, nyitott breaker 0), 50 stale scheduled, 2536 withheld.
+- [x] `footballctl integrity-check match-refs`: 0, exit 0.
+- [x] SQL hard-fail: `active_refs_to_merged=0`, `active_match_refs_without_match=0`,
+  `orphan_provenance=0`.
+- [x] Közvetlen DB-ellenőrzés: `forebet:13227` pontosan 1 aktív ref a Union
+  Sportive d'Oyem-en; Lozo refek (`forebet:13238`, `livescore:225140`) a Lozo
+  entitáson; Lozo aliasok: `Lozo` reviewed + rejected, `Lozo Sport FC`
+  reviewed (und/en); `Championnat: Division 1` 34 meccs / 1 szezon, a 12-22-i
+  survivor finished 3-0 / HT 1-0; a 12-23-i survivor scheduled 14:30Z
+  `livescore:1923316 + forebet:2568265`.
+
+### Visszaállítás
+
+- Csapat/verseny merge-ek: az `ops.entity_merge_archive` payload-ja
+  (survivor/duplicate, átmozgatott `match_ids`, aliasok, refek, tabellák).
+- Gabon relink: `scripts/archive/2026-12/rollback-2026-12-23-gabon-oyem-lozo.sql`
+  (a policy 3 audit sorára támaszkodva törli az aliast/refet és visszaállítja
+  a pending `Lozo` aliast; alapból dry-run, `-v apply=true` ír).
+- A 2 Gabon fixture dedupe: az `ops.dedupe_archive` payload-ja tartalmazza a
+  duplicate sor teljes állapotát és a hozzá tartozó refeket.
+
+### Nyitott pontok
+
+- A cross-day `date_only` exact-páros maradék jelöltek (2026-11-15, 12-03,
+  12-04, 12-05, 12-20, 12-21) és a belga footballdata/v1 csapat-szétválás
+  szélesebb köre továbbra is külön döntési pont.
+- A globális (teljes történetre vetített) `footballctl integrity` ebben a
+  körben nem futott (~20 perc); helyette a 2026-08-28…12-23 ablak és a
+  célzott SQL/match-ref ellenőrzések futottak.
