@@ -329,3 +329,21 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
 - [ ] Nem történt meg: a daemon újratelepítése (a futó daemon a reggeli
   binárist futtatja; az új őr, az árak egyszeri betöltése és a riasztás-
   javítások a következő telepítésig nem élnek élesben).
+
+
+## Este 7 — daemon-élesítés (új őr, árak egyszeri betöltése, riasztás-javítások)
+
+- [x] Build + `install-footballd-agent.sh` 11:55 helyi: `agent telepítve és
+  elindítva`, `state = running` (pid 50248), a bináris hash egyezik
+  (`159bfaa0f946d840…`).
+- [x] A pótlás éles próbája: a mai napból a `dixon-coles-eb-v1` 8 scope-ja
+  megmaradt, a 3 másik verzió sorait töröltem. A következő tick
+  (10:56:44Z): `napi Kitti Labor kész … versions=4 ran_versions=3 runs=24
+  arms=19 samples_sum=6251 matches_sum=644 elapsed_ms=11775` — a kész v1-et
+  kihagyta, a 3 hiányzó verziót pótolta. A következő tickek nem ismételték
+  (1 `kész` sor, 3 verzió-sor).
+- [x] `kitti_lab.run`: 32 sor (4 verzió × 8 scope), `arm_result`: 366 sor;
+  `market:dc`: v2 10 nem üres kar, a dc-adat nélküli verzióknál 0 kar;
+  core portfólió 134 sor. Hiba/riasztás nem volt (nincs korábbi napi futás).
+- [x] `db-reset.sh` + `db-check.sh` exit 0 (dev 70 tábla, test 0 sor).
+- Megjegyzés: a futás ideje 45 s → 11,8 s (3 verzió, egyszeri árbetöltés).
