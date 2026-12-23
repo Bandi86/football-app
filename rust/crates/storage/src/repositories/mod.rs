@@ -35,6 +35,7 @@ pub mod round_labels;
 pub mod search;
 pub mod team;
 pub mod team_metrics;
+pub mod trends;
 pub mod trust;
 pub mod verification;
 pub mod weather;

@@ -347,3 +347,41 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
   core portfólió 134 sor. Hiba/riasztás nem volt (nincs korábbi napi futás).
 - [x] `db-reset.sh` + `db-check.sh` exit 0 (dev 70 tábla, test 0 sor).
 - Megjegyzés: a futás ideje 45 s → 11,8 s (3 verzió, egyszeri árbetöltés).
+
+
+## Trend-tábla backend (2026-12-23, külön branch: `feat/trends-board`)
+
+A FootyLab „Trends → Streaks” ötletéből: read-only `GET /v1/trends` streak
+board a következő napokban játszó csapatokra. Külön worktree-ben készült
+(`../football-app-v2-trends`), mert a fő munkakönyvtárban közben más
+(félidejű) változtatások jelentek meg; azokhoz nem nyúltunk.
+
+- [x] `docs/superpowers/specs/2026-12-23-trends-board-design.md` és
+  `docs/superpowers/plans/2026-12-23-trends-board.md`.
+- [x] `rust/crates/storage/src/repositories/trends.rs`: 8 tábla (`result`,
+  `over25`, `under25`, `btts`, `clean_sheet`, `first_half_goal`, `ht_lead`,
+  `ht_ft`), a legfrissebb elöl értékelt sorozat, `known`/`sample`/`hits`,
+  as-of cutoff (Europe/Budapest nap vége), csak `finished` + `valid` FT
+  eredmény, következő meccs ablaka, verseny-szűrő, limit; 6 unit teszt.
+- [x] SQL: a történetet csapatonkénti `CROSS JOIN LATERAL … LIMIT $4`
+  kéri le az `idx_match_home_team_kickoff` / `idx_match_away_team_kickoff`
+  indexekről (dev DB, 2026-12-23, 593 csapat): 1 369 ms → **71,6 ms**
+  (a következő meccsek lekérdezése 2,6 ms).
+- [x] `rust/crates/api/src/routes/trends.rs` + route az `api/lib.rs`-ben,
+  OpenAPI path + `TrendsResponse`/`TrendBoard`/`TrendRow` sémák (49 útvonal),
+  read scope, paraméter-validálás (400), 401 token nélkül.
+- [x] `rust/crates/api/tests/trends.rs`: seedelt DB-n eredmény-sorozat,
+  over/under, BTTS, clean sheet, hiányzó HT (`known` < `sample`), HT/FT
+  kombináció, cutoff utáni és `void` eredmény kizárása, limit, verseny-szűrő,
+  üres jövőbeli nap; `openapi.rs` 48 → 49 és a storage `connection.rs`
+  elavult táblaszám-várakozása 68 → 70 (0055 óta 70 tábla).
+- [x] Futtatott ellenőrzés: `cargo fmt -p football-storage -p football-api` exit 0;
+  `cargo clippy -p football-storage -p football-api --all-targets -- -D warnings`
+  exit 0; `cargo test -p football-storage -p football-api -- --test-threads=1`
+  minden teszt zöld (trends unit 6, API trends 1, openapi 7, storage lib 88,
+  connection 1; 0 failed).
+- [ ] Nem ellenőrzött: teljes workspace kapu és `cargo fmt --all --check`; a futó daemon/bináris még nem
+  tartalmazza a végpontot (nincs telepítés); a SwiftUI Trendek-nézet
+  következő szelet; élő HTTP válaszidő a daemonon nem mért.
+- Visszaállítás: csak új fájlok + 5 érintett fájl egy soros módosításai;
+  `git revert` a szelet commitjára. Adatbázis-séma nem változott.
