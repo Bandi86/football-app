@@ -551,3 +551,47 @@ szűrhető „Top jelzés” lista **az app-ban**
   szöglet piacokhoz jelenleg nincs odds-forrás (`–`), csapat-/játékos-szintű
   sárga lap nincs az adatbázisban.
 - Visszaállítás: `git revert` a szelet commitjaira; séma nem változott.
+
+
+## Szöglet-/piacadatok javítása és validáció (2026-12-23)
+
+A felhasználó kérése: a szögletlefedettség bővítése és annak ellenőrzése, hogy
+az adatok más piacokon is helyesen számolnak-e.
+
+- [x] **Hibajavítás a Forebet-feldolgozásban** (`daily_report.rs`):
+  a `cards`/`corners`/`ou25` soroknál a hiányzó `line` + `[0,0]` `prob_split`
+  helyőrzőket korábban alapértelmezett vonalra (4.5/9.5) írtuk 0%-kal. Most
+  `forebet_split_valid` elutasítja a nem ~100%-os összeget és a vonal nélküli
+  sorokat; új regressziós unit teszt.
+- [x] **Tényleges lefedettségbővítés érvényes adattal** (2026-12-23, dev DB):
+  a modell 91 meccsre ad szöglet-/kártyaelőrejelzést; a valid Forebet 4.5 kártya
+  és 9.5 szöglet sorok bevonásával `cards:4.5:over` és `corners:9.5:over`
+  **121/137 meccsen** van valószínűség (ebből 61/60 meccsen modell + Forebet
+  átlag), szemben a korábbi hamis 0%-os sorokkal. `corners:8.5:over` továbbra
+  is csak modell (91/137), mert a Forebet csak 9.5-ös vonalon ad szögletet.
+- [x] **Piac-validációs audit:** `rust/crates/storage/src/repositories/market_validation.rs`,
+  `GET /v1/report/validation/{date}` (OpenAPI 53 útvonal) és
+  `footballctl market-check --date YYYY-MM-DD`. Ellenőrzi:
+  - modell-valószínűségek tartománya és piac-összege (1.0; `dc` átfedő pároknál
+    helyesen 2.0),
+  - Forebet `prob_split` összege (~100% ±2) és kötelező vonal,
+  - odds-piacok koherens pillanatkép-fedettsége,
+  - lezárt meccseken (7 nap) a Forebet `hit` egyezése a kanonikus eredménnyel,
+    szöglet- és kártyastatisztikával (kanonikus `fact.match_stats` sor
+    determinisztikusan választva, kártya = sárga + piros).
+- [x] Tesztek: storage 2 unit + daily_report 1 regressziós; API integrációs
+  `market_validation.rs` 1 teszt (hibás összeg jelzése, `[0,0]` kizárása,
+  lefedettségszámlálók); fmt/clippy/Rust tesztek zöld.
+- [x] **Éles audit** (`footballctl market-check --date 2026-12-23`, 3,3 s):
+  **0 modellhiba**; 21 Forebet `[0,0]`/vonal nélküli helyőrző kizárva
+  (10 kártya, 11 szöglet); odds koherens pillanatkép 30/91 (1x2),
+  26/91 (ou), 24/91 (btts), kártya/szöglet odds 0; hit-eltérés az elmúlt
+  7 napon: 1x2 3/1482, btts 1/1482, ou25 1/1482, kártyák 15/301,
+  szögletek 12/311 (források közötti valódi eltérések, figyelmeztetésként
+  jelezve, nem elnyomva).
+- [ ] A **szögletmodell本身** bővítése (több liga/meccs predikciója, XF felé)
+  nem ebben az ágban történt: a fő munkakönyvtárban párhuzamosan futó forecast
+  munka módosítja a `prediction`/`worker` modulokat, azokba diszjunkt írási
+  hatókör miatt nem nyúltunk. A modellbővítés összeolvasztás vagy egyeztetés
+  után kapcsolható be.
+- Visszaállítás: `git revert` a szelet commitjára; séma nem változott.

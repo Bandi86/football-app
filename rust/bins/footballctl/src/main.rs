@@ -291,6 +291,11 @@ enum Command {
         #[arg(long, default_value_t = false)]
         include_all: bool,
     },
+    /// Piac-adatok minőségi ellenőrzése egy napra (modell, Forebet, odds, hit).
+    MarketCheck {
+        #[arg(long)]
+        date: NaiveDate,
+    },
     /// Napi részletes áttekintő HTML-fájlba (minden nap és piac, Átlag % szerint).
     DailyReport {
         #[arg(long)]
@@ -1937,6 +1942,54 @@ async fn main() -> Result<()> {
             );
         }
         Command::Backfill { action } => backfill_commands::run(&pool, &store, action).await?,
+        Command::MarketCheck { date } => {
+            let report =
+                football_storage::repositories::market_validation::validate_markets(&pool, date)
+                    .await
+                    .context("piac-validáció")?;
+            println!(
+                "piac-validáció {date}: {} meccs, {} hiba, {} figyelmeztetés",
+                report.total_matches, report.error_count, report.warning_count
+            );
+            println!(
+                "{:<20} {:>8} {:>9} {:>9} {:>9} {:>10}",
+                "PIAC", "MODELL", "FB_OK", "FB_ROSSZ", "ODDS", "KOHERENS"
+            );
+            for row in &report.coverage {
+                println!(
+                    "{:<20} {:>8} {:>9} {:>9} {:>9} {:>10}",
+                    row.market,
+                    row.model_matches,
+                    row.forebet_valid_matches,
+                    row.forebet_rejected_matches,
+                    row.odds_quotes,
+                    row.odds_coherent_matches
+                );
+            }
+            for check in &report.hit_checks {
+                println!(
+                    "hit-check {}: {}/{} eltérés",
+                    check.market, check.mismatches, check.checked
+                );
+                for sample in &check.examples {
+                    println!("  {}", sample);
+                }
+            }
+            for issue in &report.issues {
+                println!(
+                    "[{}] {} / {} / {}: {} (db: {})",
+                    issue.severity.to_uppercase(),
+                    issue.source,
+                    issue.market,
+                    issue.code,
+                    issue.message,
+                    issue.affected
+                );
+                for sample in &issue.samples {
+                    println!("  {}", sample);
+                }
+            }
+        }
         Command::DailyReport { date, out } => {
             let report =
                 football_storage::repositories::daily_report::fetch_daily_report(&pool, date)

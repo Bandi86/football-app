@@ -92,6 +92,7 @@ use crate::error::ApiError;
         crate::routes::goal_windows::goal_windows,
         crate::routes::daily_report::daily_report,
         crate::routes::signals::signals,
+        crate::routes::market_validation::market_validation,
         crate::routes::ai::ask,
         crate::routes::model::overview,
         crate::routes::model::markets,
@@ -152,6 +153,10 @@ use crate::error::ApiError;
         crate::routes::signals::SignalRow,
         crate::routes::signals::SignalsFacets,
         crate::routes::signals::FacetItem,
+        football_storage::repositories::market_validation::MarketValidationReport,
+        football_storage::repositories::market_validation::MarketValidationIssue,
+        football_storage::repositories::market_validation::MarketCoverageRow,
+        football_storage::repositories::market_validation::HitCheckRow,
         SearchResponse,
         PlayerResponse,
         football_storage::repositories::search::SearchHit,
@@ -277,7 +282,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 52, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 53, "dokumentált útvonalak: {paths:?}");
         assert!(paths.contains_key("/v1/match/{id}/analysis"));
         assert!(paths.contains_key("/v1/day/{date}/summary"));
         for (path, item) in paths {

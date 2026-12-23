@@ -22,6 +22,7 @@ pub mod integrity;
 pub mod issue;
 pub mod kickoff;
 pub mod manual;
+pub mod market_validation;
 pub mod match_analysis;
 pub mod match_detail;
 pub mod match_insight;

@@ -445,6 +445,19 @@ fn pct(entry: &Value) -> Option<f64> {
     entry
         .get("prob_pct")
         .and_then(|v| v.as_f64().or_else(|| v.as_i64().map(|i| i as f64)))
+        .filter(|v| (0.0..=100.0).contains(v))
+}
+
+/// A Forebet `prob_split` elfogadhatósága: az egész százalékok kerekítésből
+/// adódó ±2 eltérést megengedjük, de a `[0, 0]`/hiányzó vonalú helyőrzőket
+/// elutasítjuk (nem szabad 0%-os „jelzést” gyártani belőlük).
+pub fn forebet_split_valid(entry: &Value, expected_len: usize) -> bool {
+    let split = split_pcts(entry);
+    if split.len() != expected_len || split.iter().any(|v| !v.is_finite() || *v < 0.0) {
+        return false;
+    }
+    let sum: f64 = split.iter().sum();
+    (98.0..=102.0).contains(&sum)
 }
 
 /// Egy Forebet `markets` eleméből (kulcs, százalék, extra cím) sorok.
@@ -455,26 +468,25 @@ fn map_forebet_entry(entry: &Value) -> Vec<(String, f64, Option<String>)> {
     let split = split_pcts(entry);
     let mut out = Vec::new();
     match market {
-        "1x2" | "ht_1x2" if split.len() == 3 => {
+        "1x2" | "ht_1x2" if forebet_split_valid(entry, 3) => {
             for (outcome, value) in ["home", "draw", "away"].into_iter().zip(split) {
                 out.push((key_for(market, None, outcome), value, None));
             }
         }
-        "btts" if split.len() == 2 => {
+        "btts" if forebet_split_valid(entry, 2) => {
             for (outcome, value) in ["no", "yes"].into_iter().zip(split) {
                 out.push((key_for("btts", None, outcome), value, None));
             }
         }
-        "ou25" if split.len() == 2 => {
+        "ou25" if forebet_split_valid(entry, 2) => {
             for (outcome, value) in ["under", "over"].into_iter().zip(split) {
                 out.push((key_for("ou", Some(2.5), outcome), value, None));
             }
         }
-        "cards" | "corners" if split.len() == 2 => {
-            let line = entry
-                .get("line")
-                .and_then(Value::as_f64)
-                .unwrap_or(if market == "cards" { 4.5 } else { 9.5 });
+        "cards" | "corners" if forebet_split_valid(entry, 2) => {
+            let Some(line) = entry.get("line").and_then(Value::as_f64) else {
+                return Vec::new();
+            };
             let rounded = (line * 10.0).round() / 10.0;
             if (market == "cards" && CARD_LINES.contains(&rounded))
                 || (market == "corners" && CORNER_LINES.contains(&rounded))
@@ -968,6 +980,22 @@ mod tests {
         cell.forebet_pct = Some(70.0);
         assert_eq!(cell.avg_pct(), Some(65.0));
         assert_eq!(cell.sources(), vec!["model", "forebet"]);
+    }
+
+    #[test]
+    fn forebet_placeholder_zero_split_is_rejected() {
+        let placeholder =
+            serde_json::json!({"market": "corners", "pick": "Over", "prob_split": [0, 0]});
+        assert!(!forebet_split_valid(&placeholder, 2));
+        assert!(map_forebet_entry(&placeholder).is_empty());
+        let cards_no_line =
+            serde_json::json!({"market": "cards", "pick": "Over", "prob_split": [40, 60]});
+        assert!(
+            map_forebet_entry(&cards_no_line).is_empty(),
+            "vonal nélkül nem szabad alapértelmezett vonalra írni"
+        );
+        let valid = serde_json::json!({"market": "corners", "line": 9.5, "prob_split": [62, 38]});
+        assert_eq!(map_forebet_entry(&valid).len(), 2);
     }
 
     #[test]
