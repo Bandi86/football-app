@@ -458,3 +458,49 @@ meccseinek legvalószínűbb 15 perces gólsávja a kanonikus gólidőzítésbő
 - [ ] XCUITest futtatás továbbra sem indult (`Timed out while enabling automation
   mode`); a teljes UI-suite nem futott. Daemon/app telepítés nem történt.
 - Visszaállítás: `git revert` a szelet commitjára; séma nem változott.
+
+
+## Napi részletes áttekintő (Daily Report) (2026-12-23, `feat/trends-board`)
+
+A felhasználó kérdéseire rögzített döntések alapján
+(`docs/superpowers/specs/2026-12-23-daily-report-design.md`,
+`docs/superpowers/plans/2026-12-23-daily-report.md`).
+
+- [x] `rust/crates/storage/src/repositories/daily_report.rs`: a nap összes
+  meccse + 41 fő `(piac, vonal, kimenet)` tábla (1x2, ou 0.5–4.5, btts, dc,
+  dnb, clean sheet, odd/even, cards 3.5/4.5/5.5, corners 8.5/9.5/10.5,
+  ht_1x2), minden napi meccsel (hiány = `null`), **Átlag %** =
+  `(modell + Forebet)/2` (vagy a rendelkezésre álló egyik) szerint csökkenően;
+  legjobb elérhető odds kimenetenként forrással; de-vig **fair piac %** mindig
+  egyetlen koherens könyvárus-pillanatképből (forrás jelölve); dinamikus
+  extra szekció (exact score, HTFT, double chance, ázsiai hendikep stb.);
+  `-bt-` modellverziók kizárva. 6 unit teszt.
+- [x] `daily_report_html.rs`: önálló CSS-es, magyar, sötét témájú HTML riport
+  (napi meccslista + fő/extra táblák, hiány = `–`, HTML-escape, atomikus írás),
+  2 unit teszt.
+- [x] `GET /v1/report/daily/{date}` (read scope, OpenAPI 51 útvonal) +
+  `rust/crates/api/tests/daily_report.rs`: seedelt DB-n ellenőrzi a teljes
+  meccslistát, 41 fő táblát, Átlag %-ot, koherens fair %-et és a tőle eltérő
+  legjobb odds forrását, `-bt-` kizárást, csonka piac `null` fair %-ét,
+  extra táblákat, 400/401.
+- [x] Worker: `crate::daily_report::maybe_run` 08/12/16 Budapest, fájl-mtime
+  őrrel, atomikus írás, hiba nem állítja meg a tick-et; 3 unit teszt.
+  CLI: `footballctl daily-report --date YYYY-MM-DD [--out PATH]`.
+- [x] Kapuk: `cargo fmt --all --check` exit 0; `cargo clippy
+  -p football-storage -p football-api -p football-worker -p footballctl
+  --all-targets -- -D warnings` exit 0; `cargo test -p football-storage
+  -p football-api -p football-worker -p footballctl -- --test-threads=1`
+  minden teszt zöld (92 teszt-bináris, 0 failed).
+- [x] Éles próba a dev DB-n (`footballctl daily-report --date 2026-12-23`):
+  **137 meccs (odds 30 / modell 91 / Forebet 101), 41 fő + 47 extra tábla**,
+  2,4 MB HTML, futási idő **0,65 s**;
+  `~/Library/Application Support/FootballAppV2/reports/2026-12-23.html`.
+  Ellenőrizve: „1X2 · Hazai győzelem” első sora Ross County–Montrose
+  (Átlag 65,4% = modell 62,8 + Forebet 68,0; fair 82,8% research;
+  legjobb odds 1.13 research), nincs dupla `%`.
+- [ ] Nem ellenőrzött: a futó daemon még a régi binárist futtatja, így az
+  automatikus 08/12/16 generálás a következő `install-footballd-agent.sh`
+  telepítésig nem él; a 12-24-i és későbbi napokon még nincs Forebet/odds
+  (forrásoldali lefedettség). A kliensben nem készült külön nézet a riporthoz.
+- Visszaállítás: új modulok + bekötések; `git revert` a szelet commitjára.
+  Séma nem változott; a generált HTML a felhasználói adatkönyvtárban van.

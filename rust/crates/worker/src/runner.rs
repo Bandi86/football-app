@@ -107,6 +107,10 @@ async fn run_cycle_unlocked(
     if let Err(err) = crate::lab::maybe_run(pool, now).await {
         tracing::warn!(error = %err, "worker: napi Kitti Labor hiba, a ciklus folytatódik");
     }
+    // Napi részletes áttekintő (08/12/16 Budapest, fájl-mtime őrrel).
+    if let Err(err) = crate::daily_report::maybe_run(pool, now).await {
+        tracing::warn!(error = %err, "worker: napi áttekintő hiba, a ciklus folytatódik");
+    }
     Ok(CycleOutcome {
         generated,
         processed: outcome.processed,
