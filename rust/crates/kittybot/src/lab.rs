@@ -396,6 +396,103 @@ pub fn arm_verdict(bets: usize, roi_ci_low: f64, roi_ci_high: f64) -> ArmVerdict
     }
 }
 
+// ---------------------------------------------------------------------------
+// Napi összehasonlító riasztás (2026-12-23).
+// ---------------------------------------------------------------------------
+
+/// ROI-riasztás küszöbe: ennyi százalékpont romlás ad figyelmeztetést.
+pub const ROI_ALERT_DROP: f64 = 0.10;
+/// Brier-riasztás küszöbe: ennyi növekedés ad figyelmeztetést.
+pub const BRIER_ALERT_INCREASE: f64 = 0.02;
+/// Legalább ennyi láb kell az ROI-riasztáshoz (kis minta zaj).
+pub const ALERT_MIN_BETS: usize = 100;
+/// Legalább ennyi minta kell a Brier-riasztáshoz.
+pub const ALERT_MIN_SAMPLE: usize = 100;
+
+/// Egy kar ROI-pontja két különböző futásból (összehasonlításhoz).
+#[derive(Debug, Clone, PartialEq)]
+pub struct ArmRoiPoint {
+    pub arm: String,
+    pub bets: usize,
+    pub roi: f64,
+}
+
+/// Egy romlott kar: a korábbi és a mostani ROI különbsége.
+#[derive(Debug, Clone, PartialEq)]
+pub struct RoiRegression {
+    pub arm: String,
+    pub previous_roi: f64,
+    pub current_roi: f64,
+    pub drop: f64,
+}
+
+/// A karok ROI-romlása a korábbi és a mostani `all` futás között. Csak akkor
+/// riaszt, ha mindkét futásban legalább `ALERT_MIN_BETS` láb van, és a ROI
+/// legalább `ROI_ALERT_DROP`-pal (10 százalékponttal) romlott.
+pub fn roi_regressions(previous: &[ArmRoiPoint], current: &[ArmRoiPoint]) -> Vec<RoiRegression> {
+    let mut out = Vec::new();
+    for cur in current {
+        let Some(prev) = previous.iter().find(|p| p.arm == cur.arm) else {
+            continue;
+        };
+        if prev.bets < ALERT_MIN_BETS || cur.bets < ALERT_MIN_BETS {
+            continue;
+        }
+        let drop = prev.roi - cur.roi;
+        if drop >= ROI_ALERT_DROP {
+            out.push(RoiRegression {
+                arm: cur.arm.clone(),
+                previous_roi: prev.roi,
+                current_roi: cur.roi,
+                drop,
+            });
+        }
+    }
+    out
+}
+
+/// Egy piac Brier-pontja két különböző mérésből.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrierPoint {
+    pub market: String,
+    pub sample_size: usize,
+    pub brier: f64,
+}
+
+/// Egy romlott piac: a korábbi és a mostani Brier különbsége.
+#[derive(Debug, Clone, PartialEq)]
+pub struct BrierRegression {
+    pub market: String,
+    pub previous_brier: f64,
+    pub current_brier: f64,
+    pub increase: f64,
+}
+
+/// A piacok Brier-romlása két mérés között. Csak akkor riaszt, ha mindkét
+/// mérésben legalább `ALERT_MIN_SAMPLE` minta van, és a Brier legalább
+/// `BRIER_ALERT_INCREASE`-szel nőtt.
+pub fn brier_regressions(previous: &[BrierPoint], current: &[BrierPoint]) -> Vec<BrierRegression> {
+    let mut out = Vec::new();
+    for cur in current {
+        let Some(prev) = previous.iter().find(|p| p.market == cur.market) else {
+            continue;
+        };
+        if prev.sample_size < ALERT_MIN_SAMPLE || cur.sample_size < ALERT_MIN_SAMPLE {
+            continue;
+        }
+        let increase = cur.brier - prev.brier;
+        if increase >= BRIER_ALERT_INCREASE {
+            out.push(BrierRegression {
+                market: cur.market.clone(),
+                previous_brier: prev.brier,
+                current_brier: cur.brier,
+                increase,
+            });
+        }
+    }
+    out
+}
+
 /// A ROI 95%-os konfidencia-intervalluma a tét-enkénti hozamok normál
 /// közelítésével (`mean ± 1.96 · SE`). 2 fogadás alatt nincs értelmes
 /// intervallum (`NaN`).
@@ -642,6 +739,119 @@ mod tests {
         assert_eq!(ArmVerdict::Retire.as_str(), "nyugdíjazd");
         assert_eq!(ArmVerdict::Keep.as_str(), "tartsd");
         assert_eq!(ArmVerdict::Review.as_str(), "figyeld");
+    }
+
+    #[test]
+    fn roi_regression_alerts_only_on_meaningful_drops_with_enough_bets() {
+        let prev = vec![
+            ArmRoiPoint {
+                arm: "a".into(),
+                bets: 200,
+                roi: -0.05,
+            },
+            ArmRoiPoint {
+                arm: "b".into(),
+                bets: 200,
+                roi: -0.20,
+            },
+            ArmRoiPoint {
+                arm: "c".into(),
+                bets: 50,
+                roi: 0.10,
+            },
+            ArmRoiPoint {
+                arm: "d".into(),
+                bets: 200,
+                roi: 0.00,
+            },
+        ];
+        let curr = vec![
+            // a: -5% → -20% = 15 százalékpont romlás → riaszt.
+            ArmRoiPoint {
+                arm: "a".into(),
+                bets: 200,
+                roi: -0.20,
+            },
+            // b: -20% → -25% = 5 százalékpont → nem riaszt.
+            ArmRoiPoint {
+                arm: "b".into(),
+                bets: 200,
+                roi: -0.25,
+            },
+            // c: kevés láb (50), pedig 30 pontot romlott → nem riaszt.
+            ArmRoiPoint {
+                arm: "c".into(),
+                bets: 50,
+                roi: -0.20,
+            },
+            // d: új kar, nincs korábbi párja → nem riaszt.
+            ArmRoiPoint {
+                arm: "e".into(),
+                bets: 300,
+                roi: -0.50,
+            },
+            // d: 0% → -10% = pontosan a küszöb → riaszt.
+            ArmRoiPoint {
+                arm: "d".into(),
+                bets: 200,
+                roi: -0.10,
+            },
+        ];
+        let alerts = roi_regressions(&prev, &curr);
+        let arms: Vec<&str> = alerts.iter().map(|a| a.arm.as_str()).collect();
+        assert_eq!(arms, vec!["a", "d"]);
+        assert!((alerts[0].drop - 0.15).abs() < 1e-12);
+    }
+
+    #[test]
+    fn brier_regression_alerts_only_on_meaningful_increase_with_enough_sample() {
+        let prev = vec![
+            BrierPoint {
+                market: "1x2".into(),
+                sample_size: 300,
+                brier: 0.60,
+            },
+            BrierPoint {
+                market: "ou".into(),
+                sample_size: 300,
+                brier: 0.48,
+            },
+            BrierPoint {
+                market: "dc".into(),
+                sample_size: 50,
+                brier: 0.20,
+            },
+        ];
+        let curr = vec![
+            // 1x2: +0.03 → riaszt.
+            BrierPoint {
+                market: "1x2".into(),
+                sample_size: 300,
+                brier: 0.63,
+            },
+            // ou: +0.01 → nem riaszt.
+            BrierPoint {
+                market: "ou".into(),
+                sample_size: 300,
+                brier: 0.49,
+            },
+            // dc: kevés minta → nem riaszt.
+            BrierPoint {
+                market: "dc".into(),
+                sample_size: 50,
+                brier: 0.50,
+            },
+            // dnb: nincs korábbi mérés → nem riaszt.
+            BrierPoint {
+                market: "dnb".into(),
+                sample_size: 300,
+                brier: 0.30,
+            },
+        ];
+        let alerts = brier_regressions(&prev, &curr);
+        let markets: Vec<&str> = alerts.iter().map(|a| a.market.as_str()).collect();
+        assert_eq!(markets, vec!["1x2"]);
+        assert!((alerts[0].increase - 0.03).abs() < 1e-12);
     }
 
     #[test]

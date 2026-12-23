@@ -193,3 +193,24 @@ nem változik, a core bot és portfólió sértetlen.
   -p footballctl --all-targets -- -D warnings`), `cargo test -p
   football-kittybot -- --test-threads=1` (33 + 4 + 1), `cargo test -p
   football-worker --test lab_schedule` (6), `db-reset.sh` + `db-check.sh`.
+
+
+## 12. 2026-12-23 — 8. pont (napi összehasonlító riasztás) és daemon-élesítés
+
+- **Riasztás.** `kittybot::lab::roi_regressions` és `brier_regressions`
+  (tiszta függvények, tesztekkel): kar ROI romlás ≥ 10 százalékpont, legalább
+  100 láb mindkét futásban; piac Brier növekedés ≥ 0,02, legalább 100 minta
+  mindkét mérésben. A worker a napi futás után naplózza (`Kitti Labor
+  riasztás: kar ROI romlott` / `piac Brier romlott`); hiba esetén a futás
+  folytatódik.
+- **Daemon-élesítés** (11:11 helyi): build + `install-footballd-agent.sh`; az
+  új bináris hash-e egyezik (`7f01ebafaa30525b…`). Az első futás a 11:14-es
+  tickben: `napi Kitti Labor kész … versions=4 runs=32 arms=19 samples=18134`;
+  verziók: `dixon-coles-eb-v1` 11 883 / 1815, `dixon-coles-eb-v1-temp-rho`
+  1 790 / 266, `dixon-coles-eb-v1-temp-opp-rho` 322 / 50,
+  `dixon-coles-eb-v2-temp-opp-rho` 4 139 / 328. `kitti_lab.run` 32 sor (4
+  verzió × 8 scope), `kitti_lab.arm_result` 608 sor (32 × 19), core portfólió
+  134 sor. A következő tickek nem ismételték. Riasztás nem ment ki (nincs
+  korábbi napi futás).
+- **Költség:** a teljes napi futás kb. 45 s (4 verzió × 8 scope), a tick
+  ennyivel lassabb naponta egyszer.

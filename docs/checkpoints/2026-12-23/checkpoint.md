@@ -257,3 +257,26 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
 - [ ] Nem történt meg: a daemon újratelepítése (a futó daemon a 10:39-i
   binárist futtatja; a több verziós, scope-os napi futás a következő
   telepítésig nem él élesben).
+
+
+## Este 4 — 8. pont (napi összehasonlító riasztás) + daemon-élesítés
+
+- [x] `lab::roi_regressions` (≥ 10 százalékpont romlás, ≥ 100 láb mindkét
+  futásban) és `lab::brier_regressions` (≥ 0,02 növekedés, ≥ 100 minta);
+  `lab_store::previous_all_run`, `latest_all_run_on_date`; worker
+  `emit_alerts` a napi futás után (`warn`, hiba nem állítja meg a futást).
+  Tesztek: 2 új egységteszt (35 lib teszt zöld).
+- [x] Daemon újratelepítve 11:11 helyi (build + `install-footballd-agent.sh`,
+  bináris hash egyezik: `7f01ebafaa30525b…`). Első futás 11:14:
+  `napi Kitti Labor kész … versions=4 runs=32 arms=19 samples=18134
+  elapsed_ms≈45000`; `kitti_lab.run` 32 sor (4 × 8 scope), `arm_result` 608
+  sor, core portfólió 134 sor; a következő tickek nem ismételték; riasztás nem
+  ment ki (nincs korábbi napi futás).
+- [x] Ellenőrzés: fmt exit 0; clippy (`-p football-kittybot -p football-worker
+  -p footballctl --all-targets -- -D warnings`) exit 0; `cargo test -p
+  football-kittybot -- --test-threads=1` → 35 + 4 + 1 passed; `cargo test -p
+  football-worker --test lab_schedule` → 6 passed; `db-reset.sh` +
+  `db-check.sh` → dev 70 tábla, test 0 sor, exit 0.
+- [ ] Nem ellenőrzött élesben: riasztás tényleges kiváltása (a mai futás az
+  első baseline; holnaptól van összehasonlítás); a futás költsége kb. 45 s/tick
+  naponta egyszer.

@@ -78,6 +78,23 @@ cargo run -q -p footballctl -- kitty-bot lab --from 2026-12-18 --to 2026-12-22 \
   --apply --run-date 2026-12-23
 ```
 
+## Napi összehasonlító riasztás (2026-12-23)
+
+A napi futás után naplóz (csak `warn`, nem ír adatbázist):
+
+- **Kar ROI romlás:** a tegnapelőtti (legutóbbi korábbi) `all` futás és a mai
+  `all` futás között, karonként, ha mindkettőben legalább 100 láb van, és a
+  ROI legalább 10 százalékpontot romlott. Napló: `Kitti Labor riasztás: kar
+  ROI romlott` (`arm`, `previous_roi`, `current_roi`, `drop`).
+- **Piac Brier romlás:** a legfrissebb modellverzió utolsó két
+  `analytics.measurement` sora között, piaconként, ha mindkettőben legalább
+  100 minta van, és a Brier legalább 0,02-dal nőtt. Napló: `Kitti Labor
+  riasztás: piac Brier romlott` (`market`, `previous_brier`, `current_brier`,
+  `increase`).
+
+Az első napon nincs korábbi futás, ezért nincs riasztás; a mai futás lesz a
+holnapi összehasonlítás alapja.
+
 ## Riport
 
 ```bash

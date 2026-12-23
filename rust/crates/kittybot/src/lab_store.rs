@@ -233,6 +233,45 @@ pub async fn latest_all_runs(pool: &PgPool) -> Result<Vec<StoredRun>> {
     .context("legutóbbi kitti_lab futások lekérése")
 }
 
+/// Ugyanannak a modellverziónak a legutóbbi `all` futása egy adott nap előtt
+/// (a napi összehasonlító riasztáshoz).
+pub async fn previous_all_run(
+    pool: &PgPool,
+    model_version: &str,
+    before: NaiveDate,
+) -> Result<Option<StoredRun>> {
+    sqlx::query_as::<_, StoredRun>(&format!(
+        "SELECT {RUN_COLUMNS} FROM kitti_lab.run
+          WHERE scope = 'all' AND model_version = $1 AND run_date < $2
+          ORDER BY run_date DESC, created_at DESC
+          LIMIT 1"
+    ))
+    .bind(model_version)
+    .bind(before)
+    .fetch_optional(pool)
+    .await
+    .context("korábbi kitti_lab futás lekérése")
+}
+
+/// Ugyanannak a modellverziónak az adott napi `all` futása (a riasztáshoz).
+pub async fn latest_all_run_on_date(
+    pool: &PgPool,
+    model_version: &str,
+    run_date: NaiveDate,
+) -> Result<Option<StoredRun>> {
+    sqlx::query_as::<_, StoredRun>(&format!(
+        "SELECT {RUN_COLUMNS} FROM kitti_lab.run
+          WHERE scope = 'all' AND model_version = $1 AND run_date = $2
+          ORDER BY created_at DESC
+          LIMIT 1"
+    ))
+    .bind(model_version)
+    .bind(run_date)
+    .fetch_optional(pool)
+    .await
+    .context("napi kitti_lab futás lekérése")
+}
+
 /// Egy futás kar-eredményei a riport sorrendjében (a `run_id` sorrendje nem
 /// számít, ezért az `arm` neve szerint rendezünk).
 pub async fn run_arms(pool: &PgPool, run_id: Uuid) -> Result<Vec<StoredArm>> {

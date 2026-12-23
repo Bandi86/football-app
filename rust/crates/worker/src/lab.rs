@@ -223,6 +223,102 @@ pub async fn maybe_run(pool: &PgPool, now: DateTime<Utc>) -> Result<LabOutcome> 
     }
 }
 
+/// Az utolsó két mérési pont egy piacra (`analytics.measurement`).
+#[derive(Debug, sqlx::FromRow)]
+struct MeasurementPoint {
+    market: String,
+    sample_size: i32,
+    brier: f64,
+}
+
+const LATEST_TWO_MEASUREMENTS_SQL: &str = "SELECT market, sample_size, brier FROM (
+         SELECT market, sample_size, brier,
+                row_number() OVER (PARTITION BY market ORDER BY created_at DESC) AS rn
+           FROM analytics.measurement
+          WHERE model_version = $1
+     ) t WHERE rn <= 2 ORDER BY market, rn";
+
+/// Napi összehasonlító riasztás: minden verzióra a korábbi `all` futás
+/// karjaihoz képest romlott ROI, és a legfrissebb verzió mérésében a korábbi
+/// méréshez képest romlott piaci Brier. Csak naplóz (`warn`), nem ír.
+async fn emit_alerts(pool: &PgPool, versions: &[String], run_date: NaiveDate) -> Result<()> {
+    use football_kittybot::lab::{ArmRoiPoint, BrierPoint, brier_regressions, roi_regressions};
+
+    for version in versions {
+        let Some(prev) =
+            football_kittybot::lab_store::previous_all_run(pool, version, run_date).await?
+        else {
+            continue;
+        };
+        let Some(curr) =
+            football_kittybot::lab_store::latest_all_run_on_date(pool, version, run_date).await?
+        else {
+            continue;
+        };
+        let prev_arms = football_kittybot::lab_store::run_arms(pool, prev.id).await?;
+        let curr_arms = football_kittybot::lab_store::run_arms(pool, curr.id).await?;
+        let points = |arms: &[football_kittybot::lab_store::StoredArm]| -> Vec<ArmRoiPoint> {
+            arms.iter()
+                .filter(|a| a.bets > 0)
+                .map(|a| ArmRoiPoint {
+                    arm: a.arm.clone(),
+                    bets: a.bets as usize,
+                    roi: a.roi,
+                })
+                .collect()
+        };
+        for alert in roi_regressions(&points(&prev_arms), &points(&curr_arms)) {
+            tracing::warn!(
+                model_version = %version,
+                arm = %alert.arm,
+                previous_roi = alert.previous_roi,
+                current_roi = alert.current_roi,
+                drop = alert.drop,
+                "Kitti Labor riasztás: kar ROI romlott"
+            );
+        }
+    }
+
+    // Piaci Brier: a legfrissebb verzió utolsó két mérése.
+    if let Some(version) = versions.last() {
+        let rows: Vec<MeasurementPoint> = sqlx::query_as(LATEST_TWO_MEASUREMENTS_SQL)
+            .bind(version)
+            .fetch_all(pool)
+            .await
+            .context("legutóbbi két mérés lekérése")?;
+        let mut previous = Vec::new();
+        let mut current = Vec::new();
+        for row in rows {
+            let point = BrierPoint {
+                market: row.market,
+                sample_size: row.sample_size.max(0) as usize,
+                brier: row.brier,
+            };
+            // A lekérdezés piaconként az rn=1 (mai), majd rn=2 (korábbi) sort
+            // adja; a piac első előfordulása a mostani, a második a korábbi.
+            if current
+                .iter()
+                .any(|p: &BrierPoint| p.market == point.market)
+            {
+                previous.push(point);
+            } else {
+                current.push(point);
+            }
+        }
+        for alert in brier_regressions(&previous, &current) {
+            tracing::warn!(
+                model_version = %version,
+                market = %alert.market,
+                previous_brier = alert.previous_brier,
+                current_brier = alert.current_brier,
+                increase = alert.increase,
+                "Kitti Labor riasztás: piac Brier romlott"
+            );
+        }
+    }
+    Ok(())
+}
+
 async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<LabOutcome> {
     let today = now.with_timezone(&Budapest).date_naive();
     let already_ran: bool = sqlx::query_scalar(RUN_EXISTS_SQL)
@@ -298,6 +394,12 @@ async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<L
                 elapsed_ms,
                 "napi Kitti Labor kész"
             );
+            // Napi összehasonlító riasztás: a tegnapi `all` futás és a mai
+            // mérés között romlott karok és piacok. A hiba nem állítja meg a
+            // futást (a tárolás már megtörtént).
+            if let Err(err) = emit_alerts(pool, &versions, run_date).await {
+                tracing::warn!(error = %err, "Kitti Labor riasztás hiba, a futás folytatódik");
+            }
             Ok(LabOutcome::Ran {
                 arms,
                 samples,
