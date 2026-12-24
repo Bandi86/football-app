@@ -166,6 +166,24 @@ folytatva.
   ezért nem használható erőbecslésre; a `fact.club_elo` egyetlen nap
   pillanatkép (2026-11-17), ezért nem használható történeti jellemzőként.
 
+## Utólagos kiegészítés 6 (délutáni szelet: gólmodell erősítése több adattal)
+
+- [x] **Gólmodell IPF: hosszabb ablak és felezési idő** — as-of mérés
+  11-20–12-23 (tanító 6085, validáló 3551 meccs), 9 konfig, teljes pipeline
+  (rho, hőmérséklet, keverés w=0.3). A validáló MEAN Brier (8 piac átlaga):
+  365 nap/180 nap/K=8 (jelenlegi) 0.21751 → 730/365 0.21680 → 1095/365
+  0.21662 → **1460/365 0.21652** (minden piac javul: 1x2 0.2024 → 0.2020,
+  ou 0.2407 → 0.2396, dc 0.2043 → 0.2036, hcs 0.2046 → 0.2029, btts 0.2458
+  → 0.2455). A tanítón is: 0.21668 → 0.21620. A K=8 marad (K=12/16 ront),
+  a felezési idő 365 (a 270/540/730 különbsége zaj).
+  Új konstansok: `GOALS_HISTORY_DAYS = 1460`, `GOALS_IPF_HALF_LIFE_DAYS = 365`;
+  a darabszám-modell `HISTORY_DAYS = 365`, `V1_HALF_LIFE_DAYS = 180` marad.
+  A `forebet_compare` as-of backtest is a gólmodell ablakát használja.
+  Új verzió: `dixon-coles-eb-v2-temp-opp-rho-blend-w30-h1460-cntcal`.
+- [ ] **Következő verzió ellenőrzése** — a `-w30-h1460` napi futása és a
+  következő napi mérés; a 12-24-i lezárt meccsek mérése még a `-w30`
+  verzióra megy (a mérés 08:30-kor már lefutott).
+
 ## Következő döntési pont
 
 - A `-cntcal` verzió első napi futása (a daemon újraindítás után a 20 órás

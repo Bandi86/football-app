@@ -371,8 +371,8 @@ async fn load_asof(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Load
     use football_storage::repositories::analytics::{self, CountStat};
 
     use crate::forecast::{
-        BLEND_MARKETS, CARD_LINES, CORNER_LINES, CountModel, GoalsModel, blend_quotes,
-        load_closed_market_probs,
+        BLEND_MARKETS, CARD_LINES, CORNER_LINES, CountModel, GOALS_HISTORY_DAYS, GoalsModel,
+        blend_quotes, load_closed_market_probs,
     };
 
     let market_probs = load_closed_market_probs(pool, from, to).await?;
@@ -419,7 +419,7 @@ async fn load_asof(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Load
             day += Duration::days(1);
             continue;
         }
-        let history = analytics::scored_matches_before(pool, cutoff, 365).await?;
+        let history = analytics::scored_matches_before(pool, cutoff, GOALS_HISTORY_DAYS).await?;
         let scored: Vec<fit::ScoredMatch> = history
             .iter()
             .map(|m| fit::ScoredMatch {

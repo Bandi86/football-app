@@ -36,7 +36,7 @@ use crate::measurement::FailureThrottle;
 /// (`-blend`, modell súly 0.3: `-w30`), a darabszám-piacok
 /// hőmérséklet-kalibrálva (`-cntcal`). A `-w30` javítja az `ou`-hibát is:
 /// az `ou`-nál csak a 2.5-es vonal keveredik a piaccal.
-pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho-blend-w30-cntcal";
+pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho-blend-w30-h1460-cntcal";
 /// A modell súlya a modell–piac log-lineáris keverésben (a piacé a maradék).
 /// 2026-12-24: 0.5 → 0.3 (a piac fair valószínűsége önmagában erősebb; a
 /// tanító/validáló minta szerint a kisebb modell-súly jobb Brier-t ad).
@@ -56,8 +56,14 @@ pub const BLEND_MARKETS: &[&str] = &[
 pub const DEFAULT_AT: &str = "08:15";
 /// Alapértelmezett előretekintő ablak órában.
 pub const DEFAULT_WINDOW_HOURS: i64 = 72;
-/// A becslési történet ablaka napban (mint a gólmodellnél).
+/// A darabszám-modell becslési történetének ablaka napban.
 pub const HISTORY_DAYS: i64 = 365;
+/// A gólmodell IPF erőbecslésének ablaka napban (2026-12-24: a 1460 nap
+/// minden piacon javít az 365/730 naphoz képest; több szezon adata).
+pub const GOALS_HISTORY_DAYS: i64 = 1460;
+/// A gólmodell IPF felezési ideje napban (2026-12-24 mérés: 365 a 180-nál
+/// jobb a tanítón és a validálón).
+pub const GOALS_IPF_HALF_LIFE_DAYS: f64 = 365.0;
 /// Ennyi órán belüli korábbi futás után a napi őr kihagyja az előrejelzést.
 pub const GUARD_HOURS: i64 = 20;
 /// Az ellenfél-korrigált darabszám-modell zsugorítási súlya.
@@ -375,7 +381,7 @@ impl GoalsModel {
         };
         let opp_model = if opp {
             Some(
-                fit::OpponentAdjustedModel::new(cutoff, &scored, fit::V1_HALF_LIFE_DAYS, 8.0)
+                fit::OpponentAdjustedModel::new(cutoff, &scored, GOALS_IPF_HALF_LIFE_DAYS, 8.0)
                     .context("ellensúlyozott modell felépítése")?,
             )
         } else {
@@ -622,7 +628,7 @@ pub async fn run_daily(
     window_hours: i64,
     apply: bool,
 ) -> Result<ForecastSummary> {
-    let history = analytics::scored_matches_before(pool, cutoff, HISTORY_DAYS).await?;
+    let history = analytics::scored_matches_before(pool, cutoff, GOALS_HISTORY_DAYS).await?;
     let scored: Vec<fit::ScoredMatch> = history
         .iter()
         .map(|m| fit::ScoredMatch {

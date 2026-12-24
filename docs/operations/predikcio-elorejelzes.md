@@ -6,11 +6,14 @@ becslés a cutoff (a futtatás ideje) ELŐTT lezárt meccsekből készül.
 
 ## Piacok és modell
 
-Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend-w30-cntcal` (2026-12-24 óta; a `-w30` a délutáni súly-hangolás és az `ou`-vonál javítás).
+Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend-w30-h1460-cntcal` (2026-12-24 óta; a `-w30` a keverési súly és az `ou`-vonál javítás, a `-h1460` a gólmodell 1460 napos ablaka).
 
 - **Gólpiacok** (a meglévő motor): 1x2, btts, ou 0.5–4.5, dc, dnb, odd_even,
   home/away clean sheet, pontos eredmény (top 10 + other). Dixon–Coles +
   ellenfél-korrigált (IPF) erőbecslés + illesztett rho + hőmérséklet-kalibrálás.
+  A gólmodell IPF erőbecslése 1460 napos (4 év) ablakból, 365 napos
+  felezési idővel, K = 8 (2026-12-24: a 1460 nap minden piacon javít a
+  365/730 naphoz képest; a felezési idő 365 a 180-nál jobb).
 - **Piaci keverés** (`-blend`): a 1x2, ou 2.5, btts, dc, dnb, clean sheet és
   odd_even gólpiacokat a kickoff előtti utolsó `match_odds` megfigyelés
   de-vigelt valószínűségeivel keveri, log-lineárisan, `BLEND_WEIGHT = 0.3`
