@@ -355,6 +355,8 @@ pub async fn market_odds_samples(
 }
 
 /// Egy predikcióhoz használt, már lezárt meccs (as-of: kickoff < cutoff).
+/// Az `home_xg`/`away_xg` a `fact.match_team_stats` `expected_goals` sorából
+/// jön (meccsenként a legfrissebb rögzítés); hiányzó adat `None`, nem nulla.
 #[derive(Debug, Clone, FromRow)]
 pub struct ScoredMatchRow {
     pub kickoff_at: DateTime<Utc>,
@@ -362,6 +364,8 @@ pub struct ScoredMatchRow {
     pub away: Uuid,
     pub home_goals: f64,
     pub away_goals: f64,
+    pub home_xg: Option<f64>,
+    pub away_xg: Option<f64>,
 }
 
 pub async fn scored_matches_before(
@@ -371,9 +375,22 @@ pub async fn scored_matches_before(
 ) -> Result<Vec<ScoredMatchRow>> {
     sqlx::query_as::<_, ScoredMatchRow>(
         "SELECT m.kickoff_at, m.home_team_id AS home, m.away_team_id AS away,
-                r.home_ft::float8 AS home_goals, r.away_ft::float8 AS away_goals
+                r.home_ft::float8 AS home_goals, r.away_ft::float8 AS away_goals,
+                hx.value::float8 AS home_xg, ax.value::float8 AS away_xg
            FROM core.match m
            JOIN core.match_result r ON r.match_id = m.id
+           LEFT JOIN LATERAL (
+               SELECT st.value FROM fact.match_team_stats st
+                WHERE st.match_id = m.id AND st.side = 'home' AND st.period = 'all'
+                  AND st.stat_key = 'expected_goals'
+                ORDER BY st.captured_at DESC LIMIT 1
+           ) hx ON true
+           LEFT JOIN LATERAL (
+               SELECT st.value FROM fact.match_team_stats st
+                WHERE st.match_id = m.id AND st.side = 'away' AND st.period = 'all'
+                  AND st.stat_key = 'expected_goals'
+                ORDER BY st.captured_at DESC LIMIT 1
+           ) ax ON true
           WHERE m.status = 'finished'
             AND m.kickoff_at < $1
             AND m.kickoff_at >= $1 - ($2::int) * interval '1 day'

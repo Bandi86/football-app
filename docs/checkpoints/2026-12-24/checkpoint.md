@@ -184,6 +184,27 @@ folytatva.
   következő napi mérés; a 12-24-i lezárt meccsek mérése még a `-w30`
   verzióra megy (a mérés 08:30-kor már lefutott).
 
+## Utólagos kiegészítés 7 (délutáni szelet: xG-alapú csapat-erősség kísérlet)
+
+- [x] **Kód** — `ScoredMatch` új opcionális mezői (`home_xg`, `away_xg`); a
+  `scored_matches_before` SQL a `fact.match_team_stats` `expected_goals`
+  sorát is hozza (oldalanként a legfrissebb rögzítés; hiányzó = `None`). Az
+  IPF új konstruktora `OpponentAdjustedModel::new_xg`: a fedett meccsen az xG
+  a célérték, a nem fedetten a gól marad; a rho továbbra is a gólokból
+  számol. Kapcsoló: `forecast::USE_XG_STRENGTH` (alap: `false`).
+  Unit teszt (`xg_model_uses_xg_only_for_covered_matches`).
+- [x] **As-of mérés (11-20–12-23, teljes pipeline: rho, hőmérséklet, keverés
+  w=0.3, 1460 nap/365 nap)** — a fedett részhalmaz: 1 199 meccs a 9 776-ból
+  (12,3%; validáló 304, tanító 890). Validáló MEAN Brier (8 piac): gól-IPF
+  0.20825 → xG-IPF 0.20810 (javulás 0.00015, a 304 meccs zajszintje alatt);
+  tanító 0.21719 → 0.21716. Piaconként vegyes: 1x2 0.1976 → 0.1977 és dc
+  0.2002 → 0.2007 romlik, btts 0.2405 → 0.2402, ou 0.2351 → 0.2348, dnb
+  0.1997 → 0.1994, hcs 0.1877 → 0.1875, acs 0.1557 → 0.1551 javul. Az összes
+  meccsen a MEAN 0.21649 → 0.21636 (a fedett meccsek aránya kicsi).
+  **Döntés: nem javít érdemben → `USE_XG_STRENGTH = false`, a napi futás
+  változatlan (a `-w30-h1460` verzió marad).** Az ok: az xG-s meccsek aránya a
+  1460 napos ablakban 2,6%, és az xG a gólokkal erősen korrelál.
+
 ## Következő döntési pont
 
 - A `-cntcal` verzió első napi futása (a daemon újraindítás után a 20 órás

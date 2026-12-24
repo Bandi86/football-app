@@ -55,6 +55,8 @@ pub async fn run(
             away: m.away,
             home_goals: m.home_goals,
             away_goals: m.away_goals,
+            home_xg: m.home_xg,
+            away_xg: m.away_xg,
         })
         .collect();
     // S232: az illesztett rho külön modellverziót kap, hogy a régi fix
@@ -62,7 +64,7 @@ pub async fn run(
     if fit_rho {
         model_version.push_str("-rho");
     }
-    let model = GoalsModel::from_history(cutoff, scored, fit_rho, opp)?;
+    let model = GoalsModel::from_history(cutoff, scored, fit_rho, opp, false)?;
     let rho = model.rho();
     let upcoming = analytics::upcoming_matches(pool, date, cutoff).await?;
     if upcoming.is_empty() {

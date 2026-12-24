@@ -12,6 +12,8 @@ use std::collections::HashMap;
 use uuid::Uuid;
 
 /// Egy lezárt meccs a becsléshez. A `kickoff_at` a look-ahead őrhöz kell.
+/// Az `home_xg`/`away_xg` opcionális: ahol van (team_stats `expected_goals`),
+/// az xG-alapú IPF a gól helyett ezt használja; ahol nincs, a gól marad.
 #[derive(Debug, Clone)]
 pub struct ScoredMatch {
     pub kickoff_at: DateTime<Utc>,
@@ -19,6 +21,8 @@ pub struct ScoredMatch {
     pub away: Uuid,
     pub home_goals: f64,
     pub away_goals: f64,
+    pub home_xg: Option<f64>,
+    pub away_xg: Option<f64>,
 }
 
 /// Egy meccs egy tetszőleges darabszámú statisztikához (szöglet, sárga lap,
@@ -201,6 +205,8 @@ pub fn count_matches_to_scored(matches: &[CountMatch]) -> Vec<ScoredMatch> {
             away: m.away,
             home_goals: m.home_count,
             away_goals: m.away_count,
+            home_xg: None,
+            away_xg: None,
         })
         .collect()
 }
@@ -227,6 +233,18 @@ pub struct OpponentAdjustedModel {
     def_away: HashMap<Uuid, f64>,
 }
 
+/// A becslés célértéke: xG-módban a kitöltött, érvényes xG, különben a gól.
+fn target(goals: f64, xg: Option<f64>, use_xg: bool) -> f64 {
+    if use_xg
+        && let Some(x) = xg
+        && x.is_finite()
+        && x >= 0.0
+    {
+        return x;
+    }
+    goals
+}
+
 impl OpponentAdjustedModel {
     pub fn new(
         cutoff: DateTime<Utc>,
@@ -234,20 +252,44 @@ impl OpponentAdjustedModel {
         half_life_days: f64,
         k: f64,
     ) -> Option<Self> {
+        Self::build(cutoff, matches, half_life_days, k, false)
+    }
+
+    /// xG-alapú változat: a fedett meccsen (`home_xg`/`away_xg` kitöltve) az
+    /// xG a célérték, a nem fedett meccsen a gól marad.
+    pub fn new_xg(
+        cutoff: DateTime<Utc>,
+        matches: &[ScoredMatch],
+        half_life_days: f64,
+        k: f64,
+    ) -> Option<Self> {
+        Self::build(cutoff, matches, half_life_days, k, true)
+    }
+
+    fn build(
+        cutoff: DateTime<Utc>,
+        matches: &[ScoredMatch],
+        half_life_days: f64,
+        k: f64,
+        use_xg: bool,
+    ) -> Option<Self> {
         if k < 0.0 || !k.is_finite() || !half_life_days.is_finite() {
             return None;
         }
+        let home_target = |m: &ScoredMatch| target(m.home_goals, m.home_xg, use_xg);
+        let away_target = |m: &ScoredMatch| target(m.away_goals, m.away_xg, use_xg);
         let mut w_sum = 0.0;
         let mut g_home = 0.0;
         let mut g_away = 0.0;
         for m in matches {
             let w = weight(m.kickoff_at, cutoff, half_life_days);
-            if w <= 0.0 || !m.home_goals.is_finite() || !m.away_goals.is_finite() {
+            let (hg, ag) = (home_target(m), away_target(m));
+            if w <= 0.0 || !hg.is_finite() || !ag.is_finite() {
                 continue;
             }
             w_sum += w;
-            g_home += w * m.home_goals;
-            g_away += w * m.away_goals;
+            g_home += w * hg;
+            g_away += w * ag;
         }
         if w_sum <= 0.0 {
             return None;
@@ -270,7 +312,7 @@ impl OpponentAdjustedModel {
                 if w <= 0.0 {
                     continue;
                 }
-                *num.entry(m.home).or_insert(0.0) += w * m.home_goals;
+                *num.entry(m.home).or_insert(0.0) += w * home_target(m);
                 *den.entry(m.home).or_insert(0.0) +=
                     w * base_home * model.def_away.get(&m.away).copied().unwrap_or(1.0);
             }
@@ -286,7 +328,7 @@ impl OpponentAdjustedModel {
                 if w <= 0.0 {
                     continue;
                 }
-                *num.entry(m.away).or_insert(0.0) += w * m.home_goals;
+                *num.entry(m.away).or_insert(0.0) += w * home_target(m);
                 *den.entry(m.away).or_insert(0.0) +=
                     w * base_home * model.atk_home.get(&m.home).copied().unwrap_or(1.0);
             }
@@ -302,7 +344,7 @@ impl OpponentAdjustedModel {
                 if w <= 0.0 {
                     continue;
                 }
-                *num.entry(m.away).or_insert(0.0) += w * m.away_goals;
+                *num.entry(m.away).or_insert(0.0) += w * away_target(m);
                 *den.entry(m.away).or_insert(0.0) +=
                     w * base_away * model.def_home.get(&m.home).copied().unwrap_or(1.0);
             }
@@ -318,7 +360,7 @@ impl OpponentAdjustedModel {
                 if w <= 0.0 {
                     continue;
                 }
-                *num.entry(m.home).or_insert(0.0) += w * m.away_goals;
+                *num.entry(m.home).or_insert(0.0) += w * away_target(m);
                 *den.entry(m.home).or_insert(0.0) +=
                     w * base_away * model.atk_away.get(&m.away).copied().unwrap_or(1.0);
             }
@@ -432,6 +474,8 @@ mod tests {
             away,
             home_goals: hg,
             away_goals: ag,
+            home_xg: None,
+            away_xg: None,
         }
     }
 
@@ -543,6 +587,8 @@ mod tests {
                 away: third,
                 home_goals: f64::NAN,
                 away_goals: 0.0,
+                home_xg: None,
+                away_xg: None,
             },
             match_at(2, home, third, 1.0, 1.0),
             match_at(2, away, third, 1.0, 1.0),
@@ -663,5 +709,55 @@ mod tests {
             fit_lambdas_opponent_adjusted(home, away, at(10), &[], V1_HALF_LIFE_DAYS, 8.0)
                 .is_none()
         );
+    }
+
+    #[test]
+    fn xg_model_uses_xg_only_for_covered_matches() {
+        let home = Uuid::now_v7();
+        let away = Uuid::now_v7();
+        let other = Uuid::now_v7();
+        // Fedetlen meccsek (nincs xG): a két modell ugyanazt adja.
+        let plain = vec![
+            match_at(1, home, other, 2.0, 1.0),
+            match_at(2, away, other, 1.0, 1.0),
+            match_at(3, home, away, 1.0, 0.0),
+        ];
+        let goals_model = OpponentAdjustedModel::new(at(10), &plain, 180.0, 8.0).unwrap();
+        let xg_model = OpponentAdjustedModel::new_xg(at(10), &plain, 180.0, 8.0).unwrap();
+        let a = goals_model.lambdas(home, away).unwrap();
+        let b = xg_model.lambdas(home, away).unwrap();
+        assert_eq!(a.lambda_home, b.lambda_home);
+        assert_eq!(a.lambda_away, b.lambda_away);
+
+        // Fedett meccsek: minden gól 1-1, de a hazai xG 3.0, az idegen 0.2 ->
+        // az xG-modell több hazai és kevesebb idegen gólt vár.
+        let mut covered = Vec::new();
+        for day in 1..=8 {
+            covered.push(ScoredMatch {
+                kickoff_at: at(day),
+                home,
+                away,
+                home_goals: 1.0,
+                away_goals: 1.0,
+                home_xg: Some(3.0),
+                away_xg: Some(0.2),
+            });
+            covered.push(ScoredMatch {
+                kickoff_at: at(day),
+                home: other,
+                away,
+                home_goals: 1.0,
+                away_goals: 1.0,
+                home_xg: Some(1.0),
+                away_xg: Some(1.0),
+            });
+        }
+        let goals_model = OpponentAdjustedModel::new(at(10), &covered, 180.0, 8.0).unwrap();
+        let xg_model = OpponentAdjustedModel::new_xg(at(10), &covered, 180.0, 8.0).unwrap();
+        let c = goals_model.lambdas(home, away).unwrap();
+        let d = xg_model.lambdas(home, away).unwrap();
+        assert!(c.lambda_home > 0.0 && c.lambda_away > 0.0);
+        assert!(d.lambda_home > c.lambda_home, "xg={d:?} goals={c:?}");
+        assert!(d.lambda_away < c.lambda_away, "xg={d:?} goals={c:?}");
     }
 }

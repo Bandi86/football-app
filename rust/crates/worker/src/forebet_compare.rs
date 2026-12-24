@@ -372,7 +372,7 @@ async fn load_asof(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Load
 
     use crate::forecast::{
         BLEND_MARKETS, CARD_LINES, CORNER_LINES, CountModel, GOALS_HISTORY_DAYS, GoalsModel,
-        blend_quotes, load_closed_market_probs,
+        USE_XG_STRENGTH, blend_quotes, load_closed_market_probs,
     };
 
     let market_probs = load_closed_market_probs(pool, from, to).await?;
@@ -428,9 +428,11 @@ async fn load_asof(pool: &PgPool, from: NaiveDate, to: NaiveDate) -> Result<Load
                 away: m.away,
                 home_goals: m.home_goals,
                 away_goals: m.away_goals,
+                home_xg: m.home_xg,
+                away_xg: m.away_xg,
             })
             .collect();
-        let goals_model = GoalsModel::from_history(cutoff, scored, true, true)?;
+        let goals_model = GoalsModel::from_history(cutoff, scored, true, true, USE_XG_STRENGTH)?;
         let count_model = |stat: CountStat, market: &'static str, lines: &'static [f64]| async move {
             let rows = analytics::count_matches_before(pool, cutoff, 365, stat).await?;
             let counts: Vec<fit::CountMatch> = rows

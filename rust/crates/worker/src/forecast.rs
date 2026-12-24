@@ -64,6 +64,10 @@ pub const GOALS_HISTORY_DAYS: i64 = 1460;
 /// A gólmodell IPF felezési ideje napban (2026-12-24 mérés: 365 a 180-nál
 /// jobb a tanítón és a validálón).
 pub const GOALS_IPF_HALF_LIFE_DAYS: f64 = 365.0;
+/// xG-alapú csapat-erősség a fedett meccseken (`fact.match_team_stats`
+/// `expected_goals`); a nem fedett meccseken a gól-alapú IPF marad. Egyelőre
+/// kikapcsolva, amíg az as-of mérés (11-20–12-23, fedett részhalmaz) dönt.
+pub const USE_XG_STRENGTH: bool = false;
 /// Ennyi órán belüli korábbi futás után a napi őr kihagyja az előrejelzést.
 pub const GUARD_HOURS: i64 = 20;
 /// Az ellenfél-korrigált darabszám-modell zsugorítási súlya.
@@ -352,13 +356,14 @@ pub struct GoalsModel {
 }
 
 impl GoalsModel {
-    /// Modell a `cutoff` előtti lezárt meccsekből. `fit_rho` / `opp` a CLI
-    /// kapcsolói; a napi futás mindkettőt használja.
+    /// Modell a `cutoff` előtti lezárt meccsekből. `fit_rho` / `opp` /
+    /// `use_xg` a CLI és a mérés kapcsolói; a napi futás mindegyiket használja.
     pub fn from_history(
         cutoff: DateTime<Utc>,
         scored: Vec<fit::ScoredMatch>,
         fit_rho: bool,
         opp: bool,
+        use_xg: bool,
     ) -> Result<Self> {
         let rho = if fit_rho {
             let (hg, ag) = scored
@@ -380,10 +385,12 @@ impl GoalsModel {
             fit::V1_RHO_FALLBACK
         };
         let opp_model = if opp {
-            Some(
+            let model = if use_xg {
+                fit::OpponentAdjustedModel::new_xg(cutoff, &scored, GOALS_IPF_HALF_LIFE_DAYS, 8.0)
+            } else {
                 fit::OpponentAdjustedModel::new(cutoff, &scored, GOALS_IPF_HALF_LIFE_DAYS, 8.0)
-                    .context("ellensúlyozott modell felépítése")?,
-            )
+            };
+            Some(model.context("ellensúlyozott modell felépítése")?)
         } else {
             None
         };
@@ -637,9 +644,11 @@ pub async fn run_daily(
             away: m.away,
             home_goals: m.home_goals,
             away_goals: m.away_goals,
+            home_xg: m.home_xg,
+            away_xg: m.away_xg,
         })
         .collect();
-    let goals_model = GoalsModel::from_history(cutoff, scored, true, true)?;
+    let goals_model = GoalsModel::from_history(cutoff, scored, true, true, USE_XG_STRENGTH)?;
 
     let cards_history =
         analytics::count_matches_before(pool, cutoff, HISTORY_DAYS, CountStat::Cards).await?;

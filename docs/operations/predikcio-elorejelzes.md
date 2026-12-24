@@ -13,7 +13,11 @@ Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend-w30-h1460-cntcal` (2026
   ellenfél-korrigált (IPF) erőbecslés + illesztett rho + hőmérséklet-kalibrálás.
   A gólmodell IPF erőbecslése 1460 napos (4 év) ablakból, 365 napos
   felezési idővel, K = 8 (2026-12-24: a 1460 nap minden piacon javít a
-  365/730 naphoz képest; a felezési idő 365 a 180-nál jobb).
+  365/730 naphoz képest; a felezési idő 365 a 180-nál jobb). Az xG-alapú
+  erősség kapcsoló (`USE_XG_STRENGTH`, alap `false`): a fedett meccseken a
+  `fact.match_team_stats` `expected_goals`-t használná a gól helyett, de az
+  as-of mérés (11-20–12-23, fedett részhalmaz 304 validáló meccs) nem mutatott
+  érdemi javulást (MEAN 0.20825 → 0.20810, a zaj alatt), ezért ki van kapcsolva.
 - **Piaci keverés** (`-blend`): a 1x2, ou 2.5, btts, dc, dnb, clean sheet és
   odd_even gólpiacokat a kickoff előtti utolsó `match_odds` megfigyelés
   de-vigelt valószínűségeivel keveri, log-lineárisan, `BLEND_WEIGHT = 0.3`
