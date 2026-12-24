@@ -277,3 +277,28 @@ folytatva.
   `best-prob-per-match`: 350, 80,9%, −0,4%; `1x2-favorites<2.0`: 232,
   62,5%, −5,2%; `ou-favorites<2.0`: 413, 57,1%, −8,1%; `odds-2.0-3.5`:
   1156, 32,3%, −18,4%.
+
+## Utólagos kiegészítés 6c (piac-szűkítés: csak 1x2, ou, btts)
+
+- [x] **Stratégia szerkesztése** — a felhasználó döntése szerint a „5 Best of”
+  csak a `1x2`, `ou`, `btts` piacokat használja; a `dc`, `dnb` és clean sheet
+  piacok kimaradnak. Új `best_of::MARKETS` konstans, a `run_backtest` már nem
+  vesz piaclistát (a stratégia piacai rögzítettek); új integrációs teszt
+  (`best_of_only_uses_1x2_ou_btts`), `quality='ok'` szűrő marad.
+- [x] **Újraszámolt backtestek** (dev, `run_date=2026-12-24`, tárolva):
+  - v2 (`dixon-coles-eb-v2-temp-opp-rho`, 12-18–12-23): 6 szelvény,
+    0 nyert / 6 vesztett, tippek 30 (16 nyert / 14 vesztett / 0 void),
+    tipp találat 53,3%, szelvény siker 0,0%, ROI −100,0%, átl. odds 13,08.
+  - v1 (`dixon-coles-eb-v1`, 11-23–12-22): 17 szelvény, 2 nyert / 15
+    vesztett, tippek 85 (51/32/2), találat 61,4%, szelvény siker 11,8%,
+    ROI +40,2%, átl. odds 13,16 (változatlan, mert a v1-nél csak ez a 3 piac volt).
+  - temp verziók: `v1-temp-rho` 4 nap 0/4, `v1-temp-opp-rho` 1 nap 0/1.
+- [x] **Mai (2026-12-24) Best of az új szűréssel** (w30-cntcal, 132 jelölt,
+  21 sávos meccs): Göztepe–Çorum `ou/over` 1,52; Fajr Sepasi–Shams Azar
+  Qazvin `ou/under` 1,50; Keciorengucu–Kocaelispor `ou/over` 1,51; Maccabi
+  Ironi Kiryat Malakhi–Ironi Tiberias `ou/over` 1,64; Paykan–Sepahan
+  `ou/under` 1,70. Kombinált odds 9,60, kombinált valószínűség 4,40%;
+  mind nyitott, kickoff 12:30–18:00 helyi; eltárolva.
+- [x] **Daemon újraépítés + telepítés** — `cargo build -p footballd
+  --features obscura` + `install-footballd-agent.sh` 10:40-kor; napló:
+  `footballd elindult port=49372`, `worker elindult`.

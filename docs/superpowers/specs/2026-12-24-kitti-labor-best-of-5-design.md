@@ -5,17 +5,20 @@ Státusz: jóváhagyott (a felhasználó 2026-12-24-én az „A tervet” válas
 ## Cél
 
 A Kitti Labor mérjen egy plusz, napi stratégiát: minden nap az összes meccs és a
-hét árazott piac jelöltjei közül válassza ki a **valószínűség szerint legjobb 5**
-tippet, de csak az **1,50–2,00 közötti odds-sávban**. A riport mutassa naponta és
-összesítve, hogy az 5 tipp és a belőlük álló kombinált szelvény mennyire sikeres.
+**három használt piac** (`1x2`, `btts`, `ou`) jelöltjei közül válassza ki a
+**valószínűség szerint legjobb 5** tippet, de csak az **1,50–2,00 közötti
+odds-sávban**. A riport mutassa naponta és összesítve, hogy az 5 tipp és a
+belőlük álló kombinált szelvény mennyire sikeres. A `dc`, `dnb` és clean sheet
+piacok 2026-12-24-i felhasználói döntéssel kimaradnak.
 
 ## Szabályok
 
 - **Napi csoport:** a meccsek kickoff-dátuma UTC szerint (ugyanaz a nap-definíció,
   mint az `analytics` mérésnél és a labor ablakánál).
-- **Jelölt:** meccs × piac × kimenetel a 7 árazott piacon, `quality='ok'`,
-  `as_of <= kickoff`, kickoff előtti utolsó piaci ár (a labor megszokott
-  szerződése).
+- **Jelölt:** meccs × piac × kimenetel a 3 használt piacon (`1x2`, `ou`,
+  `btts`; a `dc`, `dnb`, clean sheet piacok 2026-12-24-i döntéssel
+  kimaradnak), `quality='ok'`, `as_of <= kickoff`, kickoff előtti utolsó piaci
+  ár (a labor megszokott szerződése).
 - **Odds-sáv:** `1.50 <= odds <= 2.00` (mindkét határ beleértve).
 - **Rangsor:** kalibrált modell-valószínűség (`calibrated_probability`) szerint
   csökkenő; egyenlőségnél determinisztikus kulcs dönt.

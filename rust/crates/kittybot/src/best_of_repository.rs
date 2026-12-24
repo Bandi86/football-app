@@ -187,14 +187,15 @@ async fn fetch_candidates(
     Ok(out)
 }
 
-/// Backtest a megadott modellverzióra és ablakra (csak olvasás).
+/// Backtest a megadott modellverzióra és ablakra (csak olvasás). A stratégia
+/// piacai rögzítettek: `best_of::MARKETS` (1x2, ou, btts).
 pub async fn run_backtest(
     pool: &PgPool,
     from: NaiveDate,
     to: NaiveDate,
     model_version: &str,
-    markets: &[&str],
 ) -> Result<BestOfReport> {
+    let markets = &best_of::MARKETS;
     let candidates = fetch_candidates(pool, model_version, from, to, markets).await?;
     let days = best_of::build_days(&candidates);
     let summary = best_of::summarize(&days);

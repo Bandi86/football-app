@@ -1742,11 +1742,9 @@ async fn main() -> Result<()> {
                         .await?
                         .context("nincs predikció az adatbázisban (analytics.prediction üres)")?,
                 };
-                let markets = football_kittybot::lab::DEFAULT_LAB_MARKETS;
-                let report = football_kittybot::best_of_repository::run_backtest(
-                    &pool, from, to, &version, &markets,
-                )
-                .await?;
+                let report =
+                    football_kittybot::best_of_repository::run_backtest(&pool, from, to, &version)
+                        .await?;
                 let label = |status: &str| match status {
                     "won" => "nyert",
                     "lost" => "vesztett",

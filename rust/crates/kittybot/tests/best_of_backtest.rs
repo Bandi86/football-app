@@ -282,7 +282,7 @@ async fn best_of_backtest_and_store_daily_tickets() {
 
     let from = NaiveDate::from_ymd_opt(2026, 12, 20).unwrap();
     let to = NaiveDate::from_ymd_opt(2026, 12, 22).unwrap();
-    let report = best_of_repository::run_backtest(&pool, from, to, "best-of-test", &["1x2"])
+    let report = best_of_repository::run_backtest(&pool, from, to, "best-of-test")
         .await
         .expect("best of backtest");
 
@@ -394,7 +394,7 @@ async fn degraded_predictions_are_not_candidates() {
         .expect("degraded");
 
     let day = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
-    let report = best_of_repository::run_backtest(&pool, day, day, "best-of-test", &["1x2"])
+    let report = best_of_repository::run_backtest(&pool, day, day, "best-of-test")
         .await
         .expect("backtest");
     let day_report = &report.days[0];
@@ -406,6 +406,92 @@ async fn degraded_predictions_are_not_candidates() {
     let ticket = day_report.ticket.as_ref().expect("ticket");
     assert!(ticket.legs.iter().all(|leg| leg.match_id != ids[5]));
     assert_eq!(report.summary.tickets, 1);
+
+    drop(guard);
+}
+
+#[tokio::test]
+async fn best_of_only_uses_1x2_ou_btts() {
+    let pool = test_pool().await;
+    let guard = Cleanup {
+        url: test_database_url(),
+    };
+    let fx = seed_fixture(&pool).await;
+    for i in 0..5 {
+        let kickoff = utc("2026-12-23T12:00:00Z") + Duration::minutes(i * 30);
+        let id = seed_match(&pool, &fx, kickoff, "finished", Some((2, 1))).await;
+        seed_prediction_and_odds(&pool, &fx, id, kickoff, 0.60).await;
+    }
+    // Egy magas valószínűségű dc jelölt: a stratégiában nem szerepelhet.
+    let kickoff = utc("2026-12-23T15:00:00Z");
+    let dc_match = seed_match(&pool, &fx, kickoff, "finished", Some((2, 1))).await;
+    sqlx::query(
+        "INSERT INTO analytics.prediction
+         (id, match_id, model_version, market, outcome, line, probability,
+          fair_odds, edge, quality, inputs_hash, as_of)
+         VALUES ($1,$2,'best-of-test','dc','home_draw',0,0.99,2.0,0,'ok','h',$3)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(dc_match)
+    .bind(kickoff - Duration::hours(1))
+    .execute(&pool)
+    .await
+    .expect("dc predikció");
+    let natural_key = format!("fm:dc-{dc_match}");
+    let payload = serde_json::json!({
+        "quotes": [
+            {"market":"dc","outcome":"home_draw","line":0,"price":1.60,"bookmaker":"Tippmix","phase":"opening"},
+            {"market":"dc","outcome":"home_away","line":0,"price":1.90,"bookmaker":"Tippmix","phase":"opening"},
+            {"market":"dc","outcome":"draw_away","line":0,"price":1.80,"bookmaker":"Tippmix","phase":"opening"},
+        ],
+        "market_count": 1,
+    });
+    sqlx::query(
+        "INSERT INTO stage.observation
+         (id, source_id, capture_id, entity_kind, aspect, natural_key,
+          source_record_key, observed_at, normalized_payload,
+          schema_version, quality_flags, content_hash)
+         VALUES ($1,$2,$3,'match','match_odds',$4,$4,$5,$6,'1.0','{}',$7)",
+    )
+    .bind(Uuid::now_v7())
+    .bind(fx.source_id)
+    .bind(fx.capture_id)
+    .bind(&natural_key)
+    .bind(kickoff - Duration::hours(2))
+    .bind(&payload)
+    .bind(format!("hash-dc-{dc_match}"))
+    .execute(&pool)
+    .await
+    .expect("dc megfigyelés");
+    sqlx::query(
+        "INSERT INTO identity.source_entity_ref
+         (id, source_id, entity_kind, source_entity_id, entity_id, method)
+         VALUES ($1,$2,'match',$3,$4,'fixture_seed')",
+    )
+    .bind(Uuid::now_v7())
+    .bind(fx.source_id)
+    .bind(&natural_key)
+    .bind(dc_match)
+    .execute(&pool)
+    .await
+    .expect("dc ref");
+
+    let day = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+    let report = best_of_repository::run_backtest(&pool, day, day, "best-of-test")
+        .await
+        .expect("backtest");
+    let day_report = &report.days[0];
+    assert_eq!(day_report.candidates, 15, "csak az öt meccs 1x2 jelöltjei");
+    assert_eq!(day_report.eligible_matches, 5);
+    let ticket = day_report.ticket.as_ref().expect("ticket");
+    assert!(
+        ticket
+            .legs
+            .iter()
+            .all(|leg| ["1x2", "ou", "btts"].contains(&leg.market.as_str())),
+        "csak 1x2/ou/btts láb"
+    );
+    assert_eq!(report.markets, vec!["1x2", "ou", "btts"]);
 
     drop(guard);
 }

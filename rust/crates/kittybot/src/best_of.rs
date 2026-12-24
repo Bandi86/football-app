@@ -14,6 +14,8 @@ use crate::math::calibrated_probability;
 
 /// A stratégia azonosítója.
 pub const STRATEGY: &str = "best-of-5";
+/// A stratégiában használt piacok (2026-12-24): csak 1x2, ou és btts.
+pub const MARKETS: [&str; 3] = ["1x2", "ou", "btts"];
 /// Egy kombinált szelvény lábainak száma.
 pub const LEGS_PER_TICKET: usize = 5;
 /// Az odds-sáv alsó határa (beleértve).

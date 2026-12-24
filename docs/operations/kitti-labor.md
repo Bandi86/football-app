@@ -44,8 +44,8 @@ a régit (tranzakcióban).
 ## „5 Best of” (1,50–2,00 odds) — 2026-12-24
 
 A labor egy külön napi stratégiát is mér (`kitti_lab.best_of_*` táblák):
-minden nap (a meccsek UTC kickoff-dátuma szerint) a hét árazott piac
-`quality='ok'` jelöltjei közül az **1,50 ≤ odds ≤ 2,00** sávba eső, kalibrált
+minden nap (a meccsek UTC kickoff-dátuma szerint) a három használt piac
+(`1x2`, `ou`, `btts`) `quality='ok'` jelöltjei közül az **1,50 ≤ odds ≤ 2,00** sávba eső, kalibrált
 valószínűség szerint legjobb **5 külön meccs** ad egy kombinált szelvényt.
 Meccsenként legfeljebb egy láb kerülhet be; ha egy nap nincs legalább 5
 érvényes meccs, a nap `no_ticket` (nincs szelvény). A tét lapos: 1

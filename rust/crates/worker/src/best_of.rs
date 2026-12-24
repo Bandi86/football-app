@@ -108,14 +108,12 @@ async fn run_due(
         return Ok(BestOfOutcome::AlreadyRan);
     }
 
-    let markets = football_kittybot::lab::DEFAULT_LAB_MARKETS;
     let mut days = 0usize;
     let mut tickets = 0usize;
     for version in &todo {
-        let report =
-            football_kittybot::best_of_repository::run_backtest(pool, from, to, version, &markets)
-                .await
-                .with_context(|| format!("5 Best of backtest: {version}"))?;
+        let report = football_kittybot::best_of_repository::run_backtest(pool, from, to, version)
+            .await
+            .with_context(|| format!("5 Best of backtest: {version}"))?;
         let day_count = report.days.len();
         let ticket_count = report.days.iter().filter(|d| d.ticket.is_some()).count();
         football_kittybot::best_of_store::store_run(pool, run_date, &report)
