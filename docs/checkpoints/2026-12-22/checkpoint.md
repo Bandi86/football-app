@@ -968,3 +968,95 @@ a párhuzamos `feat/kitti-labor-backtest` és a WIP fájlok érintetlen.
 - [ ] Ghána `Medeama`/`Medeama SC`, katari név-szétválások
   (`Qatar`/`Al-Shamal`/`Al-Ahli` vs `Shamal`/`Al Ahli Doha`) és a 9 db 11-29-i
   elavult exact `scheduled` sor (a folytatás II nyitott pontjai).
+
+## 2026-12-24-i folytatás VI — kódbugok + elmúlt hét teljességi javításai
+
+Branch: `feat/forebet-research-integracio` (`688709c` alapján, külön worktree);
+a párhuzamos `feat/kitti-labor-backtest` WIP érintetlen.
+
+### Induló állapot
+
+- [x] `pending_reviews` 3 (forebet fuzzy), `failed_jobs` 2 (research séma-drift),
+  12 db 11-29-i elavult exact `scheduled` sor, Ghána `Medeama`/`Medeama SC`
+  és Katar `Al Ahli Doha`/`Al-Ahli`, `Shamal`/`Al-Shamal` név-szétválások,
+  12-18..12-24-i 7 napos teljesség ellenőrzése.
+
+### Kódbugok javítva (TDD)
+
+- [x] `rust/crates/ingest/src/research.rs`: `Competition.round` csak
+  `Option<String>`-et fogadott, a 2026-12-22/23-i research envelope azonban
+  számként (`11`, `16`) adta → `ParseError::SchemaDrift` és 2 elhalt discovery
+  job. Új `de_string_or_number_opt` mind a szöveges, mind a numerikus
+  fordulócímkét elfogadja; regressziós teszt
+  (`numeric_competition_round_is_accepted_as_label`, előbb piros, utána zöld).
+- [x] `rust/bins/footballctl/src/result_fill.rs`: a 0:0 írása feltétel nélkül
+  tiltott volt, így a több független forrással igazolt 0:0 is hiány maradt.
+  Most 0:0 csak akkor írható, ha a kötelező `note` legalább 2 forrás URL-jét
+  tartalmazza; 2 unit teszt (egy URL → tiltott, két URL → engedélyezett).
+
+### Adatjavítások (auditálva)
+
+- [x] 3 pending forebet review jóváhagyva (`forebet:1643` → `Maccabi Ahi
+  Nazareth`, `forebet:6088` → `Al Jazeera Amman`, `forebet:6103` → `Al Arabi
+  Irbid`); `pending_reviews` **3 → 0**.
+- [x] 3 `identity merge-team --via-alias --apply` (mind `eldobva 0`):
+  `Medeama SC` → `Medeama` (17 meccs, 1 alias, 1 ref, 11 szezon-stat, 2 asset),
+  `Al Ahli Doha` → `Al-Ahli` (2 meccs, 2 ref), `Shamal` → `Al-Shamal`
+  (2 meccs, 1 ref); `dedupe fixtures` utána 0 biztonságos pár.
+- [x] 12 db 2026-11-29-i elavult exact `scheduled` sor eredménye pótolva
+  (`footballctl result-fill --apply`, 10 nem-0:0 + 2 kétforrásos 0:0;
+  források: ModernGhana + hivatalos GPL Matchweek 13, FotMob + Global Sports
+  Archive, ESPN + FC Dynamo hivatalos, AFREEQUE + KenyaFootballData;
+  12 `manual_match_edit` audit + reverify).
+- [x] `PSV (női)–Feyenoord (női)` 2026-12-20: 1:0 pótlása (`result-fill
+  --apply`; PSV hivatalos + FotMob + ESPN).
+- [x] `scripts/archive/2026-12/corrections-2026-12-24-stale-week-status-fix.sql`
+  (policy `stale-week-2026-12-24-status-fix`, 3 `old_row` audit):
+  `União de Leiria–Felgueiras 1932` és `East Bengal FC–Northeast United FC`
+  → `postponed` (hivatalos klubközlemény / Sofascore + LVScore); a
+  `Kasetsart–Muang Thong United` 12-21-i tükrözött exact `scheduled` sor →
+  `canceled` + `duplicate_placeholder` (a valódi meccs 12-20 exact finished
+  3:2, `01a298c1-d8e4-7260-8603-e1aec85cfb22`). Rollback:
+  `rollback-2026-12-24-stale-week-status-fix.sql`.
+- [x] `scripts/archive/2026-12/corrections-2026-12-24-research-schema-drift-requeue.sql`
+  (policy `research-schema-drift-requeue-2026-12-24`, 2 `old_row` audit):
+  a 2 séma-driftes failed research discovery job `failed` → `pending`;
+  `failed_jobs` **2 → 0**. Rollback:
+  `rollback-2026-12-24-research-schema-drift-requeue.sql`.
+
+### Elmúlt egy hét (2026-12-18…12-24) teljességi mérése
+
+- [x] Research napi envelope: 2204 egyedi `uid` (238/867/680/110/94/144/88
+  meccs naponta) → **2204 aktív kanonikus `source_entity_ref`, 0 hiányzó meccs**.
+- [x] Offline információ-importok dry-run (`research-match-link`,
+  `match-insight-import`, `incident-import`, `team-stats-import`,
+  `player-import`): **0 írt sor** — minden letöltött információ már be van
+  töltve. A `match-insight-import` 10 `livescore:*` fájlt kihagy
+  („nincs kanonikus meccs-ref”), de ezek a kanonikus meccsek más forrásból
+  már rendelkeznek `match_insight` + `odds_quote` adattal.
+- [x] Lezárt, eredmény nélküli meccs a 7 napon: **0**. A maradék 20 lejárt
+  `scheduled` sor mind `S317_unresolved_result` editorial hold alatt áll
+  (nem kitalált eredmény / hamis `postponed`); 12-18..12-24 `withheld` gate 8.
+
+### Ellenőrzések
+
+- [x] `cargo fmt --all --check` exit 0; `cargo clippy --workspace --all-targets
+  -- -D warnings` exit 0; `cargo test -p football-ingest --test research`
+  17/17; `cargo test -p footballctl --bin footballctl zero_zero` 2/2;
+  `cargo build -p footballd --features obscura` + `cargo build -p footballctl`
+  exit 0.
+- [ ] Teljes `cargo test --workspace` ezen az ágon: a `football_v2_test` DB-n
+  az 55–57 migráció már alkalmazva van (a `feat/kitti-labor-backtest` ágról),
+  ezért itt `VersionMissing(55)` — a teljes workspace kaput a kompatibilis
+  `feat/kitti-labor-backtest` ágon kell futtatni, és onnan telepíteni a
+  futó daemon binárisát.
+
+### Visszaállítás és nyitott pontok
+
+- [x] Visszaállítás: a 3 merge az `ops.entity_merge_archive`, a review-k az
+  `identity.review_queue`, a 13 eredmény az `ops.audit_event`
+  (`manual_match_edit`), a 3 státusz és a 2 job a fenti 2 rollback SQL alapján.
+- [ ] A 20 S317-hold alatti sor közül a v1 `v1t-163` (`Chaves` vs `Chaves II`,
+  `Ponte da Barca` 12-20) és `Lusitano Évora 1911` vs `Lusitano Ginasio
+  Clube` kontextus-kérdése külön szelet; a daemon újraindítása a friss
+  `footballd` binárissal és a 2 requeue-olt job feldolgozásának ellenőrzése.

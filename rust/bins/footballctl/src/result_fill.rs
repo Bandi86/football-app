@@ -1,8 +1,9 @@
 //! Auditált kézi eredmény-pótlás hálózatos forrásból (S263).
 //!
-//! Csak akkor ír, ha a felhasználó `--apply`-t adott, és a megadott
-//! végeredmény nem 0:0 (a 0:0 írása tiltott: a forrás nélküli hiányt
-//! helyesen jelzi a hiány, nem kitalált döntetlen).
+//! Csak akkor ír, ha a felhasználó `--apply`-t adott. A 0:0 eredmény csak
+//! akkor írható, ha a kötelező `note` legalább két független forrás URL-jét
+//! tartalmazza: a forrás nélküli hiányt helyesen jelzi a hiány, nem kitalált
+//! döntetlen, de a több forrással igazolt 0:0 nem maradhat hiány.
 //! Az írás a `storage::manual` auditált útján történik: observation +
 //! provenance + `core.match_result` + audit event egy tranzakcióban,
 //! majd reverify és publish gate újraszámolása — ugyanaz, mint az API
@@ -31,11 +32,14 @@ fn validate_result_input(home_ft: i16, away_ft: i16, note: &str) -> Result<()> {
     if home_ft < 0 || away_ft < 0 {
         bail!("negatív gólszám nem megengedett");
     }
-    if home_ft == 0 && away_ft == 0 {
-        bail!("0:0 eredmény írása tiltott — a hiány maradjon hiány");
-    }
     if note.trim().len() < 10 {
         bail!("a forrás és indoklás kötelező (legalább 10 karakter)");
+    }
+    let source_urls = note.matches("https://").count() + note.matches("http://").count();
+    if home_ft == 0 && away_ft == 0 && source_urls < 2 {
+        bail!(
+            "0:0 eredmény írása csak legalább 2 független forrás URL-jével engedélyezett — egyébként a hiány maradjon hiány"
+        );
     }
     Ok(())
 }
@@ -125,10 +129,17 @@ mod tests {
     use super::*;
 
     #[test]
-    fn zero_zero_is_refused_before_any_write() {
+    fn zero_zero_is_refused_without_corroboration() {
         let err = validate_result_input(0, 0, "Forrás: https://example.com/result").unwrap_err();
         assert!(err.to_string().contains("0:0"));
         assert!(validate_result_input(2, 1, "Forrás: https://example.com/result").is_ok());
+        assert!(validate_result_input(2, 1, "rövid").is_err());
+    }
+
+    #[test]
+    fn zero_zero_is_allowed_with_two_independent_sources() {
+        let note = "Forrás: https://www.espn.com/soccer/match/_/gameId/1 + https://en.fcdynamo.ru/news/1 (két független forrás egybehangzó 0:0)";
+        assert!(validate_result_input(0, 0, note).is_ok());
         assert!(validate_result_input(2, 1, "rövid").is_err());
     }
 }

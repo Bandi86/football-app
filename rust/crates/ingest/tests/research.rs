@@ -888,3 +888,28 @@ fn day_parse_emits_match_environment_with_contract_field_names() {
         "a hiányzó szélirány null, nem üres string/0"
     );
 }
+
+/// 2026-12-22/23: a research napi envelope `competition.round` mezője
+/// egyes forrásoknál számként (pl. `11`, `16`), máshol szövegként
+/// (`"11"`, `"Round 12"`) érkezik; a szám nem okozhat séma-driftet.
+#[test]
+fn numeric_competition_round_is_accepted_as_label() {
+    let daily = r#"{
+      "meta": { "generated_at": "2026-12-22T11:27:00Z" },
+      "data": [{
+        "uid": "espn:401932578",
+        "kickoff": { "utc": "2026-12-22T18:00:00Z", "timezone": "Asia/Kolkata" },
+        "status": { "code": "finished" },
+        "competition": { "name": "Indian Super League", "country": "IND", "round": 11 },
+        "teams": { "home": { "id": "359", "name": "Mohun Bagan" },
+                   "away": { "id": "132", "name": "Goa" } }
+      }]
+    }"#;
+    let adapter = ResearchAdapter::default();
+    let observations = adapter.parse(&raw(daily), &ctx("day:2026-12-22")).unwrap();
+    let m = observations
+        .iter()
+        .find(|o| o.aspect == "match_core")
+        .expect("meccs");
+    assert_eq!(m.payload["round_label"], "11");
+}

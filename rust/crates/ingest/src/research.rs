@@ -141,7 +141,9 @@ struct Competition {
     country: Option<String>,
     #[serde(default)]
     country_name: Option<String>,
-    #[serde(default)]
+    /// A forrás hol szövegként (`"11"`, `"Round 12"`), hol számként (`11`)
+    /// adja; a 2026-12-22/23-i séma-drift miatt mindkettőt elfogadjuk.
+    #[serde(default, deserialize_with = "de_string_or_number_opt")]
     round: Option<String>,
     /// A research verseny-referencia blokkja. A `list_type` a forrás saját
     /// ág-besorolása (`women` / `youth` / `league` / `cup`); a Copa de la
@@ -167,12 +169,12 @@ struct Teams {
 #[derive(Debug, Deserialize)]
 struct TeamRef {
     /// A research forrásonként hol szövegként, hol számként adja az id-t.
-    #[serde(deserialize_with = "de_id_string")]
+    #[serde(deserialize_with = "de_string_or_number")]
     id: String,
     name: String,
 }
 
-fn de_id_string<'de, D>(deserializer: D) -> Result<String, D::Error>
+fn de_string_or_number<'de, D>(deserializer: D) -> Result<String, D::Error>
 where
     D: serde::Deserializer<'de>,
 {
@@ -181,7 +183,22 @@ where
         serde_json::Value::String(value) => Ok(value),
         serde_json::Value::Number(value) => Ok(value.to_string()),
         other => Err(D::Error::custom(format!(
-            "csapat-id csak szöveg vagy szám lehet: {other}"
+            "csak szöveg vagy szám lehet: {other}"
+        ))),
+    }
+}
+
+fn de_string_or_number_opt<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(s)) => Ok(Some(s)),
+        Some(serde_json::Value::Number(n)) => Ok(Some(n.to_string())),
+        Some(other) => Err(serde::de::Error::custom(format!(
+            "csak szöveg vagy szám lehet: {other}"
         ))),
     }
 }
