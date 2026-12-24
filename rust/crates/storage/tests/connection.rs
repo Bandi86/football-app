@@ -14,8 +14,8 @@ async fn migrated_test_database_is_reachable() {
         .await
         .expect("a táblaszám lekérdezhető");
     assert_eq!(
-        tables, 68,
-        "a 0001–0052 migráció után 68 tábla várható (66 korábban + 1 ops.integrity_cache az 0050-ből + 1 core.point_deduction az 0052-ből)"
+        tables, 73,
+        "a 0001–0058 migráció után 73 tábla várható (66 korábban + 1 ops.integrity_cache az 0050-ből + 1 core.point_deduction az 0052-ből + 2 kitti_lab.run / kitti_lab.arm_result az 0055-ből + 3 kitti_lab.best_of_run / best_of_ticket / best_of_leg az 0058-ból)"
     );
 
     pool.close().await;
