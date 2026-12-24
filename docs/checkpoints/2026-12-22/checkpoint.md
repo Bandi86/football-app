@@ -1123,3 +1123,74 @@ a párhuzamos `feat/kitti-labor-backtest` WIP érintetlen.
 - [ ] Következő pont: hiányzó odds/statisztika okainak forrás-onkénti
   végigkövetése (MCP / Hermes / SearXNG / research / tipplap / statsinfo),
   hogy a rendszer hogyan rakja össze az adatokat és van-e összerakási bug.
+
+## 2026-12-24-i folytatás VIII — odds/statisztika összerakási hibák (forrás-térkép + javítás)
+
+Branch: `feat/forebet-research-integracio` (`25f0af2` alapján, külön worktree).
+
+### Pontról pontra: melyik forrásból mi jön, hogyan rakja össze a rendszer
+
+Áramlás: `ops.source_policy` → `scheduler::generate_jobs` → `tick::process_job`
+(fetch → `raw.artifact` → `stage.observation`) → `NormalizedDay::grouped_from_observations`
+(kapcsolás: **`source_record_key == match_core.source_record_key`**) →
+`Canonicalizer::materialize` (`fact.*`) → `verify_and_publish`
+(verification + publish gate + odds trust) → API/kliens
+(determinista preferencia: `ORDER BY trust_state DESC` + `COALESCE(max(price))`).
+
+| Forrás | `stage.observation` aspect | Kulcs | Kanonikus tábla | Ütemezés |
+|---|---|---|---|---|
+| research napi envelope | `match_core`, `team_identity`, `match_environment`, `match_referee` | `m.uid` → `identity.source_entity_ref('match', m.uid)` + `fact.provenance` (5 core mező) | `core.match` | live, 60 perc slot + napi catchup |
+| research `detail:<uid>` | `match_odds`, `match_stats`, `match_team_stats`, `match_events`, `match_insight`, `match_link` | `m.uid` (szigorú egyezés) | `fact.odds_snapshot/quote`, `fact.match_stats`, `fact.match_team_stats`, `fact.match_incidents`, `fact.match_insight` | csak a napi envelope `wants_detail` meccseire |
+| tipplap day + `markets` | `match_core`, `match_odds` (1x2 + 7 piac) | `tipplap-{event_id}` → aktív match-ref | `fact.odds_snapshot/quote` (`write_market_odds`, gate nélkül) | 360 perc; markets csak aznapi linkelt ID-kra |
+| footballdata CSV | `match_core`, `match_stats`, `match_referee`, `match_odds` | `footballdata-{date}-{home}-{away}` | `fact.match_stats`, `fact.odds_snapshot/quote` (B365/Avg/Max…) | discovery 1440 perc |
+| statsinfo.co | **nincs observation** (CLI-only, nem SourceAdapter) | `statsinfo:{gid}` ref | `fact.match_stats`, `fact.match_team_stats`, `fact.match_incidents`, `fact.match_player_stats`, `fact.match_lineups` | nincs worker-job; feed jelenleg **HTTP 502** |
+| fotmob / soccerway / openfoot | csak `match_core`, `team_identity` | — | **nem ír odds/stats táblát** | fotmob/soccerway disabled, openfoot 1440 perc |
+
+**MCP / Hermes kereső:** nem vesz részt adatpótlásban. A SearXNG + Magnitude
+kizárólag az `/v1/ai/ask` emberi kérdés-válasz útvonal (`rust/crates/ai/src/agent.rs`,
+`rust/crates/api/src/routes/ai.rs`); a `worker` crate nem függ `football_ai`-tól.
+Az MCP szerverek (uf-mcp, scrapling, browse) nincsenek bekötve a kanonikus
+anyagosítási láncba.
+
+### Mért adathiány (2026-12-18…12-24, 1888 lezárt meccs)
+
+- Forrás-oldali: `fact.odds_quote` 506, `fact.match_team_stats` 521,
+  `fact.match_stats` 558 meccsen. A tipplap 12-24-i napi odds feed 2834 sorból
+  csak **14 meccsre** ad árat; a research 3366 detail JSON-ból **517**-nek van
+  `markets` blokkja; a statsinfo.co feed 502-t ad.
+- **Összerakási bug (nem forrás-oldali):** a 2026/12-es `_ls` (livescore) és
+  `_fb` (forebet) detail fájlokban **105 `team_statistics` és 226 `odds.markets`
+  blokk** van, és mind a 226-hoz / 105-höz kanonikus `source_entity_ref` tartozik
+  (100%), mégis kimaradtak a kanonikus táblákból.
+
+### Három kódbug javítva (TDD)
+
+- [x] `rust/bins/footballctl/src/team_stats_import.rs`: a fájlszűrő csak
+  `_espn`/`_fm` fájlokat engedett át, kizárva a `_ls`/`_fb` `groups` formátumú
+  statisztikákat (a `team_stats_rows()` már támogatja a `groups`-t). Új
+  `is_detail_file()` + regressziós teszt → `team-stats-import --apply`
+  12-01..12-24: **402 meccs / 17 810 stat sor**, ebből 105 korábban kimaradt
+  (7 napos `match_team_stats` lefedettség **521 → 532**).
+- [x] Új `rust/bins/footballctl/src/research_odds_import.rs` +
+  `ResearchOddsImport` CLI: a `_ls`/`_fb` fájlok `odds.markets` szótárát
+  kanonikus `1x2`/`btts`/`dc`/`ou` quote-okká alakítja, kizárólag stabil
+  `source_entity_ref` alapján, napi tranzakció + audit
+  (`research-odds-import-2026-12-24`). 2 unit teszt. `--apply`
+  12-01..12-24: **226 meccs / 2885 quote** (`LiveScore` 2865, `Forebet` 20).
+- [x] `rust/crates/storage/src/repositories/trust.rs`: `load_match_odds`
+  bookmaker-preferenciája csak `default/B365/Avg/Max` volt, így a research
+  LiveScore/Forebet záróárak láthatatlanok maradtak a trust/gate és odds-panel
+  számára. Új `ODDS_BOOKMAKER_PRIORITY` + `canonical_odds_expr()` (régi sorrend
+  megtartása, `LiveScore`/`Forebet` fallback), 1 unit teszt.
+
+### Ellenőrzések és nyitott pontok
+
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
+  warnings`, `cargo build -p footballd --features obscura`, `cargo build -p
+  footballctl`: exit 0; célzott tesztek: `footballctl` bináris új tesztjei
+  3/3, `football-storage --lib` új teszt 1/1.
+- [ ] A teljes workspace kapu ezen az ágon `VersionMissing(55)` (test DB 55–57),
+  a daemon binárisát a `feat/kitti-labor-backtest` ágról kell telepíteni.
+- [ ] Forrás-oldali hiány marad: tipplap napi odds szűködése (14 meccs),
+  statsinfo.co 502, valamint a `trust.rs` `ops.source_trust` research odds
+  osztálya (a `provisional` → `verified` átmenet a forrás-trust policy döntése).

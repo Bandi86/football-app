@@ -23,6 +23,17 @@ pub struct TeamStatsReport {
     pub applied: bool,
 }
 
+/// A research detail fájlok kiválasztása: ESPN, FotMob, LiveScore és Forebet
+/// egyaránt hordozhat `team_statistics` blokkot (ESPN `home`/`away`,
+/// FotMob/LiveScore/Forebet `groups` formátumban).
+fn is_detail_file(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()) == Some("json")
+        && (name.contains("_espn")
+            || name.contains("_fm")
+            || name.contains("_ls")
+            || name.contains("_fb"))
+}
+
 fn day_dir(api_root: &Path, date: NaiveDate) -> PathBuf {
     api_root
         .join("matches")
@@ -69,10 +80,9 @@ pub async fn run(
             .flatten()
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|p| {
-                p.extension().and_then(|e| e.to_str()) == Some("json")
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.contains("_espn") || n.contains("_fm"))
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_detail_file)
             })
             .collect();
         files.sort();
@@ -177,4 +187,29 @@ pub async fn run(
         date = next;
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_detail_file;
+
+    #[test]
+    fn detail_file_filter_accepts_espn_fm_livescore_and_forebet() {
+        assert!(is_detail_file(
+            "2026-12-21_imisli-fk-vs-sabah-fk_ls1852946.json"
+        ));
+        assert!(is_detail_file(
+            "2026-12-21_al-jeel-vs-al-bukiryah_fb2567849.json"
+        ));
+        assert!(is_detail_file(
+            "2026-12-19_ac-milan-vs-como-1907_espn401932578.json"
+        ));
+        assert!(is_detail_file(
+            "2026-12-19_ac-milan-vs-como-1907_fm888452.json"
+        ));
+        assert!(!is_detail_file("2026-12-21_summary.json"));
+        assert!(!is_detail_file(
+            "2026-12-21_imisli-fk-vs-sabah-fk_ls1852946.json.bak"
+        ));
+    }
 }
