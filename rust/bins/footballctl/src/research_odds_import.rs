@@ -12,7 +12,7 @@ use std::path::{Path, PathBuf};
 
 use anyhow::{Context, Result};
 use chrono::{DateTime, Datelike, NaiveDate, Utc};
-use serde_json::Value;
+use serde_json::{Value, json};
 use sqlx::PgPool;
 use uuid::Uuid;
 
@@ -91,6 +91,58 @@ fn is_ls_fb_file(name: &str) -> bool {
         && (name.contains("_ls") || name.contains("_fb"))
 }
 
+/// A `raw/odds-YYYY-MM-DD.json` napi összesítő odds feed (tipplap + ESPN +
+/// BetExplorer + uf-mcp/SofaScore kiegészítések); a `.bak-*` mentések kimaradnak.
+fn is_odds_feed_file(name: &str) -> bool {
+    name.starts_with("odds-") && name.ends_with(".json") && !name.contains(".bak-")
+}
+
+/// A napi odds feed `by_match` bejegyzései → `(uid, bookmaker, quotes)`.
+/// A bookmaker a `bookmakers` első eleme, fallback a `sources` első eleme;
+/// nem találgatunk bookmakert, ha egyik sincs megadva.
+pub fn parse_feed_entries(doc: &Value) -> Vec<(String, String, Vec<MarketQuote>)> {
+    let Some(by_match) = doc.get("by_match").and_then(Value::as_object) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (uid, entry) in by_match {
+        let bm = entry
+            .get("bookmakers")
+            .and_then(Value::as_array)
+            .and_then(|a| a.first())
+            .and_then(Value::as_str)
+            .or_else(|| {
+                entry
+                    .get("sources")
+                    .and_then(Value::as_array)
+                    .and_then(|a| a.first())
+                    .and_then(Value::as_str)
+            });
+        let Some(bm) = bm else { continue };
+        let quotes = parse_market_quotes(&json!({"odds": {"markets": entry.get("markets")}}));
+        if !quotes.is_empty() {
+            out.push((uid.clone(), bm.to_string(), quotes));
+        }
+    }
+    out
+}
+
+fn research_root(api_root: &Path) -> PathBuf {
+    api_root
+        .parent()
+        .and_then(Path::parent)
+        .unwrap_or(api_root)
+        .to_path_buf()
+}
+
+fn raw_dir(api_root: &Path, date: NaiveDate) -> PathBuf {
+    research_root(api_root)
+        .join(format!("{:04}", date.year()))
+        .join(format!("{:02}", date.month()))
+        .join(format!("{:02}", date.day()))
+        .join("raw")
+}
+
 fn bookmaker(name: &str) -> Option<&'static str> {
     if name.contains("_ls") {
         Some("LiveScore")
@@ -132,6 +184,99 @@ pub struct OddsImportReport {
     pub written: usize,
     pub skipped: Vec<String>,
     pub applied: bool,
+}
+
+fn feed_files(api_root: &Path, date: NaiveDate) -> Vec<PathBuf> {
+    let mut files: Vec<PathBuf> = std::fs::read_dir(raw_dir(api_root, date))
+        .into_iter()
+        .flatten()
+        .filter_map(|entry| entry.ok().map(|e| e.path()))
+        .filter(|p| {
+            p.file_name()
+                .and_then(|n| n.to_str())
+                .is_some_and(is_odds_feed_file)
+        })
+        .collect();
+    files.sort();
+    files
+}
+
+#[allow(clippy::too_many_arguments)]
+async fn persist_quotes(
+    tx: Option<&mut sqlx::PgConnection>,
+    source_id: Uuid,
+    match_id: Uuid,
+    uid: &str,
+    bm: &str,
+    quotes: &[MarketQuote],
+    phase: &str,
+    captured: DateTime<Utc>,
+    file_name: &str,
+    report: &mut OddsImportReport,
+) -> Result<()> {
+    let Some(tx) = tx else { return Ok(()) };
+    sqlx::query(
+        "INSERT INTO fact.odds_snapshot (match_id, source_id, captured_at, market_count, trust_state)
+         VALUES ($1, $2, $3, 0, 'provisional')
+         ON CONFLICT (match_id, source_id) DO UPDATE
+           SET captured_at = GREATEST(fact.odds_snapshot.captured_at, EXCLUDED.captured_at)",
+    )
+    .bind(match_id)
+    .bind(source_id)
+    .bind(captured)
+    .execute(&mut *tx)
+    .await?;
+    for q in quotes {
+        sqlx::query(
+            "INSERT INTO fact.odds_quote
+               (match_id, source_id, bookmaker, market, outcome, line, phase, price)
+             VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
+             ON CONFLICT (match_id, source_id, bookmaker, market, outcome, line, phase)
+             DO UPDATE SET price = EXCLUDED.price",
+        )
+        .bind(match_id)
+        .bind(source_id)
+        .bind(bm)
+        .bind(&q.market)
+        .bind(&q.outcome)
+        .bind(q.line)
+        .bind(phase)
+        .bind(q.price)
+        .execute(&mut *tx)
+        .await?;
+    }
+    sqlx::query(
+        "UPDATE fact.odds_snapshot
+            SET market_count = (SELECT count(DISTINCT market) FROM fact.odds_quote
+                                 WHERE match_id=$1 AND source_id=$2)
+          WHERE match_id=$1 AND source_id=$2",
+    )
+    .bind(match_id)
+    .bind(source_id)
+    .execute(&mut *tx)
+    .await?;
+    sqlx::query(
+        "INSERT INTO ops.audit_event (id, actor, action, subject_kind, subject_id, detail, created_at)
+         VALUES (gen_random_uuid(), 'cli', 'research_odds_import', 'match', $1,
+                 jsonb_build_object(
+                   'policy', 'research-odds-import-2026-12-24',
+                   'source_ref', $2,
+                   'bookmaker', $3,
+                   'quotes', $4::int,
+                   'captured_at', $5::timestamptz,
+                   'file', $6),
+                 now())",
+    )
+    .bind(match_id)
+    .bind(uid)
+    .bind(bm)
+    .bind(quotes.len() as i32)
+    .bind(captured)
+    .bind(file_name)
+    .execute(&mut *tx)
+    .await?;
+    report.written += 1;
+    Ok(())
 }
 
 pub async fn run(
@@ -216,68 +361,60 @@ pub async fn run(
             };
             report.matches += 1;
             report.quotes += quotes.len();
-            if let Some(tx) = tx.as_mut() {
-                sqlx::query(
-                    "INSERT INTO fact.odds_snapshot (match_id, source_id, captured_at, market_count, trust_state)
-                     VALUES ($1, $2, $3, 0, 'provisional')
-                     ON CONFLICT (match_id, source_id) DO UPDATE
-                       SET captured_at = GREATEST(fact.odds_snapshot.captured_at, EXCLUDED.captured_at)",
+            persist_quotes(
+                tx.as_deref_mut(),
+                source_id,
+                match_id,
+                uid,
+                bm,
+                &quotes,
+                phase,
+                captured,
+                name,
+                &mut report,
+            )
+            .await?;
+        }
+        // Ugyanazon a napon a napi összesítő odds feed (uf-mcp / tipplap /
+        // betexplorer / espn) `by_match` bejegyzései is bekerülnek.
+        for path in feed_files(api_root, date) {
+            let bytes = std::fs::read(&path)
+                .with_context(|| format!("odds feed olvasása: {}", path.display()))?;
+            let doc: Value = serde_json::from_slice(&bytes)
+                .with_context(|| format!("{} JSON", path.display()))?;
+            report.files += 1;
+            let name = path.file_name().and_then(|n| n.to_str()).unwrap_or("");
+            let captured = captured_at(&doc, &path);
+            for (uid, bm, quotes) in parse_feed_entries(&doc) {
+                report.matches += 1;
+                report.quotes += quotes.len();
+                let match_id: Option<Uuid> = sqlx::query_scalar(
+                    "SELECT entity_id FROM identity.source_entity_ref
+                      WHERE source_id=$1 AND entity_kind='match' AND source_entity_id=$2 LIMIT 1",
                 )
-                .bind(match_id)
                 .bind(source_id)
-                .bind(captured)
-                .execute(&mut **tx)
+                .bind(&uid)
+                .fetch_optional(pool)
                 .await?;
-                for q in &quotes {
-                    sqlx::query(
-                        "INSERT INTO fact.odds_quote
-                           (match_id, source_id, bookmaker, market, outcome, line, phase, price)
-                         VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-                         ON CONFLICT (match_id, source_id, bookmaker, market, outcome, line, phase)
-                         DO UPDATE SET price = EXCLUDED.price",
-                    )
-                    .bind(match_id)
-                    .bind(source_id)
-                    .bind(bm)
-                    .bind(&q.market)
-                    .bind(&q.outcome)
-                    .bind(q.line)
-                    .bind(phase)
-                    .bind(q.price)
-                    .execute(&mut **tx)
-                    .await?;
-                }
-                sqlx::query(
-                    "UPDATE fact.odds_snapshot
-                        SET market_count = (SELECT count(DISTINCT market) FROM fact.odds_quote
-                                             WHERE match_id=$1 AND source_id=$2)
-                      WHERE match_id=$1 AND source_id=$2",
+                let Some(match_id) = match_id else {
+                    report
+                        .skipped
+                        .push(format!("{uid}: nincs kanonikus meccs-ref"));
+                    continue;
+                };
+                persist_quotes(
+                    tx.as_deref_mut(),
+                    source_id,
+                    match_id,
+                    &uid,
+                    &bm,
+                    &quotes,
+                    "closing",
+                    captured,
+                    name,
+                    &mut report,
                 )
-                .bind(match_id)
-                .bind(source_id)
-                .execute(&mut **tx)
                 .await?;
-                sqlx::query(
-                    "INSERT INTO ops.audit_event (id, actor, action, subject_kind, subject_id, detail, created_at)
-                     VALUES (gen_random_uuid(), 'cli', 'research_odds_import', 'match', $1,
-                             jsonb_build_object(
-                               'policy', 'research-odds-import-2026-12-24',
-                               'source_ref', $2,
-                               'bookmaker', $3,
-                               'quotes', $4::int,
-                               'captured_at', $5::timestamptz,
-                               'file', $6),
-                             now())",
-                )
-                .bind(match_id)
-                .bind(uid)
-                .bind(bm)
-                .bind(quotes.len() as i32)
-                .bind(captured)
-                .bind(name)
-                .execute(&mut **tx)
-                .await?;
-                report.written += 1;
             }
         }
         if let Some(tx) = tx {
@@ -337,6 +474,29 @@ mod tests {
             line: 2.5,
             price: 2.38
         }));
+    }
+
+    #[test]
+    fn parses_uf_mcp_odds_feed_by_match() {
+        let doc = json!({
+            "date": "2026-12-24",
+            "by_match": {
+                "espn:401915250": {
+                    "sources": ["espn", "tipplap"],
+                    "bookmakers": ["DraftKings", "tipplap"],
+                    "observed_at": "2026-12-24T07:00:39+00:00",
+                    "markets": {"1X2": {"home": 2.25, "draw": 2.8, "away": 3.55},
+                                "OU2.5": {"over": 2.4, "under": 1.51}}
+                }
+            }
+        });
+        let entries = parse_feed_entries(&doc);
+        assert_eq!(entries.len(), 1);
+        assert_eq!(entries[0].0, "espn:401915250");
+        assert_eq!(entries[0].1, "DraftKings");
+        assert_eq!(entries[0].2.len(), 5);
+        assert!(is_odds_feed_file("odds-2026-12-24.json"));
+        assert!(!is_odds_feed_file("odds-2026-12-24.json.bak-uf-mcp-123"));
     }
 
     #[test]

@@ -1263,3 +1263,81 @@ Branch: `feat/forebet-research-integracio` (`f178f01` alapján, külön worktree
 - [ ] Forrás-oldali maradék: 29 üres ESPN keret, 1 `team_id`-nélküli
   `player_statistics` blokk, 1 hiányzó `weather`, tipplap napi odds szűködése
   (14 meccs), statsinfo.co HTTP 502; ezek nem összerakási hibák.
+
+## 2026-12-24-i folytatás X — képességkatalógus + képesség-alapú összehangolás (uf-mcp)
+
+Branch: `feat/forebet-research-integracio` (`329b433` alapján, külön worktree).
+
+### A tegnapi MCP rendszer és a két kimeneti csatorna
+
+- `~/.config/opencode/opencode.json` → `uf-mcp`
+  (`/Users/susleczandras/Documents/Code/uf-mcp`, `python -m uf_mcp`,
+  Camoufox/Scrapling, 20 `uf_*` tool: `uf_status`, `uf_sources`, `uf_day`,
+  `uf_match`, `uf_gaps`, `uf_gap_plan`, `uf_forebet`, `uf_odds`,
+  `uf_research_match`, `uf_player_dossier`, `uf_news`, `uf_transfers`,
+  `uf_live`, `uf_verify_table`, `uf_fetch`, `uf_web_search`, ...).
+- **1) Detail csatorna (már bejut a v2-be):** `raw/details/*.ufmcp.json` /
+  `forebet-*.json` / `livescore-*.json` (`object: uf_mcp_detail`,
+  `source: sofascore`) 16 mezőjét
+  `FootballResearch/docs/api-export.py:_merge_ufmcp_detail` pótlja a
+  `api/v1/matches` kimenetbe, **csak a hiányzókat**; ezeket a v2 CLI-importjai
+  feldolgozzák.
+- **2) Odds csatorna (eddig kimaradt):** `raw/odds-YYYY-MM-DD.json`
+  `by_match` gyűjteménye (`sources`: `tipplap`, `football-data-fixtures`,
+  `espn`, `betexplorer`, `uf-mcp:sofascore`; 12-24-én `uf-mcp`:
+  `outbox_files=15`, `outcomes_added=6`, `conflicts=3`). A v2
+  `ResearchAdapter` nem olvassa ezt a feedet.
+
+### Képességkatalógus (dokumentáció)
+
+- [x] `docs/operations/forras-kepesseg-katalogus.md`: forrásonként ×
+  adatcsoportonként pontosan mi mit ad (meccsalap, eredmény, keret/játékos,
+  esemény, csapatstat, matchstat/xG, shotmap, időjárás/venue, bíró, odds,
+  insight), milyen formában, ütemezéssel és korláttal; a v2 két írási útja;
+  keresztforrásos kiegészítési táblázat és javítási sorrend.
+
+### Két képesség-alapú összehangolási javítás (TDD)
+
+- [x] `rust/crates/storage/src/repositories/match_detail.rs`: az odds LATERAL
+  egyetlen `odds_snapshot`-ot választott `(trust_state='verified' DESC,
+  source_id)` szerint → 226 többforrásos meccsből 156-on 6607 quote / 3044
+  piac esett ki a kijelzésből. Új szabály: a metaadatot a leggazdagabb
+  snapshot adja (`verified > market_count > captured_at > source_id`), a 7
+  kanonikus piac értéke pedig **minden forrás quote-jaiból összefogódik**
+  (`closing` preferenciával, bookmaker-sorrend `default > B365 > Avg > Max >
+  bármelyik`). Új integrációs teszt:
+  `rust/crates/storage/tests/match_detail_odds_merge.rs` (előbb piros).
+  Élő API `/v1/match/01a1e9e9-...` ellenőrzés: **7/7 piac** megjelenik
+  (`home/draw/away/btts_yes/btts_no/over25/under25`), `odds_source=tipplap`.
+- [x] `rust/bins/footballctl/src/research_odds_import.rs`: új
+  `parse_feed_entries()` / `is_odds_feed_file()` / `persist_quotes()` — a
+  `raw/odds-YYYY-MM-DD.json` `by_match` bejegyzései is bekerülnek stabil
+  `source_entity_ref` alapján (`bookmaker` = `bookmakers[0]`, fallback
+  `sources[0]`), napi tranzakció + `research_odds_import` audit.
+  Új unit teszt (előbb piros). `research-odds-import --from 2026-12-18 --to
+  2026-12-24 --apply`: **2199 fájl / 989 meccs / 13 256 quote / 864 írt
+  meccs**; a 7 napos `fact.odds_quote` **19 725 quote / 31 bookmaker /
+  10 152 egyedi piac-meccs kombináció** (korábban 5213 a kijelzésben).
+
+### Ellenőrzések
+
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
+  warnings`, **`cargo test --workspace -- --test-threads=1`: 1125 passed /
+  0 failed** (a `feat/kitti-labor-backtest` ágon, 58 migrációval);
+  `research_odds_import` 3/3, `match_detail_odds_merge` 1/1.
+- [x] `scripts/archive/2026-12/verify-2026-12-24-capability-coverage.sql`
+  (read-only) lefut: forrásonkénti fedettség + keresztforrásos egyedi
+  kiegészítések (`lineups` 42, `match_stats` 133, `match_team_stats` 131,
+  `odds` 30, `incidents` 1) + 10 152 összeállított piac.
+- [x] `footballd` + `footballctl` frissítve (`*.bak-20261224-1030`), daemon
+  újraindítva (`kickstart -k`, pid 98174, migration hiba nélkül).
+
+### Visszaállítás és nyitott pontok
+
+- [x] Visszaállítás: `git revert` a két kód-commitra; az odds-import
+  `ops.audit_event` (`research_odds_import`) + `fact.odds_quote` ON CONFLICT
+  frissítés, a következő research ciklus újraírja.
+- [ ] Forrás-oldali maradék: 29 üres ESPN keret, 1 `team_id`-nélküli
+  `player_statistics`, 1 `weather`, tipplap odds visszaesése, statsinfo.co
+  502, FotMob 403; az `uf-mcp` `uf_gaps`/`uf_gap_plan` célzott hívása
+  külön szelet lehet a konkrét hiányzó meccsekre.
