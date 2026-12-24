@@ -1,4 +1,6 @@
 pub mod best_of;
+pub mod best_of_repository;
+pub mod best_of_store;
 pub mod lab;
 pub mod lab_repository;
 pub mod lab_store;
