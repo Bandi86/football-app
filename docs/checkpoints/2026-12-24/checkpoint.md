@@ -323,3 +323,21 @@ folytatva.
 - [x] **Daemon újraépítés + telepítés** — `cargo build -p footballd
   --features obscura` + `install-footballd-agent.sh` 10:40-kor; napló:
   `footballd elindult port=49372`, `worker elindult`.
+
+## Utólagos kiegészítés 8 (zárás: git-takarítás és daemon-újraindítás)
+
+- [x] **Git rendezése** — a másik session félkész munkája (10 módosított és
+  7 új fájl: research odds import, trust fallback, `match_detail` odds merge,
+  tick auto-merge módok, archív SQL-ek) külön ágra került:
+  `wip/research-odds-merge-2026-12-24` (3941a56). A `feat/kitti-labor-backtest`
+  munkakönyvtára tiszta, HEAD `a64d07e`.
+- [x] **Daemon újraépítés + újraindítás** — a `rust/target` hiányzott, ezért
+  friss build a tiszta HEAD-ről (`cargo build -p footballd --features obscura`),
+  majd `scripts/install-footballd-agent.sh` (launchd bootout + bootstrap +
+  kickstart). Egy `footballd` fut (pid 27534); a start utáni ~60 másodperces
+  CPU-terhelés után `/v1/health` = 200, a naplóban `footballd elindult
+  port=49372`.
+- [x] **Kapuk** — `cargo fmt --all --check` = 0 (a `rust/` mappából),
+  `cargo clippy --workspace --all-targets -- -D warnings` = 0.
+- Megjegyzés: a `football-app-v2-catalog` worktree-ben más session munkája
+  van (data catalog), ahhoz nem nyúltunk.
