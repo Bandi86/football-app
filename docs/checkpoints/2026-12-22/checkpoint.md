@@ -878,3 +878,93 @@ Branch: `feat/forebet-research-integracio` (`f1aeeda`); a párhuzamos
 - [ ] Ghána `Medeama`/`Medeama SC`, katari név-szétválások (`Qatar`/`Al-Shamal`/
   `Al-Ahli` vs `Shamal`/`Al Ahli Doha`) és a 9 db 11-29-i elavult exact
   `scheduled` sor (a folytatás II nyitott pontjai).
+
+## 2026-12-24-i folytatás V — `Beveren` / `KSK Beveren` szétválasztás (auditált relink)
+
+Branch: `feat/forebet-research-integracio` (`ebe0d2e` alapján, külön worktree);
+a párhuzamos `feat/kitti-labor-backtest` és a WIP fájlok érintetlen.
+
+### Induló állapot és döntés
+
+- [x] A folytatás III/IV read-only elemzése igazolta: a `Beveren`
+  (`01a1e9e6-e7d9-7594-ad61-0c6e6db9e46f`) a jelenlegi klub (KV Red Star
+  Waasland 2004–2010 → Waasland-Beveren 2010–2022 → SK Beveren 2022+), a
+  `KSK Beveren` (`01a24b4b-268d-7087-92d3-3fc90d684fb1`) a történelmi klub
+  (stamnummer 2300, 1935–2010, 2022-től amatőr újraélesztés). Nem merge,
+  szétválasztás. A 7 direct meccs (2005-11-12 Cup + 6 Challenger 2007–2010) és
+  a KSK entitáson lévő 5 amatőr 2025–2026-os kupameccs valódi meccs, marad.
+- [x] Kiinduló állapot: `core.match` 1 234 639, `ops.dedupe_archive` 49 285,
+  `ops.entity_merge_archive` 2 628, `Beveren` 1076, `KSK Beveren` 1065,
+  direct meccs 7, policy audit 0.
+
+### Elvégzett javítások
+
+- [x] `scripts/archive/2026-12/corrections-2026-12-23-beveren-ksk-split.sql`
+  (policy `beveren-ksk-split-2026-12-23`, dry-run → `-v apply=true`):
+  - **326 sor** `home_team_id`/`away_team_id` relink `Beveren` → `KSK Beveren`:
+    321 Belgian Pro League (1995-08-16…2007-05-19) + 5 fd-only Challenger sor,
+    amelyek fd megfigyelése `Belgian Pro League` (2004-09-12, 2005-12-10,
+    2006-04-22, 2006-12-16, 2007-02-10); az 5-nél `competition_id` →
+    `Belgian Pro League` és `season_id` → 2004/05, 2005/06, 2006/07.
+    Mind a 326 sorhoz `match_team_relink` audit `old_row`-ral.
+  - **2 mellékcsatolt fd Pro League megfigyelés** (2005-02-05 3:1,
+    2006-02-04 1:1) 10 `fact.provenance` sorának `subject_id` áthelyezése a
+    Red Star Waasland Challenger sorról a KSK ugyanazon napi Pro League
+    sorra (2 `provenance_subject_relink` audit `old_rows`-szal).
+  - **2005-01-15-i szennyezett provenance**: `Club Brugge–Beveren` Pro League
+    eredménye 0:1 → 3:1 (fd `club-brugge/beveren 3:1` + v1
+    `v1t-1361/v1t-4612 3:1` alapján; `match_result_fix` audit `old_row`-ral);
+    a v1 `Excelsior Virton–Beveren` Challenger 0:1 megfigyelés
+    (`01a25ac1-0818-70b7-9893-27ccc8888162`, 5 provenance sor) leválasztása és
+    új kanonikus sor létrehozása (`138b054b-20eb-4181-8381-438ffb2589eb`,
+    Challenger Pro League 2004/05, date_only, 0:1; `match_split_create` +
+    `provenance_subject_relink` audit).
+  - `v1t-4735` (`Beveren`) `manual_review` source_entity_ref pótlása
+    (`identity_ref_link` audit).
+  - Összesen **332 policy audit sor**; visszaállítás:
+    `scripts/archive/2026-12/rollback-2026-12-23-beveren-ksk-split.sql`.
+- [x] `dedupe fixtures --from 1995-01-01 --to 2007-12-31` dry-run: **36
+  fixture-csoport, 36 biztonságos pár, 0 kockázatos** (34 + 2 azonos
+  verseny/szezon/csapatpár/nap). `--apply` (a `--review-note` nélküli szigorú
+  `same_fixture_identity` út 10-et merge-elt és 26-ot kihagyott, majd az
+  alap `--apply` a maradék 26-ot): **összesen 36 merge**, survivor a
+  footballdata exact sor, áldozat a v1 `date_only` sor; mind az
+  `ops.dedupe_archive`-ban.
+
+### Ellenőrzések
+
+- [x] `dedupe fixtures --from 1995-01-01 --to 2007-12-31` dry-run az apply
+  után: **0 csoport, 0 biztonságos, 0 kockázatos, 0 merge**.
+- [x] `footballctl integrity-check match-refs`: 0 aktív match-ref meccs nélkül,
+  exit 0.
+- [x] `reverify` az érintett 328 napra (1995-08-16…2007-05-19):
+  **44 749 meccs kész, 0 hiba**.
+- [x] globális `footballctl integrity --json` (teljes történelem): exit 0,
+  **0 hard-fail** (duplikált kickoff 0, duplikált fixture-csoport 0,
+  feloldatlan duplikátum 0, same-instant 0, hiányzó finished eredmény 0,
+  árva provenance 0, aktív ref összevont entitásra 0, aktív match-ref meccs
+  nélkül 0, nyitott breaker 0); `stale_scheduled_without_result` 66,
+  `withheld_gates` 2541, `same_pair_same_day_groups` 42 (ismert),
+  `pending_reviews` 3, `failed_jobs` 2 (a párhuzamos daemon napi ciklusa
+  közben keletkezett, nem ebből a szeletből).
+
+### Végeredmény és visszaállítás
+
+- [x] `Beveren` **1076 → 751** (−326 relink + 1 új Challenger sor),
+  `KSK Beveren` **1065 → 1355** (+326 − 36 dedupe), direct meccs **7 → 7**;
+  `core.match` 1 234 639 → 1 234 609 (a daemon közben 5 új meccset vett fel),
+  `ops.dedupe_archive` 49 285 → 49 322 (+36 + 1 daemon),
+  `ops.entity_merge_archive` 2 628 (változatlan). A két entitás 1995–2007-es
+  átfedése 0, `v1t-4735` ref aktív a `Beveren` entitáson; a `core.standing`
+  (1 sor), `fact.season_team_stats` (11 sor) és `core.player_team_spell`
+  (360 sor) mind a jelenlegi 2026/27-es `Beveren` szezoné, változatlan.
+- [x] Visszaállítás: a `beveren-ksk-split-2026-12-23` audit 332 sorából
+  (`old_row` / `old_rows` / `new_row`) a
+  `rollback-2026-12-23-beveren-ksk-split.sql` minden írást visszaállít; a 36
+  dedupe az `ops.dedupe_archive` 36 új sorából.
+
+### Nyitott pontok
+
+- [ ] Ghána `Medeama`/`Medeama SC`, katari név-szétválások
+  (`Qatar`/`Al-Shamal`/`Al-Ahli` vs `Shamal`/`Al Ahli Doha`) és a 9 db 11-29-i
+  elavult exact `scheduled` sor (a folytatás II nyitott pontjai).
