@@ -282,6 +282,19 @@ pub async fn ticket_legs(pool: &PgPool, ticket_id: Uuid) -> Result<Vec<StoredBes
     .context("best_of szelvény lábainak lekérése")
 }
 
+/// A napi futás során már eltárolt modellverziók a megadott napra.
+pub async fn versions_on_run_date(pool: &PgPool, run_date: NaiveDate) -> Result<Vec<String>> {
+    sqlx::query_scalar(
+        "SELECT model_version FROM kitti_lab.best_of_run
+          WHERE run_date = $1
+          ORDER BY model_version",
+    )
+    .bind(run_date)
+    .fetch_all(pool)
+    .await
+    .context("best_of napi verziók lekérése")
+}
+
 /// Létezik-e már a napi futás erre a napra és verzióra.
 pub async fn run_exists(pool: &PgPool, run_date: NaiveDate, model_version: &str) -> Result<bool> {
     sqlx::query_scalar(

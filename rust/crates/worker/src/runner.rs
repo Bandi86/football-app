@@ -112,6 +112,11 @@ async fn run_cycle_unlocked(
     if let Err(err) = crate::lab::maybe_run(pool, now).await {
         tracing::warn!(error = %err, "worker: napi Kitti Labor hiba, a ciklus folytatódik");
     }
+    // Napi Kitti Labor „5 Best of” a labor után: külön `kitti_lab.best_of_*`
+    // táblák, napi szelvények, a core portfólió érintése nélkül.
+    if let Err(err) = crate::best_of::maybe_run(pool, now).await {
+        tracing::warn!(error = %err, "worker: napi Kitti Labor Best of hiba, a ciklus folytatódik");
+    }
     Ok(CycleOutcome {
         generated,
         processed: outcome.processed,

@@ -1,6 +1,7 @@
 //! A napi Kitti Labor őrének tesztjei (2026-12-23). Tiszta döntés, nincs DB-írás.
 
 use chrono::{DateTime, NaiveDate, NaiveTime, Utc};
+use football_worker::best_of::versions_to_run;
 use football_worker::lab::{
     DEFAULT_WINDOW_DAYS, LabConfig, LabDecision, day_complete, expected_scopes, plan,
 };
@@ -127,6 +128,20 @@ fn config_defaults_and_env_parsing() {
     assert_eq!(cfg.at, LabConfig::default().at);
     assert_eq!(cfg.window_days, 30);
     assert_eq!(warnings.len(), 2);
+}
+
+#[test]
+fn best_of_versions_skip_already_stored_and_keep_order() {
+    let versions = vec!["v1".to_string(), "v2".to_string(), "v3".to_string()];
+    let present = vec!["v2".to_string()];
+    assert_eq!(versions_to_run(&versions, &present), vec!["v1", "v3"]);
+    // Ha minden verzió kész, nincs mit futtatni.
+    assert!(versions_to_run(&versions, &versions).is_empty());
+    // Üres verziólista: nincs predikció, nincs futás.
+    assert!(versions_to_run(&[], &present).is_empty());
+    // Idegen verzió nem számít elkészültnek.
+    let foreign = vec!["v9".to_string()];
+    assert_eq!(versions_to_run(&versions, &foreign), versions);
 }
 
 #[test]
