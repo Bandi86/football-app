@@ -209,7 +209,7 @@ folytatva.
   - Megjegyzés: a v1 csak a régi (1x2/ou/btts) előrejelzésekkel; a legfrissebb
     `-w30-cntcal` verzió még nem szerepel a lezárt ablakban.
 - [x] **Ellenőrzések** — `cargo test --workspace -- --test-threads=1` →
-  **1124 passed / 0 failed** (benne a 4 új `best_of` unit test, 1
+  **1126 passed / 0 failed** (benne a 4 új `best_of` unit test, 1
   integrációs teszt és 1 worker verzió-teszt); `cargo clippy --workspace
   --all-targets -- -D warnings` → 0; `db-check.sh` → dev/test 73 tábla
   (a test DB-t a párhuzamos munka soraiból a zárás előtt `db-reset.sh`-val
