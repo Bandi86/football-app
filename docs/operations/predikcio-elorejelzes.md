@@ -31,7 +31,7 @@ A sorok az `analytics.prediction` táblába kerülnek (`quality = ok`,
 A worker ciklusa a tick után, a napi mérés ELŐTT futtatja.
 
 - **Mikor:** helyi (Europe/Budapest) idő szerint `FORECAST_AT` után egyszer
-  (alap 06:00).
+  (alap 08:15, 8 óra után, a 08:30-as mérés előtt).
 - **Ablak:** a mostani időponttól `FORECAST_WINDOW_HOURS` óra (alap 72); csak
   a nem terminális státuszú meccsek (`finished`/`postponed`/`cancelled`/
   `awarded` kimarad).
@@ -47,7 +47,7 @@ A worker ciklusa a tick után, a napi mérés ELŐTT futtatja.
 | Változó | Alap | Mit tesz |
 |---|---|---|
 | `FORECAST_ENABLED` | `true` | `false` = a worker nem jelez előre |
-| `FORECAST_AT` | `06:00` | helyi `HH:MM`, ez előtt nincs futás |
+| `FORECAST_AT` | `08:15` | helyi `HH:MM`, ez előtt nincs futás |
 | `FORECAST_WINDOW_HOURS` | `72` | előretekintő ablak órában (1–240) |
 
 A daemon csak újratelepítés után futtatja az új lépést:

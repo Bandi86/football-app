@@ -86,10 +86,38 @@ folytatva.
   `goals::count_market_quotes` hőmérséklet-transform + renormalizálás,
   új verzió `dixon-coles-eb-v2-temp-opp-rho-blend-cntcal`.
 
+## Utólagos kiegészítés 3 (délelőtti szelet: időpont + labor-bővítés)
+
+- [x] **Előrejelzés időpontja 08:15** — `forecast::DEFAULT_AT = "08:15"`
+  (8 óra után, a 08:30-as mérés előtt); a tesztek és a doksi frissítve.
+- [x] **Kitti Labor több stratégiát mér** — `default_arms` 19 → 51 kar:
+  piaconkénti alapmérték mind a 7 piacra, 13 irány-kar (1x2 home/away,
+  ou over/under, btts yes/no, dnb home/away, dc három kimenetel, clean sheet
+  igen), piaconkénti `edge>=0.05` és `favorites<2.0`, valamint `prob>=0.50`
+  és `prob>=0.65`. Új szabályok: `MarketEdge`, `MarketOddsBelow`,
+  `ProbabilityAtLeast`. A `lab-report` ROI szerint csokkenő sorrendben ír.
+- [x] **Ellenőrzés** — `cargo fmt --check` 0; `clippy --workspace
+  --all-targets -D warnings` 0; `football-kittybot --lib` 37 passed;
+  `lab_backtest` 4 passed; `forecast_schedule` 6 passed.
+- [x] **Éles laborfutás** — 2026-12-24 09:00:51: 4 verzió, mind 51 kar.
+  A legjobbak a v2-n: `home-clean-sheet-favorites<2.0` +1.3% (185 láb),
+  `best-prob-per-match` -0.4%, `1x2-favorites<2.0` -5.2%. TODO: a `-blend`
+  és `-cntcal` verzió még nincs az ablakban (a predikcióik jövőbeli
+  meccsekre szólnak).
+- [!] **Ütközés másik munkakönyvtárral** — 09:02-kor a
+  `football-app-v2-bugfix` telepített az agent `bin/footballd`-be egy régebbi
+  binárist, amely nem tartalmazza az 55–57 migrációt; a daemon 10 másodpercenként
+  újraindult (`migration 55 was previously applied but is missing`).
+  09:06-kor a mi buildünk visszatelepítve (`footballd elindult port=49372`),
+  `/v1/health` válaszol. Ha a másik könyvtár újra telepít, a hiba visszatér —
+  a két munkakönyvtár nem telepíthet ugyanoda.
+
 ## Következő döntési pont
 
 - A `-cntcal` verzió első napi futása (a daemon újraindítás után a 20 órás
   őr a verzióra nem szól, mert nincs rá sor → a következő tick futtatja).
-- A Forebet napi trend és a mérés ellenőrzése a következő 06:00-s futás után.
+- Holnap 08:15 után ellenőrizni az új időpontot és a Forebet napi trendet.
+- A labor új karjainak több napos követése: mely karok maradnak a 0 felett
+  egymást követő napokon (a `tartsd` jelölt, nem bizonyított él).
 - A szöglet-modell érdemi javítása (Poisson helyett túlszóródás: negatív
   binomiális vagy meccsszintű kovariánsok), ha kell.

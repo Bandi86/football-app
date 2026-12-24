@@ -32,14 +32,27 @@ a régit (tranzakcióban).
   futás csak az adott piac jelöltjeit pontozza, így a piacok nem keverednek;
   piac-szűrten csak a nem üres karok tárolódnak. A `scope` formátumát a DB
   kényszeríti: `all` vagy `market:%`.
-- A karok a `default_arms()` listája (19 kar, benne a `high-odds-3.5-5.0` sáv).
+- A karok a `default_arms()` listája (51 kar, benne a `high-odds-3.5-5.0` sáv).
+  2026-12-24 óta a készlet stratégia-családokra bomlik: globális karok
+  (19), piaconkénti alapmérték mind a 7 piacra, piaconkénti irányok (1x2
+  hazai/vendég, ou over/under, btts igen/nem, dnb hazai/vendég, dc három
+  kimenetel, clean sheet igen), piaconkénti `edge>=0.05` és favorit
+  (`favorites<2.0`) karok, valamint `prob>=0.50` / `prob>=0.65` sávok.
+  A 51 kar miatt a `tartsd` verdikt jelölt, nem bizonyított él: akkor erős,
+  ha több egymást követő napon is a 0 felett van a CI.
 
 ## Kar-verdikt
 
 A `lab-report` a legutóbbi `all` futásból verdiktet is ad karonként:
 `tartsd` (a 95% CI a 0 felett), `nyugdíjazd` (legalább 200 láb és a CI a 0
-alatt), `figyeld` (kevés minta vagy a CI tartalmazza a 0-t). Részletek:
-`docs/decisions/2026-12-23-kitti-labor-kar-dontesi-keret.md`.
+alatt), `figyeld` (kevés minta vagy a CI tartalmazza a 0-t). A lista ROI
+szerint csökkenő sorrendben jelenik meg, így a legjobb karok elöl vannak.
+Részletek: `docs/decisions/2026-12-23-kitti-labor-kar-dontesi-keret.md`.
+
+A stratégia-készlet 2026-12-24-i bővítése (19 -> 51 kar) a piaconkénti
+riportban is látszik: a `market:<piac>` scope-ok a saját piacuk karjait
+mutatják, köztük az irányokat és a favorit/edge szűrőket. A labor továbbra
+is lapos tét, edge-kapu nélkül mér; nem ad fogadási tanácsot.
 
 ## Automatikus napi futás (worker)
 
@@ -107,7 +120,7 @@ holnapi összehasonlítás alapja.
 ## Riport
 
 ```bash
-footballctl kitty-bot lab-report --days 5            # napi `all` futások + verdikt
+footballctl kitty-bot lab-report --days 5            # napi `all` futások + verdikt (ROI szerint)
 footballctl kitty-bot lab-report --days 5 --all-scopes  # minden scope listája
 ```
 

@@ -76,12 +76,18 @@ pub enum ArmRule {
     BestProbabilityPerMatch,
     /// Odds >= küszöb és edge >= küszöb.
     OddsAtLeastWithEdge(f64, f64),
+    /// Csak adott piac, kalibrált edge >= küszöb.
+    MarketEdge(&'static str, f64),
+    /// Csak adott piac, odds < felső korlát.
+    MarketOddsBelow(&'static str, f64),
+    /// Kalibrált valószínűség >= küszöb (erős favorit minta).
+    ProbabilityAtLeast(f64),
 }
 
 #[derive(Debug, Clone)]
 pub struct LabArm {
-    pub name: &'static str,
-    pub description: &'static str,
+    pub name: String,
+    pub description: String,
     pub rule: ArmRule,
 }
 
@@ -97,108 +103,228 @@ pub const DEFAULT_LAB_MARKETS: [&str; 7] = [
     "away_clean_sheet",
 ];
 
+/// Kar-építő rövidítés a determinisztikus kar-listához.
+fn arm_entry(name: impl Into<String>, description: impl Into<String>, rule: ArmRule) -> LabArm {
+    LabArm {
+        name: name.into(),
+        description: description.into(),
+        rule,
+    }
+}
+
+/// Piac és rövid név a generált karokhoz (determinisztikus sorrend).
+const ARM_MARKETS: [(&str, &str); 7] = [
+    ("1x2", "1x2"),
+    ("ou", "ou"),
+    ("btts", "btts"),
+    ("dc", "dc"),
+    ("dnb", "dnb"),
+    ("home_clean_sheet", "home-clean-sheet"),
+    ("away_clean_sheet", "away-clean-sheet"),
+];
+
 /// A széles alap-készlet (lapos tét, edge-kapu nélkül). A sorrend
 /// determinisztikus, a riport ezt a sorrendet tartja.
+///
+/// 2026-12-24: a készlet stratégia-családokra bomlik, hogy a labor több
+/// mintázatot mérjen naponta:
+/// - globális karok (az eredeti 19),
+/// - piaconkénti alapmérték mind a 7 piacra,
+/// - piaconkénti irányok (1x2 hazai/vendég, ou over/under, btts igen/nem,
+///   dnb hazai/vendég, dc három kimenetel, clean sheet igen),
+/// - piaconkénti edge>=0.05 és favorit (odds < 2.0) karok,
+/// - modell-valószínűségi sávok (prob>=0.50, prob>=0.65).
+///
+/// A karok száma nagy (51), ezért a `tartsd` verdikt jelölt, nem bizonyított
+/// él: több egymást követő napon is a 0 felett kell lennie a CI-nek.
 pub fn default_arms() -> Vec<LabArm> {
-    vec![
-        LabArm {
-            name: "all-flat",
-            description: "minden jelölt, lapos tét",
-            rule: ArmRule::All,
-        },
-        LabArm {
-            name: "edge>=0.03",
-            description: "kalibrált edge legalább 3%",
-            rule: ArmRule::EdgeAtLeast(0.03),
-        },
-        LabArm {
-            name: "edge>=0.05",
-            description: "kalibrált edge legalább 5%",
-            rule: ArmRule::EdgeAtLeast(0.05),
-        },
-        LabArm {
-            name: "edge>=0.08",
-            description: "kalibrált edge legalább 8%",
-            rule: ArmRule::EdgeAtLeast(0.08),
-        },
-        LabArm {
-            name: "edge>=0.10",
-            description: "kalibrált edge legalább 10%",
-            rule: ArmRule::EdgeAtLeast(0.10),
-        },
-        LabArm {
-            name: "best-edge-per-match",
-            description: "meccsenként a legnagyobb edge-ű jelölt",
-            rule: ArmRule::BestEdgePerMatch,
-        },
-        LabArm {
-            name: "best-prob-per-match",
-            description: "meccsenként a legvalószínűbb jelölt",
-            rule: ArmRule::BestProbabilityPerMatch,
-        },
-        LabArm {
-            name: "high-odds>=3.5",
-            description: "magas odds vadászat (3.50+)",
-            rule: ArmRule::OddsAtLeast(3.5),
-        },
-        LabArm {
-            name: "high-odds>=5.0",
-            description: "magas odds vadászat (5.00+)",
-            rule: ArmRule::OddsAtLeast(5.0),
-        },
-        LabArm {
-            name: "high-odds-3.5-5.0",
-            description: "magas odds sáv (3.50–5.00)",
-            rule: ArmRule::OddsBetween(3.5, 5.0),
-        },
-        LabArm {
-            name: "high-odds>=3.5 & edge>=0.03",
-            description: "magas odds pozitív edge-dzsel",
-            rule: ArmRule::OddsAtLeastWithEdge(3.5, 0.03),
-        },
-        LabArm {
-            name: "favorites<2.0",
-            description: "favorit sáv (odds 2.00 alatt)",
-            rule: ArmRule::OddsBelow(2.0),
-        },
-        LabArm {
-            name: "odds-2.0-3.5",
-            description: "középső odds-sáv (2.00–3.50)",
-            rule: ArmRule::OddsBetween(2.0, 3.5),
-        },
-        LabArm {
-            name: "longshots>=4.0",
-            description: "hosszú odds sáv (4.00+)",
-            rule: ArmRule::OddsAtLeast(4.0),
-        },
-        LabArm {
-            name: "draw-hunt",
-            description: "csak 1x2 döntetlen",
-            rule: ArmRule::MarketOutcome("1x2", "draw"),
-        },
+    let mut arms: Vec<LabArm> = vec![
+        arm_entry("all-flat", "minden jelölt, lapos tét", ArmRule::All),
+        arm_entry(
+            "edge>=0.03",
+            "kalibrált edge legalább 3%",
+            ArmRule::EdgeAtLeast(0.03),
+        ),
+        arm_entry(
+            "edge>=0.05",
+            "kalibrált edge legalább 5%",
+            ArmRule::EdgeAtLeast(0.05),
+        ),
+        arm_entry(
+            "edge>=0.08",
+            "kalibrált edge legalább 8%",
+            ArmRule::EdgeAtLeast(0.08),
+        ),
+        arm_entry(
+            "edge>=0.10",
+            "kalibrált edge legalább 10%",
+            ArmRule::EdgeAtLeast(0.10),
+        ),
+        arm_entry(
+            "best-edge-per-match",
+            "meccsenként a legnagyobb edge-ű jelölt",
+            ArmRule::BestEdgePerMatch,
+        ),
+        arm_entry(
+            "best-prob-per-match",
+            "meccsenként a legvalószínűbb jelölt",
+            ArmRule::BestProbabilityPerMatch,
+        ),
+        arm_entry(
+            "high-odds>=3.5",
+            "magas odds vadászat (3.50+)",
+            ArmRule::OddsAtLeast(3.5),
+        ),
+        arm_entry(
+            "high-odds>=5.0",
+            "magas odds vadászat (5.00+)",
+            ArmRule::OddsAtLeast(5.0),
+        ),
+        arm_entry(
+            "high-odds-3.5-5.0",
+            "magas odds sáv (3.50–5.00)",
+            ArmRule::OddsBetween(3.5, 5.0),
+        ),
+        arm_entry(
+            "high-odds>=3.5 & edge>=0.03",
+            "magas odds pozitív edge-dzsel",
+            ArmRule::OddsAtLeastWithEdge(3.5, 0.03),
+        ),
+        arm_entry(
+            "favorites<2.0",
+            "favorit sáv (odds 2.00 alatt)",
+            ArmRule::OddsBelow(2.0),
+        ),
+        arm_entry(
+            "odds-2.0-3.5",
+            "középső odds-sáv (2.00–3.50)",
+            ArmRule::OddsBetween(2.0, 3.5),
+        ),
+        arm_entry(
+            "longshots>=4.0",
+            "hosszú odds sáv (4.00+)",
+            ArmRule::OddsAtLeast(4.0),
+        ),
+        arm_entry(
+            "draw-hunt",
+            "csak 1x2 döntetlen",
+            ArmRule::MarketOutcome("1x2", "draw"),
+        ),
         // Piaconkénti alapmérték a 2026-12-23-án bekötött piacokra (dc, dnb,
         // clean sheetek). Az odd_even egyelőre kimarad: nincs rá piaci ár.
-        LabArm {
-            name: "market-dc",
-            description: "csak dc piac (minden kimenetel)",
-            rule: ArmRule::Market("dc"),
-        },
-        LabArm {
-            name: "market-dnb",
-            description: "csak dnb piac (minden kimenetel)",
-            rule: ArmRule::Market("dnb"),
-        },
-        LabArm {
-            name: "market-home-clean-sheet",
-            description: "csak hazai kapott gól nélkül piac",
-            rule: ArmRule::Market("home_clean_sheet"),
-        },
-        LabArm {
-            name: "market-away-clean-sheet",
-            description: "csak vendég kapott gól nélkül piac",
-            rule: ArmRule::Market("away_clean_sheet"),
-        },
-    ]
+        arm_entry(
+            "market-dc",
+            "csak dc piac (minden kimenetel)",
+            ArmRule::Market("dc"),
+        ),
+        arm_entry(
+            "market-dnb",
+            "csak dnb piac (minden kimenetel)",
+            ArmRule::Market("dnb"),
+        ),
+        arm_entry(
+            "market-home-clean-sheet",
+            "csak hazai kapott gól nélkül piac",
+            ArmRule::Market("home_clean_sheet"),
+        ),
+        arm_entry(
+            "market-away-clean-sheet",
+            "csak vendég kapott gól nélkül piac",
+            ArmRule::Market("away_clean_sheet"),
+        ),
+    ];
+
+    // Piaconkénti alapmérték a még hiányzó három piacra (1x2, ou, btts).
+    for (market, slug) in ARM_MARKETS {
+        if matches!(
+            market,
+            "dc" | "dnb" | "home_clean_sheet" | "away_clean_sheet"
+        ) {
+            continue;
+        }
+        arms.push(arm_entry(
+            format!("market-{slug}"),
+            format!("csak {market} piac (minden kimenetel)"),
+            ArmRule::Market(market),
+        ));
+    }
+
+    // Piaconkénti irányok: egy konkrét kimenetel mintája.
+    let directions: [(&str, &str, &str, &str); 13] = [
+        ("1x2", "home", "1x2-home", "csak 1x2 hazai győzelem"),
+        ("1x2", "away", "1x2-away", "csak 1x2 vendég győzelem"),
+        ("ou", "over", "ou-over", "csak ou over"),
+        ("ou", "under", "ou-under", "csak ou under"),
+        ("btts", "yes", "btts-yes", "csak btts igen"),
+        ("btts", "no", "btts-no", "csak btts nem"),
+        ("dnb", "home", "dnb-home", "csak dnb hazai"),
+        ("dnb", "away", "dnb-away", "csak dnb vendég"),
+        (
+            "dc",
+            "home_draw",
+            "dc-home_draw",
+            "csak dc hazai vagy döntetlen",
+        ),
+        (
+            "dc",
+            "home_away",
+            "dc-home_away",
+            "csak dc hazai vagy vendég",
+        ),
+        (
+            "dc",
+            "draw_away",
+            "dc-draw_away",
+            "csak dc döntetlen vagy vendég",
+        ),
+        (
+            "home_clean_sheet",
+            "yes",
+            "home-clean-sheet-yes",
+            "csak hazai kapott gól nélkül (igen)",
+        ),
+        (
+            "away_clean_sheet",
+            "yes",
+            "away-clean-sheet-yes",
+            "csak vendég kapott gól nélkül (igen)",
+        ),
+    ];
+    for (market, outcome, name, description) in directions {
+        arms.push(arm_entry(
+            name,
+            description,
+            ArmRule::MarketOutcome(market, outcome),
+        ));
+    }
+
+    // Piaconkénti edge-küszöb és favorit-sáv.
+    for (market, slug) in ARM_MARKETS {
+        arms.push(arm_entry(
+            format!("{slug}-edge>=0.05"),
+            format!("{market}: kalibrált edge legalább 5%"),
+            ArmRule::MarketEdge(market, 0.05),
+        ));
+        arms.push(arm_entry(
+            format!("{slug}-favorites<2.0"),
+            format!("{market}: favorit (odds 2.00 alatt)"),
+            ArmRule::MarketOddsBelow(market, 2.0),
+        ));
+    }
+
+    // Modell-valószínűségi sávok: erős és közepes favorit minta.
+    arms.push(arm_entry(
+        "prob>=0.50",
+        "kalibrált valószínűség legalább 50%",
+        ArmRule::ProbabilityAtLeast(0.50),
+    ));
+    arms.push(arm_entry(
+        "prob>=0.65",
+        "kalibrált valószínűség legalább 65%",
+        ArmRule::ProbabilityAtLeast(0.65),
+    ));
+
+    arms
 }
 
 /// Egy kar eredménye. A `staked` lapos tét miatt a fogadások száma (1 egység/láb).
@@ -259,6 +385,18 @@ pub fn select_for_rule(rule: ArmRule, candidates: &[LabCandidate]) -> Vec<&LabCa
         ArmRule::BestProbabilityPerMatch => {
             best_per_match(candidates, |c| c.calibrated_probability())
         }
+        ArmRule::MarketEdge(market, min) => candidates
+            .iter()
+            .filter(|c| c.market == market && c.edge() >= min)
+            .collect(),
+        ArmRule::MarketOddsBelow(market, max) => candidates
+            .iter()
+            .filter(|c| c.market == market && c.odds < max)
+            .collect(),
+        ArmRule::ProbabilityAtLeast(min) => candidates
+            .iter()
+            .filter(|c| c.calibrated_probability() >= min)
+            .collect(),
     }
 }
 
@@ -334,8 +472,8 @@ pub fn score_arm(arm: &LabArm, candidates: &[LabCandidate]) -> ArmResult {
     let (roi_ci_low, roi_ci_high) = roi_interval(&returns);
 
     ArmResult {
-        arm: arm.name.to_string(),
-        description: arm.description.to_string(),
+        arm: arm.name.clone(),
+        description: arm.description.clone(),
         bets,
         matches: match_ids.len(),
         excluded,
@@ -564,8 +702,8 @@ mod tests {
 
     fn arm(name: &'static str, rule: ArmRule) -> LabArm {
         LabArm {
-            name,
-            description: "teszt",
+            name: name.to_string(),
+            description: "teszt".to_string(),
             rule,
         }
     }
@@ -856,7 +994,8 @@ mod tests {
 
     #[test]
     fn default_arms_are_deterministic_and_cover_the_base_set() {
-        let names: Vec<&str> = default_arms().iter().map(|a| a.name).collect();
+        let arms = default_arms();
+        let names: Vec<&str> = arms.iter().map(|a| a.name.as_str()).collect();
         assert_eq!(names[0], "all-flat");
         assert!(names.contains(&"high-odds>=3.5"));
         assert!(
@@ -871,9 +1010,93 @@ mod tests {
         assert!(!names.contains(&"market-odd-even"));
         assert!(names.contains(&"market-home-clean-sheet"));
         assert!(names.contains(&"market-away-clean-sheet"));
+        // 2026-12-24: a bővített stratégia-családok minden piacra.
+        for name in [
+            "market-1x2",
+            "market-ou",
+            "market-btts",
+            "1x2-home",
+            "1x2-away",
+            "ou-over",
+            "ou-under",
+            "btts-yes",
+            "btts-no",
+            "dnb-home",
+            "dnb-away",
+            "dc-home_draw",
+            "dc-home_away",
+            "dc-draw_away",
+            "home-clean-sheet-yes",
+            "away-clean-sheet-yes",
+            "1x2-edge>=0.05",
+            "ou-edge>=0.05",
+            "btts-edge>=0.05",
+            "dc-edge>=0.05",
+            "dnb-edge>=0.05",
+            "home-clean-sheet-edge>=0.05",
+            "away-clean-sheet-edge>=0.05",
+            "1x2-favorites<2.0",
+            "away-clean-sheet-favorites<2.0",
+            "prob>=0.50",
+            "prob>=0.65",
+        ] {
+            assert!(names.contains(&name), "hiányzó kar: {name}");
+        }
+        assert!(
+            !names
+                .iter()
+                .any(|n| n.starts_with("corners-") || n.starts_with("cards-")),
+            "a nem árazott piacok nem kapnak külön kart"
+        );
+        assert_eq!(arms.len(), 51, "a készlet mérete rögzített");
+        let mut unique = names.clone();
+        unique.sort_unstable();
+        unique.dedup();
+        assert_eq!(unique.len(), names.len(), "minden kar-név egyedi");
         assert_eq!(
             names,
-            default_arms().iter().map(|a| a.name).collect::<Vec<_>>()
+            default_arms()
+                .iter()
+                .map(|a| a.name.as_str())
+                .collect::<Vec<_>>()
+        );
+    }
+
+    #[test]
+    fn market_edge_and_favorite_rules_filter_by_market_and_threshold() {
+        // 1x2 home: p=0.99 → edge ~+0.48; 1x2 draw: p=0.20 → edge ~-0.3;
+        // ou over 2.50 oddson, p=0.60 (edge ~+0.1).
+        let cs = vec![
+            cand(1, "1x2", "home", 1.50, 0.99, 0.5),
+            cand(1, "1x2", "draw", 4.00, 0.20, 0.28),
+            cand(2, "ou", "over", 1.90, 0.60, 0.5),
+            cand(2, "ou", "under", 2.10, 0.40, 0.5),
+        ];
+        let one = score_arm(&arm("m", ArmRule::MarketEdge("1x2", 0.05)), &cs);
+        assert_eq!(one.bets, 1, "csak az 1x2 magas edge-ű lába");
+        let fav = score_arm(&arm("f", ArmRule::MarketOddsBelow("1x2", 2.0)), &cs);
+        assert_eq!(fav.bets, 1, "csak az 1x2 favorit (odds < 2.0)");
+        assert!((fav.avg_odds - 1.50).abs() < 1e-12);
+        let fav_ou = score_arm(&arm("fo", ArmRule::MarketOddsBelow("ou", 2.0)), &cs);
+        assert_eq!(fav_ou.bets, 1, "csak az ou favorit");
+    }
+
+    #[test]
+    fn probability_band_uses_calibrated_probability() {
+        // 1x2-n a kalibráció a magas p-t lehúzza: 0.60 → ~0.58, 0.80 → ~0.76.
+        // A 0.50 küszöb mindkettőt átengedi, a 0.65 csak a 0.80-asat.
+        let cs = vec![
+            cand(1, "1x2", "home", 1.70, 0.60, 0.5),
+            cand(1, "1x2", "away", 4.00, 0.20, 0.25),
+            cand(2, "1x2", "home", 1.25, 0.80, 0.75),
+        ];
+        assert_eq!(
+            score_arm(&arm("p50", ArmRule::ProbabilityAtLeast(0.50)), &cs).bets,
+            2
+        );
+        assert_eq!(
+            score_arm(&arm("p65", ArmRule::ProbabilityAtLeast(0.65)), &cs).bets,
+            1
         );
     }
 }

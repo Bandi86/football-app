@@ -11,28 +11,28 @@ fn t(s: &str) -> DateTime<Utc> {
 
 #[test]
 fn before_the_local_time_nothing_runs() {
-    // 2026-12-23: Budapest = UTC+1, tehát 04:59Z = 05:59 helyi.
+    // 2026-12-23: Budapest = UTC+1, tehát 07:14Z = 08:14 helyi.
     let cfg = ForecastConfig::default();
     assert_eq!(
-        plan(&cfg, t("2026-12-23T04:59:00Z"), None),
+        plan(&cfg, t("2026-12-23T07:14:00Z"), None),
         ForecastDecision::BeforeTime
     );
     assert!(matches!(
-        plan(&cfg, t("2026-12-23T05:00:00Z"), None),
+        plan(&cfg, t("2026-12-23T07:15:00Z"), None),
         ForecastDecision::Due { .. }
     ));
 }
 
 #[test]
 fn summer_time_shifts_the_local_clock() {
-    // 2026-07-15: Budapest = UTC+2, tehát 03:59Z = 05:59 helyi.
+    // 2026-07-15: Budapest = UTC+2, tehát 06:14Z = 08:14 helyi.
     let cfg = ForecastConfig::default();
     assert_eq!(
-        plan(&cfg, t("2026-07-15T03:59:00Z"), None),
+        plan(&cfg, t("2026-07-15T06:14:00Z"), None),
         ForecastDecision::BeforeTime
     );
     assert!(matches!(
-        plan(&cfg, t("2026-07-15T04:00:00Z"), None),
+        plan(&cfg, t("2026-07-15T06:15:00Z"), None),
         ForecastDecision::Due { .. }
     ));
 }
@@ -40,17 +40,17 @@ fn summer_time_shifts_the_local_clock() {
 #[test]
 fn the_window_is_48_hours_from_now() {
     let cfg = ForecastConfig::default();
-    let ForecastDecision::Due { cutoff, until } = plan(&cfg, t("2026-12-23T05:00:00Z"), None)
+    let ForecastDecision::Due { cutoff, until } = plan(&cfg, t("2026-12-23T07:15:00Z"), None)
     else {
         panic!("esedékesnek kell lennie");
     };
-    assert_eq!(cutoff, t("2026-12-23T05:00:00Z"));
+    assert_eq!(cutoff, t("2026-12-23T07:15:00Z"));
     assert_eq!(until - cutoff, Duration::hours(DEFAULT_WINDOW_HOURS));
     let custom = ForecastConfig {
         window_hours: 12,
         ..ForecastConfig::default()
     };
-    let ForecastDecision::Due { cutoff, until } = plan(&custom, t("2026-12-23T05:00:00Z"), None)
+    let ForecastDecision::Due { cutoff, until } = plan(&custom, t("2026-12-23T07:15:00Z"), None)
     else {
         panic!("esedékesnek kell lennie");
     };
@@ -60,7 +60,8 @@ fn the_window_is_48_hours_from_now() {
 #[test]
 fn a_recent_run_blocks_again_until_the_guard_expires() {
     let cfg = ForecastConfig::default();
-    let last = t("2026-12-23T12:00:00Z");
+    // 13:00Z = 14:00 helyi; +19h = 08:00Z = 09:00 helyi (már 08:15 után).
+    let last = t("2026-12-23T13:00:00Z");
     assert_eq!(
         plan(&cfg, last + Duration::hours(GUARD_HOURS - 1), Some(last)),
         ForecastDecision::AlreadyRan { last_run: last }
@@ -87,7 +88,7 @@ fn disabled_never_runs() {
 fn config_defaults_and_env_parsing() {
     let (cfg, warnings) = ForecastConfig::from_lookup(|_| None);
     assert_eq!(cfg, ForecastConfig::default());
-    assert_eq!(cfg.at, NaiveTime::from_hms_opt(6, 0, 0).unwrap());
+    assert_eq!(cfg.at, NaiveTime::from_hms_opt(8, 15, 0).unwrap());
     assert_eq!(cfg.window_hours, 72);
     assert!(warnings.is_empty());
 

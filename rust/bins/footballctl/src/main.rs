@@ -1732,7 +1732,14 @@ async fn main() -> Result<()> {
                 }
                 let latest = football_kittybot::lab_store::latest_all_runs(&pool).await?;
                 for run in &latest {
-                    let arms = football_kittybot::lab_store::run_arms(&pool, run.id).await?;
+                    let mut arms = football_kittybot::lab_store::run_arms(&pool, run.id).await?;
+                    // A legjobb ROI elöl: így a sikeres stratégiák azonnal látszanak.
+                    arms.sort_by(|a, b| {
+                        b.roi
+                            .total_cmp(&a.roi)
+                            .then_with(|| b.bets.cmp(&a.bets))
+                            .then_with(|| a.arm.cmp(&b.arm))
+                    });
                     println!();
                     println!(
                         "Legutóbbi all futás: {} ({}, ablak {} – {}, minta={}, meccs={})",

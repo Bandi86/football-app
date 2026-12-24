@@ -6,7 +6,7 @@
 //! darabszám-piacok (sárgalap 3.5/4.5/5.5, szöglet 8.5/9.5/10.5) Poisson +
 //! ellenfél-korrigált (IPF) modellel ugyanabból az as-of történetből.
 //!
-//! Őr: helyi (Europe/Budapest) idő szerint `FORECAST_AT` (alap 06:00) után
+//! Őr: helyi (Europe/Budapest) idő szerint `FORECAST_AT` (alap 08:15) után
 //! napi egyszer. A „már futott” állapot a memóriabeli és a DB-beli legutóbbi
 //! futásból jön (`analytics.prediction` legfrissebb `created_at`-ja a
 //! verzióra), ezért a daemon újraindítása nem futtat kétszer. Az ablak
@@ -48,8 +48,8 @@ pub const BLEND_MARKETS: &[&str] = &[
     "away_clean_sheet",
     "odd_even",
 ];
-/// Alapértelmezett helyi időpont: a 08:30-as mérés előtt.
-pub const DEFAULT_AT: &str = "06:00";
+/// Alapértelmezett helyi időpont: 8 óra után, a 08:30-as mérés előtt.
+pub const DEFAULT_AT: &str = "08:15";
 /// Alapértelmezett előretekintő ablak órában.
 pub const DEFAULT_WINDOW_HOURS: i64 = 72;
 /// A becslési történet ablaka napban (mint a gólmodellnél).
@@ -75,7 +75,7 @@ impl Default for ForecastConfig {
     fn default() -> Self {
         Self {
             enabled: true,
-            at: NaiveTime::from_hms_opt(6, 0, 0).expect("06:00 érvényes időpont"),
+            at: NaiveTime::from_hms_opt(8, 15, 0).expect("08:15 érvényes időpont"),
             window_hours: DEFAULT_WINDOW_HOURS,
         }
     }
@@ -101,7 +101,7 @@ impl ForecastConfig {
             Some(raw) => match NaiveTime::parse_from_str(raw.trim(), "%H:%M") {
                 Ok(at) => at,
                 Err(err) => {
-                    warnings.push(format!("FORECAST_AT hibás ({}): {raw}, alap: 06:00", err));
+                    warnings.push(format!("FORECAST_AT hibás ({}): {raw}, alap: 08:15", err));
                     default.at
                 }
             },
