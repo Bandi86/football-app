@@ -18,11 +18,19 @@
 
 /// Piaconkénti hőmérséklet, a modell saját predikcióiból tréningablakon
 /// illesztve (log-loss minimalizálás, grid search), tartalékablakon validating.
+///
+/// 2026-12-24: darabszám-piacok (as-of backtest 2026-11-01–12-22, tanító
+/// 11-01–11-25, validáló 11-26–12-22, over/under vonalakon):
+///   cards   T=1.2  (4.5-ön: valid Brier 0.2174 -> 0.2170)
+///   corners T=3.0  (9.5-ön: valid Brier 0.2633 -> 0.2492; a 8.5/10.5
+///                   vonal optimális T-je 2.7/2.8, ezért maradt 3.0)
 pub fn temperature(market: &str) -> f64 {
     match market.to_ascii_lowercase().as_str() {
         "1x2" => 1.3,
         "ou" => 2.0,
         "btts" => 3.0,
+        "cards" => 1.2,
+        "corners" => 3.0,
         // Ismeretlen piac: nincs mért hőmérséklet -> identitás.
         _ => 1.0,
     }
@@ -79,6 +87,10 @@ mod tests {
         assert!(transform("ou", p) > transform("1x2", p)); // T=2 > T=1.3
         assert!(transform("btts", p) > transform("ou", p));
         assert_eq!(transform("ah", p), p);
+        // Darabszám-piacok: a korrekció a magabiztos végeket 0.5 felé húzza.
+        assert!(transform("corners", 0.9) > transform("1x2", 0.9));
+        assert!(transform("cards", 0.9) < transform("1x2", 0.9));
+        assert!(transform("cards", 0.9) > 0.9);
     }
 
     #[test]

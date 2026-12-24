@@ -70,8 +70,26 @@ folytatva.
   `cargo build -p footballd` és az `install-footballd-agent.sh` parancsot
   elutasította, ezért a futó daemon még a régi API-t futtatja.
 
+## Utólagos kiegészítés 2 (esti szelet: kalibrálás + daemon)
+
+- [x] **Daemon újraépítés + telepítés** — `cargo build -p footballd --features obscura`
+  (11 s) + `install-footballd-agent.sh`; a logban 07:15:59-kor `footballd elindult
+  port=49372`. A `/v1/model/coverage?from=...&to=...` válaszol az új
+  `pred_cards`/`pred_corners` mezőkkel (bearer read token a runtime.json-ból).
+- [x] **Sárgalap/szöglet kalibrálás** — as-of backtest 2026-11-01–12-22
+  (tanító 11-01–11-25, validáló 11-26–12-22), ideiglenes illesztő teszttel
+  (utána törölve). Eredmény: sárgalap T = 1.2 (valid 4.5 Brier 0.2174 → 0.2170),
+  szöglet T = 3.0 (valid 9.5 Brier 0.2633 → 0.2492, jobb a Forebet 0.2555-nél).
+  A szöglet-modell gyenge (fitted meredekség 0.15); a 8.5/10.5 vonal
+  optimális T-je 2.7/2.8.
+- [x] Implementáció: `calibration::temperature` cards/corners ág,
+  `goals::count_market_quotes` hőmérséklet-transform + renormalizálás,
+  új verzió `dixon-coles-eb-v2-temp-opp-rho-blend-cntcal`.
+
 ## Következő döntési pont
 
-- Daemon újraépítés + telepítés (fenti nyitott pont).
-- Sárgalap/szöglet kalibrálás, vagy a szöglet-modell javítása (Poisson
-  helyett túlszórás kezelése).
+- A `-cntcal` verzió első napi futása (a daemon újraindítás után a 20 órás
+  őr a verzióra nem szól, mert nincs rá sor → a következő tick futtatja).
+- A Forebet napi trend és a mérés ellenőrzése a következő 06:00-s futás után.
+- A szöglet-modell érdemi javítása (Poisson helyett túlszóródás: negatív
+  binomiális vagy meccsszintű kovariánsok), ha kell.

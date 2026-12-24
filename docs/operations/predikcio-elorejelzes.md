@@ -6,7 +6,7 @@ becslés a cutoff (a futtatás ideje) ELŐTT lezárt meccsekből készül.
 
 ## Piacok és modell
 
-Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend` (2026-12-24 óta).
+Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend-cntcal` (2026-12-24 óta).
 
 - **Gólpiacok** (a meglévő motor): 1x2, btts, ou 0.5–4.5, dc, dnb, odd_even,
   home/away clean sheet, pontos eredmény (top 10 + other). Dixon–Coles +
@@ -20,7 +20,8 @@ Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend` (2026-12-24 óta).
   10.5. Poisson-eloszlás a csapatok ellenfél-korrigált (IPF) várható
   darabszámából (`fact.match_stats.home_yellow/away_yellow`,
   `home_corners/away_corners`), 365 napos ablak, 180 napos felezési idő,
-  `K = 8`. A hiányzó statisztika kimarad, nem nulla.
+  `K = 8`, hőmérséklet-kalibrálással (`-cntcal`: sárgalap T = 1.2, szöglet
+  T = 3.0). A hiányzó statisztika kimarad, nem nulla.
 
 A sorok az `analytics.prediction` táblába kerülnek (`quality = ok`,
 `as_of = cutoff`, `inputs_hash` a bemenetek ujjlenyomata).
@@ -119,9 +120,13 @@ meccs: 37 gólpiac + 6 sárgalap + 6 szöglet) írt a `-blend` verzióra.
 
 - A sárgalap/szöglet mérés a `fact.match_stats` lefedettségéhez kötött; a
   lezárt meccsek egy része (pl. sárgalapnál a minta ~21%-a) kimarad.
-- A darabszám-modell kalibrálatlan Poisson; a mérés alapján utólag
-  hőmérséklet-scaling adható rá (a calibrate érintetlenül hagyja a cards/
-  corners piacokat).
+- A darabszám-piacok hőmérséklet-kalibrálása 2026-11-01–12-22 as-of
+  backtesttel készült (tanító 11-01–11-25, validáló 11-26–12-22): sárgalap
+  4.5 valid Brier 0.2174 → 0.2170 (T = 1.2), szöglet 9.5 0.2633 → 0.2492
+  (T = 3.0; ezzel jobb a Forebet 0.2555-nél). A szöglet-modell
+  diszkriminációja gyenge (illesztett logisztikus meredekség 0.15), ezért a
+  T = 3.0 közel a bázisaránál hagyja a 9.5 vonal esélyét; a 8.5/10.5 vonal
+  optimális T-je 2.7/2.8, ott a 3.0 kicsit túl lapos.
 - A keverés csak ott hat, ahol van kickoff előtti piaci ár; a sárgalap és a
   szöglet nincs keverve (nincs hozzá `match_odds`).
 - A `prediction-compare-forebet` a `forebet.markets` blokkot olvassa; ha egy

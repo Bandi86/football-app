@@ -33,8 +33,8 @@ use crate::measurement::FailureThrottle;
 
 /// A napi előrejelzés modellverziója (gólpiacok + darabszám-piacok).
 /// 2026-12-24: a gólpiacok a kickoff előtti piaci árral keverve
-/// (`-blend`); a darabszám-piacok változatlanok.
-pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho-blend";
+/// (`-blend`), a darabszám-piacok hőmérséklet-kalibrálva (`-cntcal`).
+pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho-blend-cntcal";
 /// A modell súlya a modell–piac log-lineáris keverésben (a piacé a maradék).
 pub const BLEND_WEIGHT: f64 = 0.5;
 /// A keverésbe bevont piacok (csak `match_odds`; a Forebet nem számít).

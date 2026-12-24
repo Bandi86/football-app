@@ -6,6 +6,7 @@
 //! valóságban az alacsony eredmények (0-0, 1-0, 0-1, 1-1) gyakrabban és
 //! másképp fordulnak elő. A Dixon–Coles `tau` ezt korrigálja `rho` paraméterrel.
 
+use crate::calibration;
 use crate::margin::fair_odds;
 
 /// Poisson valószínűségi tömegfüggvény: P(X = k), `lambda > 0`.
@@ -244,7 +245,8 @@ pub fn poisson_over_under(lambda: f64, line: f64) -> Option<(f64, f64)> {
 }
 
 /// Darabszám-piac (sárgalap, szöglet) over/under ajánlatai a Poisson
-/// eloszlásból, a megadott vonalakra. A `market` kanonikus név
+/// eloszlásból, a megadott vonalakra, hőmérséklet-kalibrálással (a Poisson
+/// alulbecsli a darabszám szórását). A `market` kanonikus név
 /// (`cards`, `corners`); a kimenetelek `over`/`under`.
 pub fn count_market_quotes(
     market: &'static str,
@@ -257,17 +259,22 @@ pub fn count_market_quotes(
     let mut out = Vec::with_capacity(lines.len() * 2);
     for &line in lines {
         let (over, under) = poisson_over_under(lambda_total, line)?;
+        let mut probs = [
+            calibration::transform(market, over),
+            calibration::transform(market, under),
+        ];
+        calibration::renormalize_to(&mut probs, calibration::expected_sum(market));
         out.push(GoalMarketQuote {
             market,
             outcome: "over".to_string(),
             line,
-            probability: over,
+            probability: probs[0],
         });
         out.push(GoalMarketQuote {
             market,
             outcome: "under".to_string(),
             line,
-            probability: under,
+            probability: probs[1],
         });
     }
     Some(out)

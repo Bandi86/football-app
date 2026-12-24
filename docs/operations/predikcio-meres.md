@@ -130,6 +130,10 @@ A minta forrása a `stage.observation` (`aspect='match_odds'`): meccsenként a
 legkésőbbi kickoff előtti sor, azon belül egy fogadóiroda. Ugyanaz a meccs
 soha nem kever két pillanatot.
 
+A sárgalap és szöglet esély hőmérséklet-kalibrált (`cards` T = 1.2,
+`corners` T = 3.0, `dixon-coles-eb-v2-temp-opp-rho-blend-cntcal`). A régebbi
+`-blend` verzió sorai kalibrálatlan Poisson-os értékek.
+
 ## A dc / double_chance piac-alias
 
 A kétesély a mérésben **`dc`** néven szerepel, kanonikus kimenetekkel:
