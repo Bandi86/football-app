@@ -1194,3 +1194,72 @@ anyagosítási láncba.
 - [ ] Forrás-oldali hiány marad: tipplap napi odds szűködése (14 meccs),
   statsinfo.co 502, valamint a `trust.rs` `ops.source_trust` research odds
   osztálya (a `provisional` → `verified` átmenet a forrás-trust policy döntése).
+
+## 2026-12-24-i folytatás IX — napi részletes meccsadatok (keret, játékosstat, lövés, esemény)
+
+Branch: `feat/forebet-research-integracio` (`f178f01` alapján, külön worktree).
+
+### Induló mérés (2026-12-18…12-24, research detail JSON ↔ kanonikus DB, csak `source_entity_ref`-es meccsek)
+
+| JSON blokk | JSON+ref | DB | Hiány | Fő ok |
+|---|---:|---:|---:|---|
+| `events` → `fact.match_incidents` | 1582 | 1570 | 12 | fájlszűrő (`_espn` csak) |
+| `team_statistics` → `fact.match_team_stats` | 400 | 400 | 0 | a VIII. blokk javította |
+| `lineups` → `fact.match_lineups` | 405 | 306 | 99 | fájlszűrő (`_fm`/`_espn` csak) |
+| `player_statistics` → `fact.match_player_stats` | 89 | 24 | 65 | fájlszűrő (`_fm`/`_espn` csak) |
+| `shotmap` → `fact.match_shots` | 51 | 11 | 40 | fájlszűrő (`_fm`/`_espn` csak) |
+| `weather` → `fact.match_environment` | 1995 | 1994 | 1 | forrás-oldali/import-kihagyás |
+| `referee` → `fact.match_official` | 34 | 34 | 0 | — |
+
+### Két újabb fájlszűrő bug javítva (TDD)
+
+- [x] `rust/bins/footballctl/src/player_import.rs`: `is_player_detail_file()`
+  `_fm`/`_espn` (+ `fm-`/`espn-`) mellé `_ls`/`_fb` (+ `ls-`/`fb-`) – a research
+  LiveScore/Forebet fájlok ugyanabban a sémában hordozzák a `lineups`,
+  `player_statistics`, `shotmap` blokkokat. 1 új unit teszt (előbb piros).
+  `player-import --from 2026-12-01 --to 2026-12-24 --apply`:
+  **3708 fájl / 2755 játékosentitás / 27 623 lineup / 218 139 játékos-stat /
+  1418 lövés / 27 623 tagság sor**.
+- [x] `rust/bins/footballctl/src/incident_import.rs`:
+  `is_incident_detail_file()` `_espn` mellé `_fm`/`_ls`/`_fb` (+ prefixek);
+  a `choose_document()` továbbra is csak `espn:` UID-nál olvassa a gazdagabb
+  nyers fájlt, így nem írja felül az ESPN eseményeket. 1 új unit teszt.
+  `incident-import --from 2026-12-01 --to 2026-12-24 --apply`:
+  **3333 fájl / 1583 meccs / 16 509 esemény** (forrásonkénti teljes csere).
+
+### Ellenőrzések és végső lefedettség
+
+- [x] JSON→DB maradék 12-18..24: `events` **0**, `team_statistics` **0**,
+  `shotmap` **0**, `referee` **0**; `lineups` **29** (mind üres ESPN keret:
+  `starters: []`, `substitutes: []`, `status: reported` — forrás-oldali hiány),
+  `player_statistics` **1** (`espn:401930669`: a `player_statistics` elemekben
+  nincs `team_id`, a `player_import.rs` nem találgat oldalt),
+  `weather` **1** (`forebet:2537194`).
+- [x] 7 napos kanonikus fedettség (előtte → utána): `match_lineups`
+  **347 → 415**, `fact.match_player_stats` **290 → 355**, `fact.match_shots`
+  **11 → 49**, `fact.match_incidents` **1545 → 1558**; `match_insight` 1879,
+  `match_environment` 1753, `match_team_stats` 532, `match_stats` 558,
+  `odds_quote` 506 (1888 lezárt meccsből).
+- [x] `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
+  warnings`, `cargo build -p footballd --features obscura`, `cargo build -p
+  footballctl`: exit 0; 2 új unit teszt zöld.
+
+### Korrekció a VIII. blokk trust-diagnózisához
+
+- [x] A `Provisional` odds-trust állapot **nem** `ops.source_trust` ürességből
+  adódik: `group_by_provider` a `provider = None`-t önálló csoportnak veszi,
+  így `research`, `tipplap`, `footballdata` 3 független csoport; az
+  `ODDS_TOLERANCE_DEFAULT = 0.0` mellett a független bookmakerek záróárai
+  eltérnek (pl. `footballdata` B365 2.00/3.70/3.50 vs `research` LiveScore
+  2.00/3.80/3.40), tehát a `Provisional` a helyes kiértékelés. Trust policy
+  módosítás nem történt.
+
+### Visszaállítás és nyitott pontok
+
+- [x] Visszaállítás: `git revert` a két fájlszűrő commitjára; a tömeges
+  offline importok auditáltak (`ops.audit_event`, forrásonkénti teljes csere),
+  visszafordításuk a következő research ciklussal / `ops.audit_event`
+  alapján lehetséges.
+- [ ] Forrás-oldali maradék: 29 üres ESPN keret, 1 `team_id`-nélküli
+  `player_statistics` blokk, 1 hiányzó `weather`, tipplap napi odds szűködése
+  (14 meccs), statsinfo.co HTTP 502; ezek nem összerakási hibák.
