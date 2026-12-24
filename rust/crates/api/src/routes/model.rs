@@ -85,6 +85,9 @@ pub struct ModelCoverage {
     pub pred_odd_even: i64,
     pub pred_home_clean_sheet: i64,
     pub pred_away_clean_sheet: i64,
+    /// 2026-12-24: a darabszám-piacok (sárgalap 4.5, szöglet 9.5) is.
+    pub pred_cards: i64,
+    pub pred_corners: i64,
 }
 
 #[derive(Debug, Deserialize)]
@@ -164,6 +167,74 @@ pub async fn overview(
 
 /// Top-1 találatok száma a modellverzióra (a measurement tábla nem tárolja).
 async fn top1_hits(pool: &PgPool, model_version: &str, market: &str) -> Result<i64, AppError> {
+    // 2026-12-24: sárgalap/szöglet (a mérés vonalai: 4.5, 9.5), a tény a
+    // legfrissebb `fact.match_stats` sorból; hiányzó statisztika kimarad.
+    if matches!(market, "cards" | "corners") {
+        let (home_col, away_col, line) = if market == "cards" {
+            ("home_yellow", "away_yellow", 4.5)
+        } else {
+            ("home_corners", "away_corners", 9.5)
+        };
+        let sql = format!(
+            r#"
+            WITH p AS (
+              SELECT p.match_id,
+                     max(p.probability) FILTER (WHERE p.outcome='over') po,
+                     max(p.probability) FILTER (WHERE p.outcome='under') pu
+              FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
+              WHERE p.model_version=$1 AND p.market=$2 AND p.quality='ok'
+                AND p.line={line}
+                AND p.as_of <= m.kickoff_at
+              GROUP BY p.match_id)
+            SELECT count(*) FROM p
+              JOIN LATERAL (
+                SELECT s.{home_col}, s.{away_col}
+                  FROM fact.match_stats s
+                 WHERE s.match_id = p.match_id
+                 ORDER BY s.captured_at DESC
+                 LIMIT 1
+              ) s ON true
+            WHERE s.{home_col} IS NOT NULL AND s.{away_col} IS NOT NULL
+              AND po IS NOT NULL AND pu IS NOT NULL AND (
+              (po>=pu AND s.{home_col}+s.{away_col} > {line}) OR
+              (pu>po AND s.{home_col}+s.{away_col} < {line}))"#
+        );
+        return sqlx::query_scalar(&sql)
+            .bind(model_version)
+            .bind(market)
+            .fetch_one(pool)
+            .await
+            .map_err(crate::routes::model_internal);
+    }
+    // 2026-12-24: pontos eredmény — a legvalószínűbb kimenetel (az `other`
+    // is lehet) találata; az `other` akkor nyer, ha a végeredmény nincs a
+    // top 10 kimenetel között.
+    if market == "exact_score" {
+        let sql = r#"
+            WITH best AS (
+              SELECT p.match_id, p.outcome, p.probability,
+                     row_number() OVER (PARTITION BY p.match_id
+                                        ORDER BY p.probability DESC, p.outcome) AS rn
+              FROM analytics.prediction p JOIN core.match m ON m.id=p.match_id
+              WHERE p.model_version=$1 AND p.market='exact_score' AND p.quality='ok'
+                AND p.as_of <= m.kickoff_at)
+            SELECT count(*)
+              FROM best b JOIN core.match_result r ON r.match_id=b.match_id
+             WHERE b.rn=1 AND r.home_ft IS NOT NULL AND r.away_ft IS NOT NULL
+               AND ((b.outcome = r.home_ft || '-' || r.away_ft)
+                    OR (b.outcome='other' AND NOT EXISTS (
+                        SELECT 1 FROM analytics.prediction p2
+                          JOIN core.match m2 ON m2.id=p2.match_id
+                         WHERE p2.match_id=b.match_id AND p2.model_version=$1
+                           AND p2.market='exact_score' AND p2.quality='ok'
+                           AND p2.as_of <= m2.kickoff_at
+                           AND p2.outcome = r.home_ft || '-' || r.away_ft)))"#;
+        return sqlx::query_scalar(sql)
+            .bind(model_version)
+            .fetch_one(pool)
+            .await
+            .map_err(crate::routes::model_internal);
+    }
     let sql = match market {
         "1x2" => {
             r#"
@@ -384,7 +455,7 @@ pub async fn markets(
     path = "/v1/model/calibration",
     tag = "modell",
     summary = "Kalibrációs sávok piaconként",
-    params(("market" = Option<String>, Query, description = "1x2 | ou | btts (alap: 1x2)")),
+    params(("market" = Option<String>, Query, description = "1x2 | ou | btts | dc | dnb | odd_even | home_clean_sheet | away_clean_sheet | cards | corners (alap: 1x2)")),
     responses(
         (status = 200, body = Vec<ModelCalibration>),
         (status = 400, body = crate::error::ApiError),
@@ -428,7 +499,27 @@ pub async fn calibration(
         "odd_even" => {
             "CASE WHEN p.outcome='odd' AND (r.home_ft+r.away_ft)%2<>0 THEN 1 WHEN p.outcome='even' AND (r.home_ft+r.away_ft)%2=0 THEN 1 ELSE 0 END"
         }
+        // 2026-12-24: sárgalap/szöglet — a tény a legfrissebb statisztika.
+        "cards" => {
+            "CASE WHEN p.outcome='over' AND (s.home_yellow+s.away_yellow) > p.line THEN 1 WHEN p.outcome='under' AND (s.home_yellow+s.away_yellow) < p.line THEN 1 ELSE 0 END"
+        }
+        "corners" => {
+            "CASE WHEN p.outcome='over' AND (s.home_corners+s.away_corners) > p.line THEN 1 WHEN p.outcome='under' AND (s.home_corners+s.away_corners) < p.line THEN 1 ELSE 0 END"
+        }
         _ => return Err(AppError::bad_request("Ismeretlen piac")),
+    };
+    // A darabszám-piacok ténye a legfrissebb statisztika-sorból; ha nincs
+    // (vagy hiányos), a minta kimarad, nem nulla.
+    let (stats_join, stats_filter) = match q.market.as_str() {
+        "cards" | "corners" => (
+            " LEFT JOIN LATERAL (SELECT home_yellow, away_yellow, home_corners, away_corners FROM fact.match_stats st WHERE st.match_id=p.match_id ORDER BY st.captured_at DESC LIMIT 1) s ON true",
+            if q.market == "cards" {
+                " AND s.home_yellow IS NOT NULL AND s.away_yellow IS NOT NULL"
+            } else {
+                " AND s.home_corners IS NOT NULL AND s.away_corners IS NOT NULL"
+            },
+        ),
+        _ => ("", ""),
     };
     // DNB döntetlen = void (tét vissza), nem mindkét oldal vesztesége: a
     // döntetlen meccsek kimaradnak a kalibrációból (2026-12-23).
@@ -444,10 +535,10 @@ pub async fn calibration(
                   avg(({actual_expr})::int)::double precision AS actual
              FROM analytics.prediction p
              JOIN core.match m ON m.id=p.match_id
-             JOIN core.match_result r ON r.match_id=p.match_id
+             JOIN core.match_result r ON r.match_id=p.match_id{stats_join}
             WHERE p.model_version=$1 AND p.market=$2 AND p.quality='ok'
               AND p.as_of <= m.kickoff_at
-              AND r.home_ft IS NOT NULL AND r.away_ft IS NOT NULL{draw_filter}
+              AND r.home_ft IS NOT NULL AND r.away_ft IS NOT NULL{draw_filter}{stats_filter}
             GROUP BY 1 ORDER BY 1"#
     );
     #[derive(sqlx::FromRow)]
@@ -662,6 +753,8 @@ pub async fn coverage(
         pred_odd_even: i64,
         pred_home_clean_sheet: i64,
         pred_away_clean_sheet: i64,
+        pred_cards: i64,
+        pred_corners: i64,
     }
     let rows = sqlx::query_as::<_, Row>(
         // A `count(DISTINCT m.id)` kötelező: a predikció-JOIN nélküle
@@ -677,12 +770,14 @@ pub async fn coverage(
                   count(DISTINCT p.match_id) FILTER (WHERE p.market='dnb')::bigint AS pred_dnb,
                   count(DISTINCT p.match_id) FILTER (WHERE p.market='odd_even')::bigint AS pred_odd_even,
                   count(DISTINCT p.match_id) FILTER (WHERE p.market='home_clean_sheet')::bigint AS pred_home_clean_sheet,
-                  count(DISTINCT p.match_id) FILTER (WHERE p.market='away_clean_sheet')::bigint AS pred_away_clean_sheet
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='away_clean_sheet')::bigint AS pred_away_clean_sheet,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='cards')::bigint AS pred_cards,
+                  count(DISTINCT p.match_id) FILTER (WHERE p.market='corners')::bigint AS pred_corners
              FROM core.match m
              LEFT JOIN analytics.prediction p
                ON p.match_id=m.id AND p.model_version=$3
               AND p.market IN ('1x2','ou','btts','dc','dnb','odd_even',
-                               'home_clean_sheet','away_clean_sheet')
+                               'home_clean_sheet','away_clean_sheet','cards','corners')
             WHERE m.status='finished' AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $1 AND $2
             GROUP BY 1 ORDER BY 1"#,
     )
@@ -705,6 +800,8 @@ pub async fn coverage(
                 pred_odd_even: r.pred_odd_even,
                 pred_home_clean_sheet: r.pred_home_clean_sheet,
                 pred_away_clean_sheet: r.pred_away_clean_sheet,
+                pred_cards: r.pred_cards,
+                pred_corners: r.pred_corners,
             })
             .collect(),
     ))

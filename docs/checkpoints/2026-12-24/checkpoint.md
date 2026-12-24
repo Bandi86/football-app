@@ -53,7 +53,25 @@ folytatva.
   történt meg; a mérés már méri mindkét piacot.
 - A szöglet Brier kicsit rosszabb a Forebetnél (0.2618 vs 0.2555).
 
+## Utólagos kiegészítés (délutáni szelet)
+
+- [x] **API: sárgalap/szöglet/pontos eredmény** — `top1_hits` támogatja a
+  `cards` (4.5), `corners` (9.5) és `exact_score` piacot; a `/v1/model/calibration`
+  elfogadja a `cards`/`corners` piacot (a tény a legfrissebb
+  `fact.match_stats` sorból); a `/v1/model/coverage` válasz új
+  `pred_cards`/`pred_corners` mezőkkel bővült (additív).
+- [x] `cargo clippy --workspace --all-targets -- -D warnings` → 0;
+  `cargo test -p football-api -- --test-threads=1` → zöld (a párhuzamos
+  futás a teszt-DB advisory lock miatt elakad).
+- [x] Lemez-karbantartás: `rust/target/debug/deps` + `.fingerprint` törölve
+  (9 GiB), a PostgreSQL újraindítva (`brew services restart postgresql@18`),
+  mert a megtelt lemez miatt leállt.
+- [ ] **Daemon újraépítés + telepítés** az API-változással — a terminál a
+  `cargo build -p footballd` és az `install-footballd-agent.sh` parancsot
+  elutasította, ezért a futó daemon még a régi API-t futtatja.
+
 ## Következő döntési pont
 
+- Daemon újraépítés + telepítés (fenti nyitott pont).
 - Sárgalap/szöglet kalibrálás, vagy a szöglet-modell javítása (Poisson
   helyett túlszórás kezelése).
