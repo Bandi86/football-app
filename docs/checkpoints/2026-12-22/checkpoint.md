@@ -1060,3 +1060,66 @@ a párhuzamos `feat/kitti-labor-backtest` WIP érintetlen.
   `Ponte da Barca` 12-20) és `Lusitano Évora 1911` vs `Lusitano Ginasio
   Clube` kontextus-kérdése külön szelet; a daemon újraindítása a friss
   `footballd` binárissal és a 2 requeue-olt job feldolgozásának ellenőrzése.
+
+## 2026-12-24-i folytatás VII — `Chaves II` és `Lusitano Évora 1911` kontextusjavítás
+
+Branch: `feat/forebet-research-integracio` (`e292be6` alapján, külön worktree);
+a párhuzamos `feat/kitti-labor-backtest` WIP érintetlen.
+
+### Induló állapot
+
+- [x] A folytatás VI nyitott két kontextus-kérdése: a v1 `v1t-163`
+  (`Campeonato de Portugal Prio` 2026/27 `Ponte da Barca–Chaves` 12-20
+  `date_only`) valójában a `Chaves II`, valamint a `Lusitano Évora 1911`
+  és `Lusitano Ginasio Clube` két entitás ugyanazt a Liga 3-as klubot
+  fedi le ±1–2 napos forrás-eltolással; továbbá a `feat/kitti-labor-backtest`
+  ágon a `connection.rs` teszt 68 táblát várt az 55–57 migrációk után (70 van).
+
+### Elvégzett javítások
+
+- [x] `scripts/archive/2026-12/corrections-2026-12-24-chaves-ii-cdp-relink.sql`
+  (policy `chaves-ii-cdp-relink-2026-12-24`, dry-run → `-v apply=true`,
+  24 `match_team_relink` audit `old_row`-ral; rollback:
+  `rollback-2026-12-24-chaves-ii-cdp-relink.sql`): a `v1t-163` által
+  bizonyított 24 `Campeonato de Portugal Prio 2026/27` sor csapatoldala
+  `Chaves` → `Chaves II` (`01a24a32-1334-7222-afe4-2bbae07c76f1`).
+  Bizonyíték: 2026-08-16 Os Limianos 3:1 GD Chaves B / Chaves II
+  (SportyTrader, DiadeJogo, SoccerAssociation, FootyStats, BadB Stats),
+  2026-08-23 Chaves II 1:0 Rebordosa, 2026-09-06 Vinhais 1:2 Chaves II,
+  2026-09-13 Chaves II 1:0 Celoricense, 2026-12-20 Ponte da Barca 0:2
+  Chaves II (`research:forebet:2511893`). A `Chaves` főcsapat 2007–2013-as
+  `Campeonato de Portugal Prio` szezonjai és a 2026-os Liga Portugal 2 /
+  Portugal Cup meccsei változatlanok.
+- [x] `identity merge-team --via-alias --apply`:
+  `Lusitano Ginasio Clube` → `Lusitano Évora 1911` (14 meccs, 4 alias,
+  3 ref, 1 tabella, 20 játékos-spell, mind `eldobva 0`). A két entitás
+  2026/27-es meccsei ugyanazokat a fordulókat fedték le ±1–2 napos
+  v1/research dátumeltéréssel (pl. 10-09/10-11 Santarém 3:0, 10-24/10-25
+  Oliveirense 2:2, 11-01 Vitória de Sernache 0:1, 12-05/12-06 Caldas 2:2,
+  12-19/12-20 Louletano 1:0).
+- [x] `dedupe fixtures --from 2026-08-01 --to 2027-05-01 --apply` **5 merge**
+  (2 biztonságos + 3 S319b dátumon-átnyúló), majd 2 `dedupe pair` a
+  fennmaradó ±1–2 napos párokra: **összesen 7 merge**
+  (6 Lusitano + 1 `Ponte da Barca–Chaves II` 12-20 `date_only` áldozat).
+- [x] `rust/crates/storage/tests/connection.rs` (a
+  `feat/kitti-labor-backtest` ágon): 68 → **70 tábla**, indoklással
+  (`0055`: `kitti_lab.run`, `kitti_lab.arm_result`).
+
+### Ellenőrzések
+
+- [x] `dedupe fixtures --from 2026-08-01 --to 2027-05-01` dry-run:
+  **0 csoport / 0 biztonságos / 0 kockázatos**.
+- [x] `footballctl integrity-check match-refs`: 0 aktív match-ref meccs nélkül.
+- [x] `reverify` az érintett 36 napra (2026-08-08…2026-12-31):
+  **19 639 meccs kész, 0 hiba**.
+- [x] Végeredmény: 2026/27-es `Campeonato de Portugal Prio`-ban `Chaves`
+  0, `Chaves II` **24** meccs (12 hazai + 12 vendég); `Lusitano Évora 1911`
+  **213** meccs (20 a 2026/27-es ablakban), `Lusitano Ginasio Clube` 0.
+
+### Visszaállítás és nyitott pontok
+
+- [x] Visszaállítás: `rollback-2026-12-24-chaves-ii-cdp-relink.sql`,
+  `ops.entity_merge_archive` (1 sor) és `ops.dedupe_archive` (7 sor).
+- [ ] Következő pont: hiányzó odds/statisztika okainak forrás-onkénti
+  végigkövetése (MCP / Hermes / SearXNG / research / tipplap / statsinfo),
+  hogy a rendszer hogyan rakja össze az adatokat és van-e összerakási bug.
