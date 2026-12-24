@@ -1341,3 +1341,65 @@ Branch: `feat/forebet-research-integracio` (`329b433` alapján, külön worktree
   `player_statistics`, 1 `weather`, tipplap odds visszaesése, statsinfo.co
   502, FotMob 403; az `uf-mcp` `uf_gaps`/`uf_gap_plan` célzott hívása
   külön szelet lehet a konkrét hiányzó meccsekre.
+
+## 2026-12-24-i folytatás XI — statsinfo 502 diagnózis + duplikátumok újravizsgálata
+
+Branch: `feat/forebet-research-integracio` (`2339b57` alapján, külön worktree).
+
+### statsinfo.co 502 — átmeneti upstream/CloudFront hiba
+
+- [x] A korábban mért `Error: statsinfo letöltés sikertelen: ... (HTTP 502)`
+  (2026-12-20 feed) **átmeneti** volt: 2026-12-24-én a
+  `https://d3skketn98dcjt.cloudfront.net/apiv3/feed/1/2026-12-{18..24}/?o=dt`
+  mind a **7 nap HTTP 200**-t ad (`server: nginx/1.18.0`,
+  `x-powered-by: PHP/7.0.33`, `x-cache: Miss from cloudfront`), valós JSON
+  tartalommal. A `statsinfo_import.rs` lezárt napokra cache-el, így a kvóta
+  nem ég, 502 esetén a régi cache marad.
+- [x] `statsinfo-import --from 2026-12-18 --to 2026-12-24` dry-run:
+  **7 nap / 2241 feed-meccs / 1016 befejezett / 516 linkelt / 0 új sor** —
+  a statsinfo adatok már teljesek a kanonikus DB-ben (`match_stats` 244,
+  `match_team_stats` 241, `incidents` 112, `lineups` 42 meccs), az 502 nem
+  okozott adatvesztést.
+
+### Duplikátumok: három gyökér, 57 auditált merge
+
+- [x] **2026-12-24 jordán duplikátum** (`dedupe same-day` találta):
+  `Al-Jazeera–Al-Arabi` (`research:livescore:1919985`, `Pro League` JO) vs
+  `Al Jazeera Amman–Al Arabi Irbid` (`research:forebet:2567497`,
+  `Premier League` JO). Gyökér: a 12-24-i forebet review approve két új
+  entitást hagyott jóvá már létező jordán klubokra (`Al Jazeera Amman` =
+  `Al-Jazeera`, `Al Arabi Irbid` = `Al-Arabi` JO), és a research:forebet
+  külön verseny-entitást használt. Javítás: 2 `identity merge-team
+  --via-alias --apply` (eldobva 0) + `dedupe pair` (túlélő a prov=35-ös
+  livescore sor).
+- [x] **2026-12-23/24 albán cross-day duplikátum** (`dedupe variants
+  --allow-loose --cross-competition` találta): `FC Dinamo City–Tirana`
+  (`v1-2619382`, 12-23 `date_only`) vs `FC Dinamo City–KF Tirana`
+  (`research:livescore:1836801` + `forebet:2518691` + `openfoot`, 12-24
+  `exact`). Gyökér: `Tirana` (`v1t-4228`, 623 meccs) vs `KF Tirana`
+  (`research:fm:10029`, 16 meccs) entitás-szétválás + v1 1 napos eltolás.
+  Javítás: `merge-team --via-alias --apply` + `dedupe pair`.
+- [x] **2026-12-01…12-14 névváriáns duplikátumok**: a napi
+  `dedupe variants --allow-loose --cross-competition --apply` ciklus
+  **55 valódi duplikátumot** vont össze (pl. `Gent II–Virton` /
+  `Excelsior Virton`, `Jezero–Otrant` / `Otrant-Olympic`, `Werder
+  Bremen–Leverkusen`, `Primera Federación` és `Superliga`/`Liga II`
+  névváriáns párok), amelyeket a `dedupe fixtures` (azonos
+  `competition_id` + csapat-ID) és a `dedupe same-day` nem látott.
+
+### Ellenőrzések
+
+- [x] 2026-12-01…12-24 mind a 24 napra `dedupe variants --allow-loose
+  --cross-competition` és `dedupe same-day` dry-run: **0 maradék nap**.
+- [x] `dedupe fixtures --from 2026-11-01 --to 2026-12-24`: **0 csoport**.
+- [x] `integrity --from 2026-11-01 --to 2026-12-24`: duplikált kickoff 0,
+  duplikált fixture 0, feloldatlan cross-source 0, azonos pillanat 0,
+  azonos nap 0, árva provenance 0, failed job 0;
+  `eredményhiány miatt visszatartva` **3495 → 3472**, `lejárt scheduled`
+  **65 → 64**.
+- [x] `reverify` az érintett 16 napra: **7660 meccs, 0 hiba**.
+
+### Visszaállítás
+
+- [x] `ops.entity_merge_archive` (3 új sor) és `ops.dedupe_archive`
+  (57 új sor, teljes duplikátum payload-lal) alapján visszafordítható.
