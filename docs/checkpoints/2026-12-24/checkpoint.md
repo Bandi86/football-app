@@ -238,3 +238,24 @@ folytatva.
   `run_date`-ű `best_of_run` sort hagyhat; a 0058 migráció nem külön
   tranzakciós blokk; a worker `maybe_run` időkapus ágai csak a közös
   `LabConfig`/`plan` tesztekkel fedettek.
+
+## Utólagos kiegészítés 6b (délelőtti: daemon-élesítés + mai Best of)
+
+- [x] **Daemon újraépítés + telepítés** — `cargo build -p footballd
+  --features obscura` (a `quality='ok'` szűrővel) + `install-footballd-agent.sh`
+  10:27-kor; a naplóban `footballd elindult port=49372`, `worker elindult`.
+- [x] **Mai (2026-12-24) Best of** — a legfrissebb
+  `dixon-coles-eb-v2-temp-opp-rho-blend-w30-cntcal` modellből, 189 jelölt,
+  21 sávos meccs, 5 tipp (mind nyitott, kickoff 12:30–18:00 helyi):
+  Zob Ahan–Kheybar Khorramabad `home_clean_sheet/no` 1,50; Keciorengucu–
+  Kocaelispor `dc/home_draw` 1,59; Maccabi Ironi Kiryat Malakhi–Ironi
+  Tiberias `dc/home_draw` 1,66; Ironi Nesher–Maccabi Bnei Reineh
+  `dc/home_draw` 1,73; Olympique de Béja–CS Sfaxien `dc/home_draw` 1,51.
+  Kombinált odds 10,34, kombinált valószínűség 6,97%; eltárolva
+  (`best_of_ticket`, nyitott) a mai riporthoz; holnap a napi futás zárja.
+- [x] **Hasonló elvű labor-karok (v2, 2026-12-24-i all futás, 2026-11-24 –
+  12-23)** — `favorites<2.0`: 2502 láb, 65,5% találat, ROI −7,8%;
+  `prob>=0.50`: 1688, 68,0%, −9,8%; `prob>=0.65`: 950, 76,7%, −6,8%;
+  `best-prob-per-match`: 350, 80,9%, −0,4%; `1x2-favorites<2.0`: 232,
+  62,5%, −5,2%; `ou-favorites<2.0`: 413, 57,1%, −8,1%; `odds-2.0-3.5`:
+  1156, 32,3%, −18,4%.
