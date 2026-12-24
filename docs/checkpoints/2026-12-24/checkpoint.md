@@ -193,8 +193,10 @@ folytatva.
   `kitti_bot.*` érintetlen).
 - [x] **Napi worker** — `worker::best_of::maybe_run` a labor után, verziónként
   naponta egyszer (`LAB_*` ablak, `kitti_lab.best_of_run` a kész jel); a
-  `runner` hívja, hiba csak `warn`. A daemon még a régi binárist futtatja,
-  ezért az automatikus napi futás a következő daemon-telepítésig nem él.
+  `runner` hívja, hiba csak `warn`. A futó daemon binárisa már tartalmazza
+  (telepített `footballd` 10:10, a `napi Kitti Labor Best of` naplóval); az
+  éles automatikus futás 10:14-kor megtörtént (`versions=4, ran_versions=2`,
+  a hiányzó két temp verzió pótolva, a kézzel tárolt v1/v2 kimaradt).
 - [x] **CLI** — `footballctl kitty-bot best-of --from --to [--model-version]
   [--details] [--apply] [--run-date]`; a `lab-report --days N` új „5 Best of”
   szakaszt ír. Éles dev backtesztek (tárolva is, `run_date=2026-12-24`):
@@ -208,11 +210,15 @@ folytatva.
     `-w30-cntcal` verzió még nem szerepel a lezárt ablakban.
 - [x] **Ellenőrzések** — `cargo test --workspace -- --test-threads=1` →
   **1124 passed / 0 failed** (benne a 4 új `best_of` unit test, 1
-  integrációs teszt és 1 worker verzió-teszt); `cargo clippy -p
-  football-kittybot --all-targets`, `-p football-worker --lib`, `-p
-  footballctl --bin footballctl` → 0; `db-check.sh` → dev/test 73 tábla, test
-  0 sor. `cargo fmt --all --check` a más munkakönyvtárból származó
+  integrációs teszt és 1 worker verzió-teszt); `cargo clippy --workspace
+  --all-targets -- -D warnings` → 0; `db-check.sh` → dev/test 73 tábla
+  (a test DB-t a párhuzamos munka soraiból a zárás előtt `db-reset.sh`-val
+  újraürítettük). `cargo fmt --all --check` a más munkakönyvtárból származó
   `storage/tests/match_detail_odds_merge.rs` miatt nem zöld (a saját fájlok
   formázottak).
-- [ ] **Daemon újraépítés + telepítés** — launchd-telepítés, külön döntés;
-  a napi automatikus Best of futás emiatt még nem ellenőrzött élesben.
+- [x] **Daemon-élesítés és automatikus futás** — a futó `footballd` (10:10)
+  tartalmazza a Best of modult; a napló szerint 10:14-kor lefutott
+  (`napi Kitti Labor Best of verzió kész` × 2, majd `kész`, `versions=4,
+  ran_versions=2`, a már meglévő v1/v2 kimaradt). A következő napokban a
+  `best_of_run` sorok és a `lab-report` Best of szakasza ellenőrzi a napi
+  automatikus futást.
