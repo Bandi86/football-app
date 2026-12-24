@@ -736,11 +736,12 @@ mod tests {
     #[test]
     fn plan_waits_for_local_time_and_respects_the_guard() {
         let cfg = ForecastConfig::default();
+        // 2026-12-23: Budapest = UTC+1, 08:15 helyi = 07:15Z.
         assert_eq!(
-            plan(&cfg, t("2026-12-23T04:59:00Z"), None),
+            plan(&cfg, t("2026-12-23T07:14:00Z"), None),
             ForecastDecision::BeforeTime
         );
-        let ForecastDecision::Due { cutoff, until } = plan(&cfg, t("2026-12-23T05:00:00Z"), None)
+        let ForecastDecision::Due { cutoff, until } = plan(&cfg, t("2026-12-23T07:15:00Z"), None)
         else {
             panic!("esedékesnek kell lennie");
         };
@@ -749,18 +750,18 @@ mod tests {
             plan(
                 &cfg,
                 t("2026-12-23T12:00:00Z"),
-                Some(t("2026-12-23T05:00:00Z"))
+                Some(t("2026-12-23T07:15:00Z"))
             ),
             ForecastDecision::AlreadyRan {
-                last_run: t("2026-12-23T05:00:00Z")
+                last_run: t("2026-12-23T07:15:00Z")
             }
         );
-        // 20 óra után ismét esedékes.
+        // 20 óra után, a következő reggeli időpontban ismét esedékes.
         assert!(matches!(
             plan(
                 &cfg,
-                t("2026-12-24T05:00:00Z"),
-                Some(t("2026-12-23T05:00:00Z"))
+                t("2026-12-24T07:15:00Z"),
+                Some(t("2026-12-23T07:15:00Z"))
             ),
             ForecastDecision::Due { .. }
         ));

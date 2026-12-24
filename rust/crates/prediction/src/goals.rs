@@ -245,9 +245,10 @@ pub fn poisson_over_under(lambda: f64, line: f64) -> Option<(f64, f64)> {
 }
 
 /// Darabszám-piac (sárgalap, szöglet) over/under ajánlatai a Poisson
-/// eloszlásból, a megadott vonalakra, hőmérséklet-kalibrálással (a Poisson
-/// alulbecsli a darabszám szórását). A `market` kanonikus név
-/// (`cards`, `corners`); a kimenetelek `over`/`under`.
+/// eloszlásból, a megadott vonalakra, hőmérséklet-kalibrálással. A
+/// túlszóródás (negatív binomiális) kísérlet 2026-12-24-én nem hozott
+/// érdemi javulást a 9,5-es vonalon, ezért a Poisson marad. A `market`
+/// kanonikus név (`cards`, `corners`); a kimenetelek `over`/`under`.
 pub fn count_market_quotes(
     market: &'static str,
     lambda_total: f64,

@@ -16,11 +16,15 @@ use uuid::Uuid;
 use crate::lab::{self, BacktestReport, LabCandidate};
 
 /// A legfrissebb modellverzió az `analytics.prediction`-ből (ugyanaz a
-/// szabály, mint a mérés és az API legfrissebb verziója).
+/// szabály, mint a mérés és az API legfrissebb verziója): a legutóbb
+/// megjelent verzió (`min(as_of)`), nem a legnagyobb `as_of`-ú sor
+/// (2026-12-24: egy régi verzió új sorai nem nyomhatják el az újat).
 pub async fn latest_model_version(pool: &PgPool) -> Result<Option<String>> {
     let version: Option<String> = sqlx::query_scalar(
         "SELECT model_version FROM analytics.prediction
-          ORDER BY as_of DESC, created_at DESC LIMIT 1",
+          GROUP BY model_version
+          ORDER BY min(as_of) DESC, max(created_at) DESC, model_version DESC
+          LIMIT 1",
     )
     .fetch_optional(pool)
     .await

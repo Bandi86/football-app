@@ -54,8 +54,11 @@ A daemon worker ciklusa naponta egyszer, a tick után lefuttatja a mérést
 
 - **Mikor:** helyi (Europe/Budapest) idő szerint `MEASURE_AT` után egyszer.
 - **Ablak:** gördülő `MEASURE_WINDOW_DAYS` nap, a helyi mai napig.
-- **Verzió:** a legfrissebb rögzített predikció verziója (ugyanaz, mint az
-  API-nál). Ha van predikció, de nincs mért sor, az első kör mér.
+- **Verzió:** a legutóbb megjelent rögzített predikció verziója
+  (`min(as_of)` legkésőbbi; ugyanaz, mint az API-nál). 2026-12-24 óta a
+  legnagyobb `as_of`-ú sor nem dönt, mert egy régi verzió új sorai (pl.
+  kézi futtatás) így nem nyomják el az új verziót. Ha van predikció, de
+  nincs mért sor, az első kör mér.
 - **Dupla futás ellen:** ha az `analytics.measurement`-ben a verzióra van
   20 óránál fiatalabb sor, a kör kihagyja. Az újraindítás így nem futtat
   kétszer.

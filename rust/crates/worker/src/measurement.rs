@@ -295,8 +295,13 @@ fn memory_record_run(now: DateTime<Utc>) {
     }
 }
 
-const LATEST_MODEL_VERSION_SQL: &str =
-    "SELECT model_version FROM analytics.prediction ORDER BY as_of DESC LIMIT 1";
+// 2026-12-24: nem a legnagyobb `as_of` nyer, hanem a legutóbb megjelent
+// verzió (`min(as_of)`): egy régi verzió új sorai (pl. másik munkakönyvtár
+// vagy kézi futtatás) így nem nyomják el az új verziót.
+const LATEST_MODEL_VERSION_SQL: &str = "SELECT model_version FROM analytics.prediction
+     GROUP BY model_version
+     ORDER BY min(as_of) DESC, max(created_at) DESC, model_version DESC
+     LIMIT 1";
 const LAST_RUN_SQL: &str =
     "SELECT max(created_at) FROM analytics.measurement WHERE model_version=$1";
 

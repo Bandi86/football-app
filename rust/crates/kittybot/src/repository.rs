@@ -62,10 +62,15 @@ pub async fn fetch_candidates(
     // látni kell, ezért a "már elkezdődött" szűrés a hívó döntése
     // (`only_future` paraméter). A napi `generate` only_future=true-val fut,
     // a replay false-szal (ott a múltbeli nap nyers jelöltjeit méri).
+    // 2026-12-24: a dátum szerinti legfrissebb verzió a legutóbb megjelent
+    // (`min(as_of)`), nem a legnagyobb `as_of`-ú sor: egy régi verzió későbbi
+    // sorai nem nyomhatják el az új verziót.
     let latest_model: Option<String> = sqlx::query_scalar(
         "SELECT model_version FROM analytics.prediction
           WHERE as_of <= $1 AND quality='ok'
-          ORDER BY as_of DESC, created_at DESC LIMIT 1",
+          GROUP BY model_version
+          ORDER BY min(as_of) DESC, max(created_at) DESC, model_version DESC
+          LIMIT 1",
     )
     .bind(date.and_hms_opt(23, 59, 59).map(|naive| naive.and_utc()))
     .fetch_optional(pool)

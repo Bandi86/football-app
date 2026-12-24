@@ -396,7 +396,38 @@ async fn lab_backtest_scores_arms_from_predictions_and_pre_kickoff_odds() {
     assert_eq!(draw.bets, 1);
     assert!((draw.roi + 1.0).abs() < 1e-9);
 
-    // A legfrissebb verzió lekérése is működik (most 'lab-test').
+    // 2026-12-24: a régi verzió későbbi sorai nem nyomhatják el az újat.
+    // A `lab-old` korábban jelent meg (11-13), de van 12-24-i as_of-ú sora is.
+    for (market, outcome, probability, as_of) in [
+        ("1x2", "home", 0.60, "2026-11-13T12:00:00Z"),
+        ("1x2", "draw", 0.25, "2026-11-13T12:00:00Z"),
+        ("1x2", "away", 0.15, "2026-11-13T12:00:00Z"),
+        // 12-24: a régi verzió új sora, másik piacon (nincs kulcsütközés).
+        ("btts", "yes", 0.55, "2026-12-24T08:00:00Z"),
+    ] {
+        sqlx::query(
+            "INSERT INTO analytics.prediction
+             (id, match_id, model_version, market, outcome, line, probability,
+              fair_odds, edge, quality, inputs_hash, as_of)
+             VALUES ($1,$2,'lab-old',$3,$4,0,$5,2.0,0,'ok','h',$6)",
+        )
+        .bind(Uuid::now_v7())
+        .bind(match_id)
+        .bind(market)
+        .bind(outcome)
+        .bind(probability)
+        .bind(
+            chrono::DateTime::parse_from_rfc3339(as_of)
+                .expect("as_of")
+                .with_timezone(&chrono::Utc),
+        )
+        .execute(&pool)
+        .await
+        .expect("régi verzió predikció");
+    }
+
+    // A legfrissebb verzió a legutóbb megjelent (`min(as_of)`), marad a
+    // 'lab-test' (11-14), nem a 'lab-old' (11-13, de 12-24-i sora van).
     let latest = lab_repository::latest_model_version(&pool)
         .await
         .expect("latest");

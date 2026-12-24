@@ -118,8 +118,15 @@ fn default_min_edge() -> f64 {
 }
 
 async fn latest_model_version(pool: &PgPool) -> Result<String, AppError> {
+    // 2026-12-24: a legutóbb megjelent verzió (`min(as_of)`) a legfrissebb,
+    // nem az, amelyiknek a legnagyobb `as_of`-ú sora van (egy régi verzió új
+    // sorai nem nyomhatják el az újat). Ugyanez a szabály a mérésben és a
+    // laborban.
     sqlx::query_scalar::<_, String>(
-        "SELECT model_version FROM analytics.prediction ORDER BY as_of DESC LIMIT 1",
+        "SELECT model_version FROM analytics.prediction
+          GROUP BY model_version
+          ORDER BY min(as_of) DESC, max(created_at) DESC, model_version DESC
+          LIMIT 1",
     )
     .fetch_optional(pool)
     .await

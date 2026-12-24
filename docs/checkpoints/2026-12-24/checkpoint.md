@@ -112,6 +112,33 @@ folytatva.
   `/v1/health` válaszol. Ha a másik könyvtár újra telepít, a hiba visszatér —
   a két munkakönyvtár nem telepíthet ugyanoda.
 
+## Utólagos kiegészítés 4 (délutáni szelet: túlszóródás-kísérlet + verzió-bugfix)
+
+- [x] **Szöglet/sárgalap túlszóródás kísérlet (3. pont)** — negatív binomiális
+  modell (átlag = IPF lambda, `r` szórás-paraméter) + hőmérséklet közös
+  illesztése as-of backtesttel (2026-11-01–12-22, tanító 11-01–11-25,
+  validáló 11-26–12-22; 3 vonal/piac). Eredmény: a 9,5-es vonalon az NB
+  r=4 semleges (0,2492 → 0,2491), a 8,5-ön ront (0,2413 → 0,2478), a
+  10,5-ön kicsit javít (0,2432 → 0,2420); a sárgalapon nincs érdemi
+  változás. Ezért a Poisson + hőmérséklet marad (a kísérlet kódja
+  visszabontva, csak a döntés dokumentálva). A szöglet gyengesége a modell
+  diszkriminációjában van, nem az eloszlásban.
+- [x] **Bugfix: legfrissebb modellverzió** — a `latest_model_version` a
+  legnagyobb `as_of`-ú sort nézte, ezért egy régi verzió új sorai (08:47,
+  másik munkakönyvtár futtatása) elnyomták az új `-blend-cntcal` verziót
+  (08:38); az API, a mérés és a bot a régi verziót látta. Most a legutóbb
+  megjelent verzió nyer (`min(as_of)`), 4 helyen (API, mérés, labor,
+  bot repository). Ellenőrzés: dev DB SQL a `-blend-cntcal`-t adja; az API
+  `/v1/model/coverage` a `-cntcal`-ra néz (12-24: pred=0); új integrációs
+  teszt a `lab_backtest`-ben (régi verzió későbbi sora nem nyer).
+  `cargo fmt --check`, clippy 0, kitchenbot lib 37, worker lib 23,
+  `lab_backtest` 4 passed. Daemon újratelepítve (09:35, health 200).
+- [x] **Ismert környezeti konfliktus** — a másik munkakönyvtár
+  (`football-app-v2-bugfix`) ugyanabba az agent bin-be és DB-be ír; a
+  `dixon-coles-eb-v2-temp-opp-rho` 7499 új sora ma 08:47-kor innen jött.
+  A javítás után ez már nem nyomja el az új verziót, de a két daemon
+  ugyanazon a DB-n továbbra is ütközhet.
+
 ## Következő döntési pont
 
 - A `-cntcal` verzió első napi futása (a daemon újraindítás után a 20 órás
