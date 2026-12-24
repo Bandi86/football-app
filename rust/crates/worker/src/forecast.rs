@@ -10,7 +10,7 @@
 //! napi egyszer. A „már futott” állapot a memóriabeli és a DB-beli legutóbbi
 //! futásból jön (`analytics.prediction` legfrissebb `created_at`-ja a
 //! verzióra), ezért a daemon újraindítása nem futtat kétszer. Az ablak
-//! `FORECAST_WINDOW_HOURS` óra (alap 48) a mostani időponttól.
+//! `FORECAST_WINDOW_HOURS` óra (alap 72) a mostani időponttól.
 //!
 //! Tiszta modell: a számítás a `football-prediction` crate-ben él; ez a modul
 //! csak az as-of adatbetöltést és a kanonikus írást (`analytics.prediction`)
@@ -23,7 +23,7 @@ use std::time::Instant;
 use anyhow::{Context, Result};
 use chrono::{DateTime, Duration, NaiveTime, Utc};
 use chrono_tz::Europe::Budapest;
-use football_prediction::{calibration, fit, goals};
+use football_prediction::{calibration, fit, goals, market};
 use football_storage::repositories::analytics::{self, CountStat, NewPrediction};
 use sha2::{Digest, Sha256};
 use sqlx::PgPool;
@@ -32,11 +32,26 @@ use uuid::Uuid;
 use crate::measurement::FailureThrottle;
 
 /// A napi előrejelzés modellverziója (gólpiacok + darabszám-piacok).
-pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho";
+/// 2026-12-24: a gólpiacok a kickoff előtti piaci árral keverve
+/// (`-blend`); a darabszám-piacok változatlanok.
+pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho-blend";
+/// A modell súlya a modell–piac log-lineáris keverésben (a piacé a maradék).
+pub const BLEND_WEIGHT: f64 = 0.5;
+/// A keverésbe bevont piacok (csak `match_odds`; a Forebet nem számít).
+pub const BLEND_MARKETS: &[&str] = &[
+    "1x2",
+    "ou",
+    "btts",
+    "dc",
+    "dnb",
+    "home_clean_sheet",
+    "away_clean_sheet",
+    "odd_even",
+];
 /// Alapértelmezett helyi időpont: a 08:30-as mérés előtt.
 pub const DEFAULT_AT: &str = "06:00";
 /// Alapértelmezett előretekintő ablak órában.
-pub const DEFAULT_WINDOW_HOURS: i64 = 48;
+pub const DEFAULT_WINDOW_HOURS: i64 = 72;
 /// A becslési történet ablaka napban (mint a gólmodellnél).
 pub const HISTORY_DAYS: i64 = 365;
 /// Ennyi órán belüli korábbi futás után a napi őr kihagyja az előrejelzést.
@@ -290,6 +305,12 @@ async fn run_due(
                 elapsed_ms,
                 "napi előrejelzés kész"
             );
+            // Napi Forebet-trend: az utolsó 3 nap as-of összehasonlítása az
+            // előző 3 nappal (csak napló; a hiba nem érinti az előrejelzést).
+            let today = now.with_timezone(&Budapest).date_naive();
+            if let Err(err) = crate::forebet_compare::log_trend(pool, today, 3).await {
+                tracing::warn!(error = %err, "Forebet-összehasonlítás napi trend hiba");
+            }
             Ok(ForecastOutcome::Ran {
                 matches: summary.matches,
                 predicted: summary.predicted,
@@ -419,6 +440,110 @@ pub fn apply_temperature(quotes: &mut [goals::GoalMarketQuote]) {
     }
 }
 
+/// A gólpiac-ajánlatokat a piaci fair valószínűségekkel keveri
+/// (`market::blend_log_linear`, modell súly `BLEND_WEIGHT`). Ahol nincs
+/// piaci ár vagy hiányos a kimenetel-készlet, a modell értéke marad.
+pub fn blend_quotes(
+    quotes: &mut [goals::GoalMarketQuote],
+    market_probs: &HashMap<String, Vec<f64>>,
+) {
+    let mut groups: HashMap<(&'static str, u64), Vec<usize>> = HashMap::new();
+    for (i, q) in quotes.iter().enumerate() {
+        groups
+            .entry((q.market, q.line.to_bits()))
+            .or_default()
+            .push(i);
+    }
+    for indices in groups.values() {
+        let market_name = quotes[indices[0]].market;
+        if !BLEND_MARKETS.contains(&market_name) {
+            continue;
+        }
+        let Some(canonical) = market::canonical_outcomes(market_name) else {
+            continue;
+        };
+        let Some(market_vec) = market_probs.get(market_name) else {
+            continue;
+        };
+        if market_vec.len() != canonical.len() {
+            continue;
+        }
+        let mut model_vec = vec![0.0_f64; canonical.len()];
+        let mut seen = vec![false; canonical.len()];
+        for &i in indices {
+            let Some(pos) = canonical
+                .iter()
+                .position(|outcome| *outcome == quotes[i].outcome)
+            else {
+                continue;
+            };
+            model_vec[pos] = quotes[i].probability;
+            seen[pos] = true;
+        }
+        if !seen.iter().all(|s| *s) {
+            continue;
+        }
+        let Some(blended) =
+            market::blend_log_linear(market_name, &model_vec, market_vec, BLEND_WEIGHT)
+        else {
+            continue;
+        };
+        for &i in indices {
+            let Some(pos) = canonical
+                .iter()
+                .position(|outcome| *outcome == quotes[i].outcome)
+            else {
+                continue;
+            };
+            quotes[i].probability = blended[pos];
+        }
+    }
+}
+
+/// Piaci fair valószínűségek a közelgő meccsekre (kickoff előtti utolsó
+/// megfigyelés), piaconként kanonikus kimenetel-sorrendben. Csak olvas.
+pub async fn load_upcoming_market_probs(
+    pool: &PgPool,
+    cutoff: DateTime<Utc>,
+    until: DateTime<Utc>,
+) -> Result<HashMap<(Uuid, String), Vec<f64>>> {
+    let mut out = HashMap::new();
+    for market_name in BLEND_MARKETS {
+        for row in analytics::prematch_market_samples(pool, cutoff, until, market_name).await? {
+            let prices: Vec<f64> = match row.odds_c {
+                Some(c) => vec![row.odds_a, row.odds_b, c],
+                None => vec![row.odds_a, row.odds_b],
+            };
+            if let Some(fair) = market::fair_probabilities(market_name, &prices) {
+                out.insert((row.match_id, (*market_name).to_owned()), fair);
+            }
+        }
+    }
+    Ok(out)
+}
+
+/// Piaci fair valószínűségek a lezárt meccsekre (a `[from, to]` kickoff-nap
+/// ablakban), a backtest-összehasonlításhoz. Csak olvas.
+pub async fn load_closed_market_probs(
+    pool: &PgPool,
+    from: chrono::NaiveDate,
+    to: chrono::NaiveDate,
+) -> Result<HashMap<(Uuid, String), Vec<f64>>> {
+    let mut out = HashMap::new();
+    for market_name in BLEND_MARKETS {
+        for row in analytics::observation_market_samples(pool, from, to, market_name).await? {
+            let prices: Vec<f64> = match row.odds_c {
+                Some(c) => vec![row.odds_a, row.odds_b, c],
+                None => vec![row.odds_a, row.odds_b],
+            };
+            if let Some(fair) = market::fair_probabilities(market_name, &prices) {
+                out.insert((row.match_id, (*market_name).to_owned()), fair);
+            }
+        }
+    }
+    Ok(out)
+}
+
 /// Darabszám-modell (sárgalap vagy szöglet): Poisson-eloszlás a csapatok
 /// ellenfél-korrigált (IPF) várható darabszámából.
 pub struct CountModel {
@@ -530,6 +655,8 @@ pub async fn run_daily(
     let corners_model = CountModel::from_history(cutoff, &corners, "corners", CORNER_LINES);
 
     let upcoming = analytics::forecast_matches(pool, cutoff, window_hours).await?;
+    let market_probs =
+        load_upcoming_market_probs(pool, cutoff, cutoff + Duration::hours(window_hours)).await?;
     let mut summary = ForecastSummary {
         matches: upcoming.len(),
         ..ForecastSummary::default()
@@ -546,7 +673,18 @@ pub async fn run_daily(
         if let Some(pred) = goals_model.predict(match_row.home, match_row.away, true) {
             report["lambda_home"] = serde_json::json!(pred.params.lambda_home);
             report["lambda_away"] = serde_json::json!(pred.params.lambda_away);
-            outcomes.extend(pred.quotes.iter().map(outcome_row));
+            let mut quotes = pred.quotes;
+            let match_market: HashMap<String, Vec<f64>> = BLEND_MARKETS
+                .iter()
+                .filter_map(|m| {
+                    market_probs
+                        .get(&(match_row.id, (*m).to_owned()))
+                        .map(|p| ((*m).to_owned(), p.clone()))
+                })
+                .collect();
+            blend_quotes(&mut quotes, &match_market);
+            report["blended_markets"] = serde_json::json!(match_market.len());
+            outcomes.extend(quotes.iter().map(outcome_row));
         }
         if let Some(model) = &cards_model
             && let Some(quotes) = model.predict(match_row.home, match_row.away)
@@ -606,7 +744,7 @@ mod tests {
         else {
             panic!("esedékesnek kell lennie");
         };
-        assert_eq!(until - cutoff, Duration::hours(48));
+        assert_eq!(until - cutoff, Duration::hours(72));
         assert_eq!(
             plan(
                 &cfg,
@@ -642,6 +780,7 @@ mod tests {
         assert!(!cfg.enabled);
         assert_eq!(cfg.at, ForecastConfig::default().at);
         assert_eq!(cfg.window_hours, DEFAULT_WINDOW_HOURS);
+        assert_eq!(cfg.window_hours, 72);
         assert_eq!(warnings.len(), 2);
     }
 

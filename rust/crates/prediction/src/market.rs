@@ -7,9 +7,9 @@
 //!
 //! Tiszta modul: nem olvas adatbázist és nem ír entitást.
 
-/// A mérésben szereplő piacok: a három eddig mért piac és a Kitti Bot
-/// piac-készlete. Az `exact_score` kimarad, mert nincs kanonikus árajánlata,
-/// így nincs mihez mérni.
+/// A mérésben szereplő piacok: a Kitti Bot piac-készlete, a sárgalap és a
+/// szöglet (2026-12-23), valamint a pontos eredmény (dinamikus
+/// kimenetel-készlet: top 10 + other, ezért külön címkés mérési út).
 pub const MEASURED_MARKETS: &[&str] = &[
     "1x2",
     "ou",
@@ -19,6 +19,9 @@ pub const MEASURED_MARKETS: &[&str] = &[
     "odd_even",
     "home_clean_sheet",
     "away_clean_sheet",
+    "cards",
+    "corners",
+    "exact_score",
 ];
 
 /// A piac kimenetelei kanonikus sorrendben. `None`: nem mért piac.
@@ -31,6 +34,7 @@ pub fn canonical_outcomes(market: &str) -> Option<&'static [&'static str]> {
         "dnb" => &["home", "away"],
         "odd_even" => &["odd", "even"],
         "home_clean_sheet" | "away_clean_sheet" => &["yes", "no"],
+        "cards" | "corners" => &["over", "under"],
         _ => return None,
     })
 }
@@ -98,6 +102,77 @@ pub fn settled(market: &str, outcome: &str, line: f64, home_ft: i16, away_ft: i1
         },
         _ => return None,
     })
+}
+
+/// Darabszám-piac (sárgalap, szöglet) kimenetele a teljes darabszámból.
+/// `None`: ismeretlen piac/kimenetel, negatív darabszám, vagy a vonal pont
+/// egyenlő a végösszeggel (fél egész vonalnál ez nem fordul elő).
+pub fn settled_count(market: &str, outcome: &str, line: f64, total: i32) -> Option<bool> {
+    if !matches!(market, "cards" | "corners") || !line.is_finite() || total < 0 {
+        return None;
+    }
+    let total = f64::from(total);
+    if (total - line).abs() < 1e-9 {
+        return None;
+    }
+    match outcome {
+        "over" => Some(total > line),
+        "under" => Some(total < line),
+        _ => None,
+    }
+}
+
+/// Címkés (dinamikus kimenetel-készletű) piac Brier-pontszáma, például a
+/// pontos eredmény (top 10 + other): a kimenetelek átlagos négyzetes hibája.
+/// `None`: hiányos vagy érvénytelen vektor, vagy a valódi címke nincs a
+/// kimenetelek között.
+pub fn labeled_brier(probabilities: &[f64], labels: &[String], actual: &str) -> Option<f64> {
+    if probabilities.len() != labels.len() || probabilities.is_empty() {
+        return None;
+    }
+    if !labels.iter().any(|label| label == actual) {
+        return None;
+    }
+    if probabilities
+        .iter()
+        .any(|p| !p.is_finite() || *p < 0.0 || *p > 1.0)
+    {
+        return None;
+    }
+    let sum: f64 = labels
+        .iter()
+        .zip(probabilities)
+        .map(|(label, p)| {
+            let y = if label == actual { 1.0 } else { 0.0 };
+            (p - y) * (p - y)
+        })
+        .sum();
+    Some(sum / probabilities.len() as f64)
+}
+
+/// Címkés piac log-loss-a: `-ln(p_actual)`.
+pub fn labeled_log_loss(probabilities: &[f64], labels: &[String], actual: &str) -> Option<f64> {
+    if probabilities.len() != labels.len() || probabilities.is_empty() {
+        return None;
+    }
+    let index = labels.iter().position(|label| label == actual)?;
+    let p = probabilities[index];
+    if !p.is_finite() || p <= 0.0 || p >= 1.0 {
+        return None;
+    }
+    Some(-p.ln())
+}
+
+/// A címkés piac „nincs információ” bázis-Brierje `outcomes` kimenetelre
+/// (egyenletes 1/k valószínűségek).
+pub fn labeled_baseline_brier(outcomes: usize) -> Option<f64> {
+    if outcomes == 0 {
+        return None;
+    }
+    let k = outcomes as f64;
+    let p = 1.0 / k;
+    let sum = (p - 1.0) * (p - 1.0) + (k - 1.0) * p * p;
+    Some(sum / k)
 }
 
 /// A lejátszott kimenetel indexe a kanonikus sorrendben.
@@ -240,6 +315,53 @@ pub fn fair_probabilities(market: &str, prices: &[f64]) -> Option<Vec<f64>> {
     Some(probabilities)
 }
 
+/// Log-lineáris keverés: a modell és a piac valószínűségeinek geometriai
+/// átlaga `model_weight` súllyal (`0` = csak piac, `1` = csak modell), majd a
+/// piac skálájára normálva (kizáró piacon összeg 1, a dc-nél összeg 2).
+/// `None`: hiányos vagy érvénytelen vektor.
+pub fn blend_log_linear(
+    market: &str,
+    model: &[f64],
+    market_probs: &[f64],
+    model_weight: f64,
+) -> Option<Vec<f64>> {
+    let expected = canonical_outcomes(market)?.len();
+    if model.len() != expected
+        || market_probs.len() != expected
+        || !model_weight.is_finite()
+        || !(0.0..=1.0).contains(&model_weight)
+    {
+        return None;
+    }
+    let valid = |p: f64| p.is_finite() && p > 0.0 && p <= 1.0;
+    if !model.iter().all(|p| valid(*p)) || !market_probs.iter().all(|p| valid(*p)) {
+        return None;
+    }
+    let model_sum: f64 = model.iter().sum();
+    let market_sum: f64 = market_probs.iter().sum();
+    if model_sum <= 0.0 || market_sum <= 0.0 {
+        return None;
+    }
+    let mut blended: Vec<f64> = model
+        .iter()
+        .zip(market_probs)
+        .map(|(m, k)| {
+            let pm = (m / model_sum).clamp(1e-9, 1.0);
+            let pk = (k / market_sum).clamp(1e-9, 1.0);
+            (model_weight * pm.ln() + (1.0 - model_weight) * pk.ln()).exp()
+        })
+        .collect();
+    let sum: f64 = blended.iter().sum();
+    if !sum.is_finite() || sum <= 0.0 {
+        return None;
+    }
+    let target = crate::calibration::expected_sum(market);
+    for p in &mut blended {
+        *p = (*p / sum * target).clamp(1e-9, 1.0);
+    }
+    Some(blended)
+}
+
 /// Bázis („nincs információ”) valószínűségek a piachoz.
 ///
 /// Kizáró piacokon egyenletes eloszlás; a `dc`-nél kiválasztásonként 0.5,
@@ -261,15 +383,70 @@ mod tests {
     use super::*;
 
     #[test]
+    fn blend_moves_toward_the_market_and_keeps_the_scale() {
+        let model = [0.7, 0.2, 0.1];
+        let market = [0.5, 0.3, 0.2];
+        let mixed = blend_log_linear("1x2", &model, &market, 0.5).unwrap();
+        let sum: f64 = mixed.iter().sum();
+        assert!((sum - 1.0).abs() < 1e-12);
+        assert!(mixed[0] < model[0] && mixed[0] > market[0]);
+        // Súly 1: a modell, súly 0: a piac.
+        let only_model = blend_log_linear("1x2", &model, &market, 1.0).unwrap();
+        for (a, b) in only_model.iter().zip(&model) {
+            assert!((a - b).abs() < 1e-9);
+        }
+        let only_market = blend_log_linear("1x2", &model, &market, 0.0).unwrap();
+        for (a, b) in only_market.iter().zip(&market) {
+            assert!((a - b).abs() < 1e-9);
+        }
+        // A dc skálája 2 marad.
+        let dc = blend_log_linear("dc", &[0.7, 0.8, 0.5], &[0.6, 0.7, 0.6], 0.5).unwrap();
+        let dc_sum: f64 = dc.iter().sum();
+        assert!((dc_sum - 2.0).abs() < 1e-9, "dc összeg {dc_sum}");
+        assert!(blend_log_linear("1x2", &model, &market, 1.5).is_none());
+        assert!(blend_log_linear("1x2", &[0.7, 0.3], &market, 0.5).is_none());
+    }
+
+    #[test]
     fn measured_markets_have_canonical_outcomes() {
-        assert_eq!(MEASURED_MARKETS.len(), 8);
+        assert_eq!(MEASURED_MARKETS.len(), 11);
         for market in MEASURED_MARKETS {
+            if *market == "exact_score" {
+                // Dinamikus kimenetel-készlet: címkés mérési út.
+                assert!(canonical_outcomes(market).is_none());
+                continue;
+            }
             let outcomes = canonical_outcomes(market).expect("mért piac kimenetelei");
             assert!(!outcomes.is_empty(), "{market}");
             assert!(baseline_probabilities(market, outcomes.len()).is_some());
         }
-        assert!(canonical_outcomes("exact_score").is_none());
         assert!(canonical_outcomes("ismeretlen").is_none());
+    }
+
+    #[test]
+    fn count_markets_settle_on_the_line_and_brier_works() {
+        assert_eq!(settled_count("cards", "over", 4.5, 5), Some(true));
+        assert_eq!(settled_count("cards", "under", 4.5, 5), Some(false));
+        assert_eq!(settled_count("corners", "under", 9.5, 9), Some(true));
+        assert_eq!(settled_count("cards", "over", 4.0, 4), None);
+        assert_eq!(settled_count("1x2", "over", 4.5, 5), None);
+        let p = [0.7, 0.3];
+        let expected = ((0.7_f64 - 1.0).powi(2) + 0.3_f64.powi(2)) / 2.0;
+        assert!((brier("cards", &p, &[true, false]).unwrap() - expected).abs() < 1e-12);
+    }
+
+    #[test]
+    fn labeled_metrics_score_the_exact_score_distribution() {
+        let labels = vec!["1-0".to_owned(), "2-1".to_owned(), "other".to_owned()];
+        let probs = [0.2, 0.1, 0.7];
+        let b = labeled_brier(&probs, &labels, "1-0").unwrap();
+        let expected = ((0.2_f64 - 1.0).powi(2) + 0.1_f64.powi(2) + 0.7_f64.powi(2)) / 3.0;
+        assert!((b - expected).abs() < 1e-12);
+        assert!((labeled_log_loss(&probs, &labels, "other").unwrap() + 0.7_f64.ln()).abs() < 1e-12);
+        // A valódi eredmény nincs a kimenetelek között: nincs pontszám.
+        assert!(labeled_brier(&probs, &labels, "3-3").is_none());
+        // A bázis egyenletes: 3 kimenetelre (1/3 - 1)^2 + 2/9 osztva 3-mal = 2/9.
+        assert!((labeled_baseline_brier(3).unwrap() - 2.0 / 9.0).abs() < 1e-12);
     }
 
     #[test]

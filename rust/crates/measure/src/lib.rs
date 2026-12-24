@@ -194,6 +194,28 @@ impl Accumulator {
         self.log_loss_sum += ll;
     }
 
+    /// Előre kiszámolt (címkés vagy darabszám-piaci) pontszám rögzítése.
+    fn add_labeled(
+        &mut self,
+        brier: f64,
+        baseline_brier: f64,
+        log_loss: f64,
+        hit: bool,
+        cluster: u64,
+    ) {
+        self.paired.push(metrics::PairedSample {
+            cluster,
+            brier_a: brier,
+            brier_b: baseline_brier,
+        });
+        self.brier_sum += brier;
+        self.baseline_sum += baseline_brier;
+        self.log_loss_sum += log_loss;
+        if hit {
+            self.hits += 1;
+        }
+    }
+
     /// A minta nélküli eset kivételével kiszámolja a jelentést, és `apply`
     /// esetén rögzíti. `None` = nincs mérhető minta.
     fn finish(
@@ -434,6 +456,14 @@ pub async fn run(
         }
         market_by_market.insert(market.clone(), by_match);
     }
+    // A darabszám-piacok ténye a meccs statisztikájából jön (hiányzó érték
+    // `None` → a minta kimarad, nem nulla).
+    let mut count_totals: HashMap<uuid::Uuid, (Option<i32>, Option<i32>)> = HashMap::new();
+    for row in &rows_all {
+        let yellow = row.home_yellow.zip(row.away_yellow).map(|(h, a)| h + a);
+        let corners = row.home_corners.zip(row.away_corners).map(|(h, a)| h + a);
+        count_totals.insert(row.match_id, (yellow, corners));
+    }
     let mut markets: BTreeMap<String, Vec<MarketSample>> = BTreeMap::new();
     for row in rows_all {
         markets.entry(row.market).or_default().push((
@@ -458,6 +488,63 @@ pub async fn run(
         *samples = merged;
     }
     for (market_name, samples) in markets {
+        // Pontos eredmény: dinamikus kimenetel-készlet (top 10 + other), a
+        // valódi eredmény címkéje alapján mérve.
+        if market_name == "exact_score" {
+            let mut acc = Accumulator::default();
+            for (mid, cid, outcomes, _line, hg, ag) in samples {
+                let _ = mid;
+                if outcomes.len() < 2 {
+                    acc.excluded += 1;
+                    continue;
+                }
+                let labels: Vec<String> = outcomes.iter().map(|(o, _)| o.clone()).collect();
+                let probs: Vec<f64> = outcomes.iter().map(|(_, p)| *p).collect();
+                let score = format!("{hg}-{ag}");
+                let actual = if labels.iter().any(|label| label == &score) {
+                    score
+                } else {
+                    "other".to_owned()
+                };
+                let (Some(brier), Some(ll), Some(base)) = (
+                    market::labeled_brier(&probs, &labels, &actual),
+                    market::labeled_log_loss(&probs, &labels, &actual),
+                    market::labeled_baseline_brier(labels.len()),
+                ) else {
+                    acc.excluded += 1;
+                    continue;
+                };
+                let best = probs
+                    .iter()
+                    .enumerate()
+                    .max_by(|a, b| a.1.total_cmp(b.1))
+                    .map(|(i, _)| labels[i].as_str());
+                acc.add_labeled(
+                    brier,
+                    base,
+                    ll,
+                    best == Some(actual.as_str()),
+                    cluster_of(cid),
+                );
+            }
+            out.push(match acc.finish(&model_version, &market_name, from, to)? {
+                Some(mut report) => {
+                    store(pool, &mut report, apply).await?;
+                    log_report(&report);
+                    MeasureOutcome::Report(Box::new(report))
+                }
+                None => {
+                    log_empty(&model_version, &market_name, from, to);
+                    MeasureOutcome::Empty {
+                        model_version: model_version.clone(),
+                        market: market_name.clone(),
+                        date_from: from,
+                        date_to: to,
+                    }
+                }
+            });
+            continue;
+        }
         let Some(names) = market::canonical_outcomes(&market_name) else {
             continue;
         };
@@ -481,9 +568,33 @@ pub async fn run(
             // A lejátszott kimenetelek a 90 perces állásból, a Kitti Bot
             // elszámolásával egyezően (prediction::market::outcomes_true).
             // A dc-nél két kiválasztás is nyer, ezért vektor, nem index.
-            let Some(truth) = market::outcomes_true(&market_name, line, hg, ag) else {
-                acc.excluded += 1;
-                continue;
+            // A sárgalap/szöglet ténye a meccs statisztikájából jön.
+            let truth = if matches!(market_name.as_str(), "cards" | "corners") {
+                let total = count_totals
+                    .get(&mid)
+                    .copied()
+                    .and_then(|(yellow, corners)| {
+                        if market_name == "cards" {
+                            yellow
+                        } else {
+                            corners
+                        }
+                    });
+                let Some(total) = total else {
+                    acc.excluded += 1;
+                    continue;
+                };
+                let Some(over) = market::settled_count(&market_name, "over", line, total) else {
+                    acc.excluded += 1;
+                    continue;
+                };
+                vec![over, !over]
+            } else {
+                let Some(truth) = market::outcomes_true(&market_name, line, hg, ag) else {
+                    acc.excluded += 1;
+                    continue;
+                };
+                truth
             };
 
             // A piaci összehasonlítás a kickoff előtti match_odds sorokból

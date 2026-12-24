@@ -6,11 +6,16 @@ becslés a cutoff (a futtatás ideje) ELŐTT lezárt meccsekből készül.
 
 ## Piacok és modell
 
-Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho`.
+Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend` (2026-12-24 óta).
 
 - **Gólpiacok** (a meglévő motor): 1x2, btts, ou 0.5–4.5, dc, dnb, odd_even,
   home/away clean sheet, pontos eredmény (top 10 + other). Dixon–Coles +
   ellenfél-korrigált (IPF) erőbecslés + illesztett rho + hőmérséklet-kalibrálás.
+- **Piaci keverés** (`-blend`): a 1x2, ou 2.5, btts, dc, dnb, clean sheet és
+  odd_even gólpiacokat a kickoff előtti utolsó `match_odds` megfigyelés
+  de-vigelt valószínűségeivel keveri, log-lineárisan, `BLEND_WEIGHT = 0.5`
+  modell-súllyal (`market::blend_log_linear`). Ahol nincs piaci ár, a modell
+  értéke marad. A Forebet nem számít piaci forrásnak.
 - **Sárgalap**: over/under 3.5, 4.5, 5.5. **Szöglet**: over/under 8.5, 9.5,
   10.5. Poisson-eloszlás a csapatok ellenfél-korrigált (IPF) várható
   darabszámából (`fact.match_stats.home_yellow/away_yellow`,
@@ -26,7 +31,7 @@ A worker ciklusa a tick után, a napi mérés ELŐTT futtatja.
 
 - **Mikor:** helyi (Europe/Budapest) idő szerint `FORECAST_AT` után egyszer
   (alap 06:00).
-- **Ablak:** a mostani időponttól `FORECAST_WINDOW_HOURS` óra (alap 48); csak
+- **Ablak:** a mostani időponttól `FORECAST_WINDOW_HOURS` óra (alap 72); csak
   a nem terminális státuszú meccsek (`finished`/`postponed`/`cancelled`/
   `awarded` kimarad).
 - **Dupla futás ellen:** ha a verzióra van 20 óránál fiatalabb
@@ -34,12 +39,15 @@ A worker ciklusa a tick után, a napi mérés ELŐTT futtatja.
   próbálkozik újra.
 - **Napló:** `napi előrejelzés kész` (`cutoff`, `until`, `matches`,
   `predicted`, `skipped`, `written`, `cards`, `corners`, `elapsed_ms`).
+  Utána `Forebet-összehasonlítás napi trend` sorok: az utolsó 3 nap as-of
+  Brierje piaconként, az előző 3 nappal összevetve (csak napló, nem ír).
+  A hiba nem érinti az előrejelzést (`WARN` sor).
 
 | Változó | Alap | Mit tesz |
 |---|---|---|
 | `FORECAST_ENABLED` | `true` | `false` = a worker nem jelez előre |
 | `FORECAST_AT` | `06:00` | helyi `HH:MM`, ez előtt nincs futás |
-| `FORECAST_WINDOW_HOURS` | `48` | előretekintő ablak órában (1–240) |
+| `FORECAST_WINDOW_HOURS` | `72` | előretekintő ablak órában (1–240) |
 
 A daemon csak újratelepítés után futtatja az új lépést:
 
@@ -87,22 +95,25 @@ sárgalap, szöglet) jön, nem a Forebet saját `hits` jelöléséből.
 
 ## Mért eredmények (2026-12-18 – 12-22, as-of backtest)
 
-1492 közös meccs a Forebettel; lezárt: 1492 (gólpiacok), 314 (sárgalap),
-323 (szöglet) — a szöglet/sárgalap csak ott mérhető, ahol van
-`fact.match_stats`.
+2026-12-24-i futás, kevert modell: 1491 közös meccs a Forebettel; lezárt:
+1491 (gólpiacok), 314 (sárgalap), 323 (szöglet) — a szöglet/sárgalap csak
+ott mérhető, ahol van `fact.match_stats`.
 
 | piac | egyezés% | átlag\|Δp\| | saját Brier | Forebet Brier | saját top1 | Forebet top1 |
 |---|---|---|---|---|---|---|
-| 1x2 | 49.5% | 0.092 | 0.2116 | 0.2076 | 45.8% | 46.6% |
-| btts | 56.2% | 0.117 | 0.2488 | 0.2608 | 53.2% | 51.8% |
-| ou25 | 54.0% | 0.136 | 0.2470 | 0.2638 | 53.8% | 54.9% |
+| 1x2 | 51.0% | 0.091 | 0.2091 | 0.2076 | 46.5% | 46.6% |
+| btts | 56.3% | 0.115 | 0.2478 | 0.2610 | 53.8% | 51.8% |
+| ou25 | 54.1% | 0.135 | 0.2463 | 0.2635 | 54.9% | 54.9% |
 | exact_score | 16.6% | — | — | — | 11.0% | 9.6% |
-| cards (4.5) | 78.7% | 0.141 | 0.2071 | 0.2254 | 69.7% | 66.2% |
-| corners (9.5) | 27.8% | 0.191 | 0.2623 | 0.2559 | 53.6% | 51.7% |
+| cards (4.5) | 78.7% | 0.141 | 0.2123 | 0.2267 | 68.5% | 65.6% |
+| corners (9.5) | 27.7% | 0.191 | 0.2618 | 0.2555 | 53.9% | 52.0% |
 
-2026-12-23-án a `forecast-run --apply` 110 meccsre 5390 predikciós sort írt;
-a tárolt összehasonlítás 69 közös meccset talált (a Forebet frissítései
-miatt).
+A keverés nélküli verzió ugyanezen az ablakon (2026-12-23-i futás):
+1x2 0.2116, btts 0.2488, ou25 0.2470. A keverés mindhárom gólpiacot
+javította (1x2 +0.0025, btts +0.0010, ou25 +0.0007 Brier).
+
+2026-12-24-én a `forecast-run --apply` 168 meccsre 8232 sorral (49 sor/
+meccs: 37 gólpiac + 6 sárgalap + 6 szöglet) írt a `-blend` verzióra.
 
 ## Ismert korlátok
 
@@ -111,5 +122,7 @@ miatt).
 - A darabszám-modell kalibrálatlan Poisson; a mérés alapján utólag
   hőmérséklet-scaling adható rá (a calibrate érintetlenül hagyja a cards/
   corners piacokat).
+- A keverés csak ott hat, ahol van kickoff előtti piaci ár; a sárgalap és a
+  szöglet nincs keverve (nincs hozzá `match_odds`).
 - A `prediction-compare-forebet` a `forebet.markets` blokkot olvassa; ha egy
   meccsnél nincs `prob_split`, az a piac kimarad (nem találgatunk).

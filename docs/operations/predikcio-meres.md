@@ -1,4 +1,4 @@
-# Predikció-mérés (8 piac)
+# Predikció-mérés (11 piac)
 
 A `prediction-measure` parancs a rögzített predikciókat hasonlítja össze a
 lejátszott eredményekkel és a piaci árral, piaconként. A mérés csak olvas a
@@ -102,9 +102,19 @@ nem keletkezik.
 
 ## Mit mér
 
-Nyolc piac: `1x2`, `ou` (2,5 vonal), `btts`, `dc`, `dnb`, `odd_even`,
-`home_clean_sheet`, `away_clean_sheet`. Az `exact_score` kimarad, mert nincs
-kanonikus árajánlata.
+Tizenegy piac: `1x2`, `ou` (2,5 vonal), `btts`, `dc`, `dnb`, `odd_even`,
+`home_clean_sheet`, `away_clean_sheet`, `cards` (4,5 vonal), `corners`
+(9,5 vonal), `exact_score`.
+
+- A sárgalap és a szöglet ténye a `fact.match_stats` legfrissebb sora
+  (`home_yellow + away_yellow`, `home_corners + away_corners`); hiányzó
+  statisztikánál a minta kimarad (`kiszűrve`), nem nulla. Nincs hozzá piaci
+  ár, ezért a `piac` érték `nincs piaci minta`.
+- A pontos eredmény kimenetele dinamikus (top 10 + `other`), ezért címkés
+  úton mér (`market::labeled_brier`, `labeled_log_loss`): a Brier a
+  kimenetelek átlagos négyzetes hibája, a bázis egyenletes 1/k (k = a
+  kimenetelek száma). A valódi eredmény címkéje `H-A`, ha nincs a top 10-ben,
+  akkor `other`. Piaci ár nincs hozzá.
 
 Piaconként a kimenet:
 

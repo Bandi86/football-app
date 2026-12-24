@@ -88,7 +88,7 @@ fn config_defaults_and_env_parsing() {
     let (cfg, warnings) = ForecastConfig::from_lookup(|_| None);
     assert_eq!(cfg, ForecastConfig::default());
     assert_eq!(cfg.at, NaiveTime::from_hms_opt(6, 0, 0).unwrap());
-    assert_eq!(cfg.window_hours, 48);
+    assert_eq!(cfg.window_hours, 72);
     assert!(warnings.is_empty());
 
     let (cfg, warnings) = ForecastConfig::from_lookup(|key| match key {
@@ -108,6 +108,6 @@ fn config_defaults_and_env_parsing() {
         _ => None,
     });
     assert_eq!(cfg.at, ForecastConfig::default().at);
-    assert_eq!(cfg.window_hours, 48);
+    assert_eq!(cfg.window_hours, 72);
     assert_eq!(warnings.len(), 2);
 }

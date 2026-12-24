@@ -198,6 +198,95 @@ pub async fn observation_market_samples(
         .context("idobelyeges piaci mintak (match_odds) lekerese")
 }
 
+/// Egy közelgő meccs kickoff előtti piaci árai (a modell-piac keveréshez).
+#[derive(Debug, Clone, FromRow)]
+pub struct PrematchMarketSampleRow {
+    pub match_id: Uuid,
+    pub observed_at: DateTime<Utc>,
+    pub odds_a: f64,
+    pub odds_b: f64,
+    pub odds_c: Option<f64>,
+}
+
+/// A `[cutoff, until]` ablakban kezdődő meccsek legkésőbbi kickoff előtti
+/// `match_odds` megfigyelése a kért piacra, ugyanazzal a piac-alias
+/// kezeléssel (dc ↔ double_chance, 1x/12/2x), mint a lezárt mintáknál.
+pub async fn prematch_market_samples(
+    pool: &PgPool,
+    cutoff: DateTime<Utc>,
+    until: DateTime<Utc>,
+    market: &str,
+) -> Result<Vec<PrematchMarketSampleRow>> {
+    let Some(spec) = observation_spec(market) else {
+        return Ok(Vec::new());
+    };
+    let names: Vec<String> = spec.names.iter().map(|n| (*n).to_string()).collect();
+    let sql = r#"WITH candidates AS (
+         SELECT r.entity_id AS match_id, o.observed_at, o.normalized_payload,
+                (SELECT q->>'market'
+                   FROM jsonb_array_elements(o.normalized_payload->'quotes') q
+                  WHERE q->>'market' = ANY($3)
+                  GROUP BY 1
+                  ORDER BY min(array_position($3::text[], q->>'market')), 1
+                  LIMIT 1) AS market_name
+           FROM stage.observation o
+           JOIN identity.source_entity_ref r
+             ON r.source_entity_id = o.source_record_key AND r.entity_kind = 'match'
+           JOIN core.match m ON m.id = r.entity_id
+          WHERE o.aspect = 'match_odds'
+            AND m.kickoff_at > $1 AND m.kickoff_at <= $2
+            AND o.observed_at < m.kickoff_at
+       ), mk AS (
+         SELECT DISTINCT ON (c.match_id, c.market_name)
+                c.match_id, c.observed_at, c.normalized_payload, c.market_name
+           FROM candidates c
+          WHERE c.market_name IS NOT NULL
+          ORDER BY c.match_id, c.market_name, c.observed_at DESC
+       ), bm AS (
+         SELECT k.match_id, k.observed_at, k.normalized_payload, k.market_name,
+                (SELECT q->>'bookmaker'
+                   FROM jsonb_array_elements(k.normalized_payload->'quotes') q
+                  WHERE q->>'market' = k.market_name
+                  GROUP BY 1 ORDER BY count(*) DESC, 1 LIMIT 1) AS bookmaker
+           FROM mk k
+       ), picked AS (
+         SELECT b.match_id, b.observed_at,
+                CASE b.market_name
+                  WHEN 'double_chance' THEN CASE q->>'outcome'
+                      WHEN '1x' THEN 'home_draw'
+                      WHEN '12' THEN 'home_away'
+                      WHEN '2x' THEN 'draw_away'
+                      WHEN 'x2' THEN 'draw_away'
+                      ELSE q->>'outcome' END
+                  ELSE q->>'outcome' END AS outcome,
+                (q->>'price')::float8 AS price
+           FROM bm b
+           CROSS JOIN LATERAL jsonb_array_elements(b.normalized_payload->'quotes') q
+          WHERE q->>'market' = b.market_name AND q->>'bookmaker' = b.bookmaker
+            AND (q->>'line')::float8 = $4::float8
+       )
+       SELECT p.match_id, p.observed_at,
+              MAX(p.price) FILTER (WHERE p.outcome = $5) AS odds_a,
+              MAX(p.price) FILTER (WHERE p.outcome = $6) AS odds_b,
+              MAX(p.price) FILTER (WHERE p.outcome = $7) AS odds_c
+         FROM picked p
+        GROUP BY p.match_id, p.observed_at
+       HAVING MAX(p.price) FILTER (WHERE p.outcome = $5) IS NOT NULL
+          AND MAX(p.price) FILTER (WHERE p.outcome = $6) IS NOT NULL
+          AND ($7::text IS NULL OR MAX(p.price) FILTER (WHERE p.outcome = $7) IS NOT NULL)"#;
+    sqlx::query_as::<_, PrematchMarketSampleRow>(sql)
+        .bind(cutoff)
+        .bind(until)
+        .bind(&names)
+        .bind(spec.line)
+        .bind(spec.odds[0])
+        .bind(spec.odds[1])
+        .bind(spec.third.then_some(spec.odds[2]))
+        .fetch_all(pool)
+        .await
+        .context("kickoff előtti piaci árak lekérése (közelgő meccsek)")
+}
+
 /// Egy lezárt meccs as-of 1X2 piaca + tényleges eredménye. A három szorzót
 /// a kickoff ELŐTT rögzített snapshotokból választjuk (legfrissebb).
 #[derive(Debug, Clone, FromRow)]
@@ -539,11 +628,18 @@ pub struct PredictionMarketSampleRow {
     pub competition_id: Uuid,
     pub market: String,
     pub outcome: String,
-    /// A predikció vonala (ou-nál a gólszám, más piacon 0).
+    /// A predikció vonala (ou-nál a gólszám, sárgalapnál/szögletnél a
+    /// darabszám-vonal, más piacon 0).
     pub line: f64,
     pub probability: f64,
     pub home_ft: i16,
     pub away_ft: i16,
+    /// A méréshez szükséges darabszámok (a `fact.match_stats` legfrissebb
+    /// sora); hiányzó érték `None`, nem nulla.
+    pub home_yellow: Option<i32>,
+    pub away_yellow: Option<i32>,
+    pub home_corners: Option<i32>,
+    pub away_corners: Option<i32>,
 }
 
 /// Piaconkénti predikciós minta a méréshez.
@@ -583,7 +679,10 @@ pub async fn prediction_market_samples(
               WHERE p.model_version = $1
                 AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $2 AND $3
                 AND p.market = ANY($4)
-                AND (p.market <> 'ou' OR p.line = 2.5)
+                AND (p.market NOT IN ('ou','cards','corners')
+                     OR (p.market = 'ou' AND p.line = 2.5)
+                     OR (p.market = 'cards' AND p.line = 4.5)
+                     OR (p.market = 'corners' AND p.line = 9.5))
                 AND p.as_of <= m.kickoff_at
          ), snapshot AS (
              SELECT match_id, market, line, as_of,
@@ -598,11 +697,19 @@ pub async fn prediction_market_samples(
          )
          SELECT DISTINCT ON (p.match_id, p.market, p.outcome)
                 p.match_id, p.competition_id, p.market, p.outcome,
-                p.line, p.probability, p.home_ft, p.away_ft
+                p.line, p.probability, p.home_ft, p.away_ft,
+                s.home_yellow, s.away_yellow, s.home_corners, s.away_corners
            FROM pre p
            JOIN picked k
              ON k.match_id = p.match_id AND k.market = p.market
             AND k.line = p.line AND k.as_of = p.as_of
+           LEFT JOIN LATERAL (
+               SELECT st.home_yellow, st.away_yellow, st.home_corners, st.away_corners
+                 FROM fact.match_stats st
+                WHERE st.match_id = p.match_id
+                ORDER BY st.captured_at DESC
+                LIMIT 1
+           ) s ON true
           ORDER BY p.match_id, p.market, p.outcome, p.as_of DESC",
     )
     .bind(model_version)

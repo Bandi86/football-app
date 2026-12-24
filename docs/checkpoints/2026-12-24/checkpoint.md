@@ -1,0 +1,59 @@
+# Checkpoint — 2026-12-24
+
+## Induló állapot
+
+- A napi előrejelzés (gólpiacok + sárgalap/szöglet) és a Forebet-összehasonlítás
+  a `93cf22e` commitban kész, tesztelve; a daemon még nem tartalmazta az új
+  lépést.
+- Nyitott irányok a felhasználó jóváhagyásával: (1) daemon-élesítés,
+  (2) darabszám-mérés + kalibrálás, (3) gólmodell javítása, (4) pontos
+  eredmény mérése, (5) napi Forebet-összehasonlítás, (6) 72 órás ablak.
+
+## Tervezett szelet
+
+Mind a hat irány egy szeletben, a lemez-helyzet miatt megszakítva, majd
+folytatva.
+
+## Eredmény
+
+- [x] **Mérés kiterjesztése** — `MEASURED_MARKETS` 11 piac; `cards` 4.5,
+  `corners` 9.5, `exact_score` (címkés Brier/log-loss). Élő próba:
+  `exact_score` Brier 0.0770, bázis 0.0826 (803 minta).
+- [x] **Forebet-összehasonlítás a workerben** — `football_worker::forebet_compare`,
+  a CLI csak kiír; a napi futás az utolsó 3 napot az előző 3 nappal veti össze
+  (`Forebet-összehasonlítás napi trend`, csak napló). 4 új unit teszt.
+- [x] **72 órás ablak** — `DEFAULT_WINDOW_HOURS = 72`, tesztek frissítve.
+- [x] **Gólmodell-javítás (piaci keverés)** — új verzió
+  `dixon-coles-eb-v2-temp-opp-rho-blend`; log-lineáris keverés 0.5 modell-
+  súllyal a kickoff előtti piaci árral (`market::blend_log_linear`,
+  `forecast::blend_quotes`, `prematch_market_samples`). Backtest
+  2026-12-18–12-22: 1x2 0.2116 → 0.2091, btts 0.2488 → 0.2478,
+  ou25 0.2470 → 0.2463 (mindhárom javult) → marad.
+- [x] **Élesítés** — `forecast-run --apply`: 168 meccs, 8232 sor (49/meccs).
+- [x] **Daemon újratelepítve** — `footballd` build + `install-footballd-agent.sh`,
+  a logban `worker elindult`, `footballd elindult port=49372`.
+
+## Futott ellenőrzések
+
+- `cargo fmt --all` + `cargo clippy --workspace --all-targets -- -D warnings` → 0
+- `cargo test -p football-prediction` → 54 passed
+- `cargo test -p football-worker --lib --test forecast_schedule` → 23 + 6 passed
+- `cargo test -p football-storage --test analytics -- --test-threads=1` → 5 passed
+- `prediction-compare-forebet --from 2026-12-18 --to 2026-12-22 --backtest` → zöld
+  (1491 közös meccs; számok a fenti táblázatban)
+- `./scripts/db-check.sh` → dev 70 tábla, test 0 sor (a test DB-t előbb
+  `db-reset.sh`-val kiürítette a `TEST_DATABASE_URL`-lel)
+
+## Nem ellenőrzött / nyitott
+
+- A `Forebet-összehasonlítás napi trend` naplósor élesben még nem futott (a
+  mai kézi előrejelzés után a 20 órás őr miatt a daemon ma nem futtat
+  előrejelzést); a backtest-út működik, a naplózó hívás csak ezt csomagolja.
+- A sárgalap/szöglet modell kalibrálása (hőmérséklet-scaling) továbbra sem
+  történt meg; a mérés már méri mindkét piacot.
+- A szöglet Brier kicsit rosszabb a Forebetnél (0.2618 vs 0.2555).
+
+## Következő döntési pont
+
+- Sárgalap/szöglet kalibrálás, vagy a szöglet-modell javítása (Poisson
+  helyett túlszórás kezelése).
