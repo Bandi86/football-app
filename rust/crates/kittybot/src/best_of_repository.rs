@@ -118,6 +118,7 @@ async fn fetch_candidates(
                JOIN core.team at ON at.id = m.away_team_id
                LEFT JOIN core.match_result r ON r.match_id = m.id
               WHERE p.model_version = $1
+                AND p.quality = 'ok'
                 AND (m.kickoff_at AT TIME ZONE 'UTC')::date BETWEEN $2 AND $3
                 AND p.market = ANY($4)
                 AND (p.market NOT IN ('ou','cards','corners')

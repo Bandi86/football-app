@@ -371,3 +371,41 @@ async fn best_of_backtest_and_store_daily_tickets() {
 
     drop(guard);
 }
+
+#[tokio::test]
+async fn degraded_predictions_are_not_candidates() {
+    let pool = test_pool().await;
+    let guard = Cleanup {
+        url: test_database_url(),
+    };
+    let fx = seed_fixture(&pool).await;
+    let mut ids = Vec::new();
+    for i in 0..6 {
+        let kickoff = utc("2026-12-23T12:00:00Z") + Duration::minutes(i * 30);
+        let id = seed_match(&pool, &fx, kickoff, "finished", Some((2, 1))).await;
+        seed_prediction_and_odds(&pool, &fx, id, kickoff, 0.60 + i as f64 * 0.01).await;
+        ids.push(id);
+    }
+    // A legjobb valószínűségű, de degraded minőségű jelölt nem kerülhet be.
+    sqlx::query("UPDATE analytics.prediction SET quality = 'degraded' WHERE match_id = $1")
+        .bind(ids[5])
+        .execute(&pool)
+        .await
+        .expect("degraded");
+
+    let day = NaiveDate::from_ymd_opt(2026, 12, 23).unwrap();
+    let report = best_of_repository::run_backtest(&pool, day, day, "best-of-test", &["1x2"])
+        .await
+        .expect("backtest");
+    let day_report = &report.days[0];
+    assert_eq!(
+        day_report.candidates, 15,
+        "a degraded meccs 3 jelöltje kimarad"
+    );
+    assert_eq!(day_report.eligible_matches, 5);
+    let ticket = day_report.ticket.as_ref().expect("ticket");
+    assert!(ticket.legs.iter().all(|leg| leg.match_id != ids[5]));
+    assert_eq!(report.summary.tickets, 1);
+
+    drop(guard);
+}

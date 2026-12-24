@@ -222,3 +222,19 @@ folytatva.
   ran_versions=2`, a már meglévő v1/v2 kimaradt). A következő napokban a
   `best_of_run` sorok és a `lab-report` Best of szakasza ellenőrzi a napi
   automatikus futást.
+
+## Utólagos kiegészítés 6a (független review javítása)
+
+- [x] **`quality='ok'` szűrő a Best of jelöltekre** — a független review
+  találata: a `best_of_repository::fetch_candidates` SQL-jéből hiányzott, így
+  degraded/no_data predikció is bekerülhetett volna. Pótolva, új integrációs
+  teszt (`degraded_predictions_are_not_candidates`, előbb piros → utána zöld);
+  a dev adatokban a szóban forgó ablakokban minden predikció `ok`, ezért a
+  mért backtest-számok nem változtak. A futó daemon binárisa a szűrő előtti
+  változat; a következő daemon-újraépítés viszi magával (a mostani adatokon
+  nincs hatása).
+- [ ] **Minor (dokumentált, nem blokkoló):** mind-void szelvény `won` státusz
+  payout 1,00 / profit 0 mellett; eltérő ablakú ismételt `--apply` régi
+  `run_date`-ű `best_of_run` sort hagyhat; a 0058 migráció nem külön
+  tranzakciós blokk; a worker `maybe_run` időkapus ágai csak a közös
+  `LabConfig`/`plan` tesztekkel fedettek.
