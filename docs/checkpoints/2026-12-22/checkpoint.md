@@ -1403,3 +1403,49 @@ Branch: `feat/forebet-research-integracio` (`2339b57` alapján, külön worktree
 
 - [x] `ops.entity_merge_archive` (3 új sor) és `ops.dedupe_archive`
   (57 új sor, teljes duplikátum payload-lal) alapján visszafordítható.
+
+## 2026-12-24-i folytatás XII — névváriáns dedupe automatizálása a workerben
+
+Branch: `feat/forebet-research-integracio` (`d3d1f02` alapján, külön worktree).
+
+### Probléma
+
+A `tick.rs::auto_dedupe_day` már futtatott `variant_duplicate_groups_between(...,
+true)`-t, de az `auto_merge_pair(..., true)` a **szigorú**,
+`cross_competition = false` ágon ellenőrzött (`is_strict_variant_same_match`),
+és csak az adott UTC-napra keresett. Ezért a 12-01…12-24-i 55 névváriáns +
+2 jordán/albán keresztverseny duplikátumot kézzel kellett
+`dedupe variants --allow-loose --cross-competition --apply`-val összevonni.
+
+### Javítás (TDD)
+
+- [x] `rust/crates/worker/src/tick.rs`: új `AutoMergeMode` enum
+  (`Exact`, `LooseVariantCrossCompetition`); `auto_merge_pair` a loose módban
+  `dedupe::is_variant_same_match(..., true)`-t hív (ugyanaz a biztonsági őr,
+  mint a CLI `--allow-loose --cross-competition`: azonos normalizált
+  verseny-ország, csapat-kontextus, ≤12h / `date_only` ≤36h, tükrözött
+  eredmény-védelem).
+- [x] `auto_dedupe_day` névváriáns ága: **±1 napos ablak**
+  (`date.pred()..date.succ()`) és a CLI-vel azonos túlélő-sorrend
+  (`has_result > exact kickoff > has_odds > provenance_count > verified gate >
+  competition_priority > created_at`).
+- [x] Új integrációs teszt:
+  `tick::tests::auto_merge_loose_variant_across_competitions` (két külön
+  verseny azonos országgal, `FC Dinamo City`/`Dinamo City` +
+  `KF Tirana`/`Tirana`, `date_only` vs `exact`, 1 napos eltérés →
+  `AutoMerge::Merged`; előbb piros, utána zöld).
+
+### Ellenőrzések és telepítés
+
+- [x] Tiszta ágon `cargo fmt --all --check` és `cargo clippy -p football-worker
+  --all-targets -- -D warnings`: exit 0; `cargo test --workspace
+  -- --test-threads=1`: **1128 passed / 0 failed** (a
+  `feat/kitti-labor-backtest` ágon, 58 migrációval).
+- [x] `footballd` újraépítve és telepítve (`*.bak-20261224-1045`), daemon
+  újraindítva (`kickstart -k`, pid 12069, `worker elindult`, migration hiba
+  nélkül).
+
+### Visszaállítás
+
+- [x] `git revert` a kód-commitra; az automatikus merge-ek az
+  `ops.dedupe_archive`-ban auditáltak.

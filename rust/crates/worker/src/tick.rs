@@ -1362,7 +1362,9 @@ async fn auto_dedupe_day(
     // mindkét oldalon egyeznek, és a nem/korosztály/ország kontextus kompatibilis
     // (lásd `is_strict_variant_same_match`), így a felnőtt és utánpótlás sorok
     // nem olvadnak össze.
-    let variant_groups = dedupe::variant_duplicate_groups_between(pool, date, date, true).await?;
+    let from = date.pred_opt().unwrap_or(date);
+    let to = date.succ_opt().unwrap_or(date);
+    let variant_groups = dedupe::variant_duplicate_groups_between(pool, from, to, true).await?;
     let mut merged = 0usize;
     let mut skipped = 0usize;
 
@@ -1374,7 +1376,7 @@ async fn auto_dedupe_day(
         rows.sort_by_key(|row| (row.created_at, std::cmp::Reverse(row.provenance_count)));
         let survivor = rows[0].match_id;
         for victim in &rows[1..] {
-            match auto_merge_pair(pool, survivor, victim.match_id, false).await? {
+            match auto_merge_pair(pool, survivor, victim.match_id, AutoMergeMode::Exact).await? {
                 AutoMerge::Merged => merged += 1,
                 AutoMerge::Skipped => skipped += 1,
             }
@@ -1386,19 +1388,30 @@ async fn auto_dedupe_day(
             continue;
         }
         let mut rows = group.matches;
-        // Név-variánsnál a több provenanciájú, eredménnyel bíró sor a túlélő,
-        // hogy az eredmény ne vesszen el.
+        // Név-variánsnál a `dedupe variants --cross-competition` CLI-vel
+        // azonos túlélő-szabály: eredmény > exact kickoff > odds > provenance >
+        // verified gate > jobb (kisebb) verseny-prioritás > régebbi sor.
         rows.sort_by_key(|row| {
             (
                 std::cmp::Reverse(row.has_result),
+                std::cmp::Reverse(row.kickoff_precision != "date_only"),
                 std::cmp::Reverse(row.has_odds),
                 std::cmp::Reverse(row.provenance_count),
-                row.created_at,
+                std::cmp::Reverse(row.gate_state.as_deref() == Some("verified_publish")),
+                std::cmp::Reverse(row.competition_priority),
+                std::cmp::Reverse(row.created_at),
             )
         });
         let survivor = rows[0].match_id;
         for victim in &rows[1..] {
-            match auto_merge_pair(pool, survivor, victim.match_id, true).await? {
+            match auto_merge_pair(
+                pool,
+                survivor,
+                victim.match_id,
+                AutoMergeMode::LooseVariantCrossCompetition,
+            )
+            .await?
+            {
                 AutoMerge::Merged => merged += 1,
                 AutoMerge::Skipped => skipped += 1,
             }
@@ -1472,18 +1485,32 @@ enum AutoMerge {
 
 /// Egy pár automatikus merge-elése; ha az eredmény/orientáció miatt a sorrend
 /// nem fordítható le, a szerepeket megcserélve próbáljuk újra.
+#[derive(Debug, Clone, Copy)]
+enum AutoMergeMode {
+    Exact,
+    LooseVariantCrossCompetition,
+}
+
 async fn auto_merge_pair(
     pool: &sqlx::PgPool,
     survivor: sqlx::types::Uuid,
     duplicate: sqlx::types::Uuid,
-    variant: bool,
+    mode: AutoMergeMode,
 ) -> anyhow::Result<AutoMerge> {
-    let same = if variant {
-        dedupe::is_strict_variant_same_match(pool, survivor, duplicate, false).await?
-    } else {
-        dedupe::is_same_match(pool, survivor, duplicate).await?
-    };
-    if same {
+    async fn same(
+        pool: &sqlx::PgPool,
+        a: sqlx::types::Uuid,
+        b: sqlx::types::Uuid,
+        mode: AutoMergeMode,
+    ) -> anyhow::Result<bool> {
+        match mode {
+            AutoMergeMode::Exact => dedupe::is_same_match(pool, a, b).await,
+            AutoMergeMode::LooseVariantCrossCompetition => {
+                dedupe::is_variant_same_match(pool, a, b, true).await
+            }
+        }
+    }
+    if same(pool, survivor, duplicate, mode).await? {
         dedupe::merge_duplicate(
             pool,
             survivor,
@@ -1493,12 +1520,7 @@ async fn auto_merge_pair(
         .await?;
         return Ok(AutoMerge::Merged);
     }
-    let flipped = if variant {
-        dedupe::is_strict_variant_same_match(pool, duplicate, survivor, false).await?
-    } else {
-        dedupe::is_same_match(pool, duplicate, survivor).await?
-    };
-    if flipped {
+    if same(pool, duplicate, survivor, mode).await? {
         dedupe::merge_duplicate(
             pool,
             duplicate,
@@ -1827,5 +1849,126 @@ mod tests {
         assert!(!research_refresh_requires_fresh_file(&job(
             "all", "refresh"
         )));
+    }
+
+    #[tokio::test]
+    async fn auto_merge_loose_variant_across_competitions() {
+        use super::{AutoMerge, AutoMergeMode, auto_merge_pair};
+        let pool = test_pool().await;
+        let country = Uuid::now_v7();
+        sqlx::query("INSERT INTO core.country (id, code, name) VALUES ($1,'AL','Albánia')")
+            .bind(country)
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut comps = Vec::new();
+        for (name, prio) in [("Superliga", 50), ("Kategoria Superiore", 60)] {
+            let entity = Uuid::now_v7();
+            let comp = Uuid::now_v7();
+            sqlx::query(
+                "INSERT INTO core.entity (id, kind, canonical_name) VALUES ($1,'competition',$2)",
+            )
+            .bind(entity)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+            sqlx::query(
+                "INSERT INTO core.competition (id, entity_id, country_id, name, priority)
+             VALUES ($1,$2,$3,$4,$5)",
+            )
+            .bind(comp)
+            .bind(entity)
+            .bind(country)
+            .bind(name)
+            .bind(prio)
+            .execute(&pool)
+            .await
+            .unwrap();
+            comps.push(comp);
+        }
+        let season = Uuid::now_v7();
+        sqlx::query("INSERT INTO core.season (id, competition_id, label) VALUES ($1,$2,'2026/27')")
+            .bind(season)
+            .bind(comps[0])
+            .execute(&pool)
+            .await
+            .unwrap();
+        let mut teams = Vec::new();
+        for name in ["FC Dinamo City", "Dinamo City", "KF Tirana", "Tirana"] {
+            let entity = Uuid::now_v7();
+            let team = Uuid::now_v7();
+            sqlx::query("INSERT INTO core.entity (id, kind, canonical_name) VALUES ($1,'team',$2)")
+                .bind(entity)
+                .bind(name)
+                .execute(&pool)
+                .await
+                .unwrap();
+            sqlx::query(
+                "INSERT INTO core.team (id, entity_id, country_id, name, gender, age_group, branch)
+             VALUES ($1,$2,$3,$4,'male','senior','senior')",
+            )
+            .bind(team)
+            .bind(entity)
+            .bind(country)
+            .bind(name)
+            .execute(&pool)
+            .await
+            .unwrap();
+            teams.push(team);
+        }
+        let survivor = Uuid::now_v7();
+        let victim = Uuid::now_v7();
+        for (id, comp, home, away, kickoff, precision) in [
+            (
+                survivor,
+                comps[0],
+                teams[0],
+                teams[2],
+                Utc.with_ymd_and_hms(2026, 12, 24, 17, 30, 0).unwrap(),
+                "exact",
+            ),
+            (
+                victim,
+                comps[1],
+                teams[1],
+                teams[3],
+                Utc.with_ymd_and_hms(2026, 12, 23, 12, 0, 0).unwrap(),
+                "date_only",
+            ),
+        ] {
+            sqlx::query(
+                "INSERT INTO core.match (id, competition_id, season_id, home_team_id, away_team_id,
+                                     kickoff_at, competition_timezone, status, kickoff_precision)
+             VALUES ($1,$2,$3,$4,$5,$6,'UTC','scheduled',$7)",
+            )
+            .bind(id)
+            .bind(comp)
+            .bind(season)
+            .bind(home)
+            .bind(away)
+            .bind(kickoff)
+            .bind(precision)
+            .execute(&pool)
+            .await
+            .unwrap();
+        }
+        let outcome = auto_merge_pair(
+            &pool,
+            survivor,
+            victim,
+            AutoMergeMode::LooseVariantCrossCompetition,
+        )
+        .await
+        .unwrap();
+        assert!(matches!(outcome, AutoMerge::Merged));
+        assert!(
+            sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM core.match WHERE id=$1)")
+                .bind(victim)
+                .fetch_one(&pool)
+                .await
+                .unwrap()
+                == false
+        );
     }
 }
