@@ -6,16 +6,18 @@ becslés a cutoff (a futtatás ideje) ELŐTT lezárt meccsekből készül.
 
 ## Piacok és modell
 
-Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend-cntcal` (2026-12-24 óta).
+Egy modellverzió: `dixon-coles-eb-v2-temp-opp-rho-blend-w30-cntcal` (2026-12-24 óta; a `-w30` a délutáni súly-hangolás és az `ou`-vonál javítás).
 
 - **Gólpiacok** (a meglévő motor): 1x2, btts, ou 0.5–4.5, dc, dnb, odd_even,
   home/away clean sheet, pontos eredmény (top 10 + other). Dixon–Coles +
   ellenfél-korrigált (IPF) erőbecslés + illesztett rho + hőmérséklet-kalibrálás.
 - **Piaci keverés** (`-blend`): a 1x2, ou 2.5, btts, dc, dnb, clean sheet és
   odd_even gólpiacokat a kickoff előtti utolsó `match_odds` megfigyelés
-  de-vigelt valószínűségeivel keveri, log-lineárisan, `BLEND_WEIGHT = 0.5`
+  de-vigelt valószínűségeivel keveri, log-lineárisan, `BLEND_WEIGHT = 0.3`
   modell-súllyal (`market::blend_log_linear`). Ahol nincs piaci ár, a modell
-  értéke marad. A Forebet nem számít piaci forrásnak.
+  értéke marad. Az `ou`-nál csak a 2.5-es vonal keveredik (a piaci ár erre
+  szól), a 0.5–4.5 többi vonala a modell értéke. A Forebet nem számít piaci
+  forrásnak.
 - **Sárgalap**: over/under 3.5, 4.5, 5.5. **Szöglet**: over/under 8.5, 9.5,
   10.5. Poisson-eloszlás a csapatok ellenfél-korrigált (IPF) várható
   darabszámából (`fact.match_stats.home_yellow/away_yellow`,

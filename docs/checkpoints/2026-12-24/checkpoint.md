@@ -139,6 +139,33 @@ folytatva.
   A javítás után ez már nem nyomja el az új verziót, de a két daemon
   ugyanazon a DB-n továbbra is ütközhet.
 
+## Utólagos kiegészítés 5 (délutáni szelet: minden modell hangolása + ou-blend bugfix)
+
+- [x] **Piaci keverés súlyának hangolása (minden gólpiac)** — a tárolt 12-18–12-23
+  mintán (tanító 288 / validáló 62 meccs, 1x2) és az as-of backtesten
+  (12-18–12-22, 1491 meccs) a piaci fair valószínűség önmagában (w=0) a
+  legjobb; a modell súlyának 0.5 → 0.3 csökkentése minden nagy mintás piacot
+  javít: 1x2 val Brier 0.1883 → 0.1832, ou 0.2193 → 0.2144, btts 0.2336 →
+  0.2316, dc 0.2053 → 0.2000, home cs 0.1656 → 0.1624; as-of: 1x2 0.2091 →
+  0.2086, btts 0.2478 → 0.2475. A hőmérséklet-kalibráció a kevert piacokon
+  a tanítón nem segít (T=1 jobb), de a minta kicsi, ezért a T-k maradnak.
+  `BLEND_WEIGHT = 0.3`; új verzió `dixon-coles-eb-v2-temp-opp-rho-blend-w30-cntcal`.
+- [x] **Bugfix: ou-vonalak keverése** — a `blend_quotes` az `ou` minden
+  vonalára (0.5–4.5) a 2.5-ös vonal piaci valószínűségét keverte (pl. 4.5 over
+  0.315 → 0.555). Most csak a 2.5 keveredik, a többi vonal a modell értéke.
+  Unit teszt (`blend_quotes_only_blends_the_ou_2_5_line`).
+- [x] **Darabszám-modell (kártya/szöglet) hangolás** — as-of mérés
+  11-20–12-23 (tanító 1992/2304, valid 1242/1284): K=8 a legjobb (K=16
+  ront 0.001-gyel), felezési idő 90/180/365 között a különbség ≤0.0004 (zaj).
+  A jelenlegi K=8, 180 nap marad.
+- [x] **Gólmodell felezési idő** — 180 vs 365 nap, as-of 11-20–12-23 (tanító
+  6085, valid 3551): a különbség ≤0.0003 minden piacon (1x2 0.2024 mindkettő).
+  Marad a 180 nap.
+- [x] **Adatlefedettség (nem változtatunk rajta)** — a lövés/xG statisztika
+  csak 2026-08 óta van meg (~30–38% lefedettség), a korábbi meccseknél <10%,
+  ezért nem használható erőbecslésre; a `fact.club_elo` egyetlen nap
+  pillanatkép (2026-11-17), ezért nem használható történeti jellemzőként.
+
 ## Következő döntési pont
 
 - A `-cntcal` verzió első napi futása (a daemon újraindítás után a 20 órás

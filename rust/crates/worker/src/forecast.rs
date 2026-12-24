@@ -33,10 +33,14 @@ use crate::measurement::FailureThrottle;
 
 /// A napi előrejelzés modellverziója (gólpiacok + darabszám-piacok).
 /// 2026-12-24: a gólpiacok a kickoff előtti piaci árral keverve
-/// (`-blend`), a darabszám-piacok hőmérséklet-kalibrálva (`-cntcal`).
-pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho-blend-cntcal";
+/// (`-blend`, modell súly 0.3: `-w30`), a darabszám-piacok
+/// hőmérséklet-kalibrálva (`-cntcal`). A `-w30` javítja az `ou`-hibát is:
+/// az `ou`-nál csak a 2.5-es vonal keveredik a piaccal.
+pub const MODEL_VERSION: &str = "dixon-coles-eb-v2-temp-opp-rho-blend-w30-cntcal";
 /// A modell súlya a modell–piac log-lineáris keverésben (a piacé a maradék).
-pub const BLEND_WEIGHT: f64 = 0.5;
+/// 2026-12-24: 0.5 → 0.3 (a piac fair valószínűsége önmagában erősebb; a
+/// tanító/validáló minta szerint a kisebb modell-súly jobb Brier-t ad).
+pub const BLEND_WEIGHT: f64 = 0.3;
 /// A keverésbe bevont piacok (csak `match_odds`; a Forebet nem számít).
 pub const BLEND_MARKETS: &[&str] = &[
     "1x2",
@@ -459,6 +463,11 @@ pub fn blend_quotes(
         if !BLEND_MARKETS.contains(&market_name) {
             continue;
         }
+        // A piaci `ou` ár a 2.5-ös vonalra szól: a többi vonal a modell
+        // értéke marad (különben a 2.5-es piacot keverné a 0.5–4.5-re).
+        if market_name == "ou" && (quotes[indices[0]].line - 2.5).abs() > 1e-9 {
+            continue;
+        }
         let Some(canonical) = market::canonical_outcomes(market_name) else {
             continue;
         };
@@ -831,6 +840,33 @@ mod tests {
                 .unwrap();
             assert!((over.probability + under.probability - 1.0).abs() < 1e-12);
         }
+    }
+
+    #[test]
+    fn blend_quotes_only_blends_the_ou_2_5_line() {
+        let quote = |market: &'static str, outcome: &str, line: f64, probability: f64| {
+            goals::GoalMarketQuote {
+                market,
+                outcome: outcome.to_owned(),
+                line,
+                probability,
+            }
+        };
+        let mut quotes = vec![
+            quote("ou", "over", 2.5, 0.60),
+            quote("ou", "under", 2.5, 0.40),
+            quote("ou", "over", 4.5, 0.20),
+            quote("ou", "under", 4.5, 0.80),
+        ];
+        let mut market_probs = HashMap::new();
+        market_probs.insert("ou".to_owned(), vec![0.40, 0.60]);
+        blend_quotes(&mut quotes, &market_probs);
+        // 2.5: a piac felé mozdul (a modell over 0.60 → kisebb).
+        assert!(quotes[0].probability < 0.60);
+        assert!((quotes[0].probability + quotes[1].probability - 1.0).abs() < 1e-12);
+        // 4.5: érintetlen marad.
+        assert!((quotes[2].probability - 0.20).abs() < 1e-12);
+        assert!((quotes[3].probability - 0.80).abs() < 1e-12);
     }
 
     #[test]
