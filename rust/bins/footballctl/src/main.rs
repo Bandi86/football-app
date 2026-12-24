@@ -139,6 +139,26 @@ enum KittyBotAction {
         #[arg(long)]
         run_date: Option<NaiveDate>,
     },
+    /// Kitti Labor „5 Best of”: napi top 5 tipp (1,50–2,00 odds) és a
+    /// kombinált szelvény sikerességének backtestje / riportja.
+    BestOf {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        /// Modellverzió (alap: a legfrissebb az analytics.prediction-ben).
+        #[arg(long)]
+        model_version: Option<String>,
+        /// A napi szelvények és az összesítő tárolása a kitti_lab.best_of_* táblákba.
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+        /// A futás napja `--apply` esetén (alap: mai helyi dátum).
+        #[arg(long)]
+        run_date: Option<NaiveDate>,
+        /// Lábankénti részletek kiírása.
+        #[arg(long, default_value_t = false)]
+        details: bool,
+    },
 }
 
 #[derive(Subcommand)]
@@ -1708,6 +1728,127 @@ async fn main() -> Result<()> {
                     );
                 }
             }
+            KittyBotAction::BestOf {
+                from,
+                to,
+                model_version,
+                apply,
+                run_date,
+                details,
+            } => {
+                let version = match model_version {
+                    Some(version) => version,
+                    None => football_kittybot::lab_repository::latest_model_version(&pool)
+                        .await?
+                        .context("nincs predikció az adatbázisban (analytics.prediction üres)")?,
+                };
+                let markets = football_kittybot::lab::DEFAULT_LAB_MARKETS;
+                let report = football_kittybot::best_of_repository::run_backtest(
+                    &pool, from, to, &version, &markets,
+                )
+                .await?;
+                let label = |status: &str| match status {
+                    "won" => "nyert",
+                    "lost" => "vesztett",
+                    "open" => "nyitott",
+                    "no_ticket" => "nincs szelvény",
+                    _ => "ismeretlen",
+                };
+                let leg_label = |result: football_kittybot::best_of::LegResult| match result {
+                    football_kittybot::best_of::LegResult::Won => "nyert",
+                    football_kittybot::best_of::LegResult::Lost => "vesztett",
+                    football_kittybot::best_of::LegResult::Void => "void",
+                    football_kittybot::best_of::LegResult::Open => "nyitott",
+                };
+                println!(
+                    "Kitti Labor 5 Best of [{} – {}] modell={} piacok={} napok={} szelvény={}",
+                    report.from,
+                    report.to,
+                    report.model_version,
+                    report.markets.join(","),
+                    report.days.len(),
+                    report.days.iter().filter(|d| d.ticket.is_some()).count()
+                );
+                for day in &report.days {
+                    match &day.ticket {
+                        Some(ticket) => {
+                            println!(
+                                "  {} jelölt={} sávos={} tipp={} (nyert {} / vesztett {} / void {} / nyitott {}) szelvény={} odds={:.2} payout={} profit={}",
+                                day.match_date,
+                                day.candidates,
+                                day.eligible_matches,
+                                ticket.legs.len(),
+                                ticket.won_legs,
+                                ticket.lost_legs,
+                                ticket.void_legs,
+                                ticket.open_legs,
+                                label(ticket.status.as_str()),
+                                ticket.combined_odds,
+                                ticket
+                                    .payout
+                                    .map(|p| format!("{p:.2}"))
+                                    .unwrap_or_else(|| "-".into()),
+                                ticket
+                                    .profit
+                                    .map(|p| format!("{p:+.2}"))
+                                    .unwrap_or_else(|| "-".into()),
+                            );
+                            if details {
+                                for leg in &ticket.legs {
+                                    println!(
+                                        "      #{}. {}–{} {}/{} @{:.2} p={:.3} edge={:+.3} → {} ({})",
+                                        leg.rank,
+                                        leg.home,
+                                        leg.away,
+                                        leg.market,
+                                        leg.outcome,
+                                        leg.odds,
+                                        leg.probability,
+                                        leg.edge,
+                                        leg_label(leg.result),
+                                        leg.explanation
+                                    );
+                                }
+                            }
+                        }
+                        None => println!(
+                            "  {} jelölt={} sávos={} → nincs szelvény (kevesebb mint 5 érvényes meccs)",
+                            day.match_date, day.candidates, day.eligible_matches
+                        ),
+                    }
+                }
+                let summary = &report.summary;
+                println!(
+                    "Összesítés: napok={} (nincs szelvény: {}), szelvény={} (nyert {} / vesztett {} / nyitott {}), tippek={} (nyert {} / vesztett {} / void {}), tipp találat={:.1}%, szelvény siker={:.1}%, tét={:.2}, payout={:.2}, profit={:+.2}, ROI={:+.1}%, átl. szelvény odds={:.2}",
+                    summary.days,
+                    summary.no_ticket_days,
+                    summary.tickets,
+                    summary.won_tickets,
+                    summary.lost_tickets,
+                    summary.open_tickets,
+                    summary.tips,
+                    summary.tips_won,
+                    summary.tips_lost,
+                    summary.tips_void,
+                    summary.hit_rate * 100.0,
+                    summary.ticket_hit_rate * 100.0,
+                    summary.staked,
+                    summary.payout,
+                    summary.profit,
+                    summary.roi * 100.0,
+                    summary.avg_odds
+                );
+                if apply {
+                    let day = run_date.unwrap_or_else(|| chrono::Local::now().date_naive());
+                    football_kittybot::best_of_store::store_run(&pool, day, &report).await?;
+                    println!(
+                        "kitti_lab.best_of_* írva: nap={day} verzió={} napok={} szelvény={}",
+                        report.model_version,
+                        report.days.len(),
+                        report.days.iter().filter(|d| d.ticket.is_some()).count()
+                    );
+                }
+            }
             KittyBotAction::LabReport { days, all_scopes } => {
                 let today = chrono::Local::now().date_naive();
                 let runs = football_kittybot::lab_store::recent_runs(&pool, days, today).await?;
@@ -1775,6 +1916,81 @@ async fn main() -> Result<()> {
                             ci,
                             verdict.as_str()
                         );
+                    }
+                }
+                let best_of_runs = football_kittybot::best_of_store::latest_runs(&pool).await?;
+                if !best_of_runs.is_empty() {
+                    println!();
+                    println!(
+                        "Kitti Labor 5 Best of (odds 1,50–2,00; 1 szelvény = 5 külön meccs, lapos tét):"
+                    );
+                }
+                for run in &best_of_runs {
+                    println!(
+                        "  verzió: {} (futás {}, ablak {} – {})",
+                        run.model_version, run.run_date, run.date_from, run.date_to
+                    );
+                    println!(
+                        "    napok={} (nincs szelvény: {}), szelvény={} (nyert {} / vesztett {} / nyitott {}), tippek={} (nyert {} / vesztett {} / void {}), tipp találat={:.1}%, szelvény siker={:.1}%, ROI={:+.1}%, profit={:+.2}",
+                        run.days,
+                        run.no_ticket_days,
+                        run.tickets,
+                        run.won_tickets,
+                        run.lost_tickets,
+                        run.open_tickets,
+                        run.tips,
+                        run.tips_won,
+                        run.tips_lost,
+                        run.tips_void,
+                        run.hit_rate * 100.0,
+                        run.ticket_hit_rate * 100.0,
+                        run.roi * 100.0,
+                        run.profit
+                    );
+                    let tickets = football_kittybot::best_of_store::recent_tickets(
+                        &pool,
+                        &run.model_version,
+                        run.date_from,
+                        run.date_to,
+                    )
+                    .await?;
+                    for ticket in tickets.into_iter().take(days.max(1) as usize) {
+                        let status = match ticket.status.as_str() {
+                            "won" => "nyert",
+                            "lost" => "vesztett",
+                            "open" => "nyitott",
+                            "no_ticket" => "nincs szelvény",
+                            _ => "ismeretlen",
+                        };
+                        if ticket.status == "no_ticket" {
+                            println!(
+                                "    {} {} (jelölt={}, sávos={})",
+                                ticket.match_date,
+                                status,
+                                ticket.candidates,
+                                ticket.eligible_matches
+                            );
+                        } else {
+                            println!(
+                                "    {} {} (tipp {}: nyert {} / vesztett {} / void {} / nyitott {}; odds={:.2}, payout={}, profit={})",
+                                ticket.match_date,
+                                status,
+                                ticket.legs,
+                                ticket.won_legs,
+                                ticket.lost_legs,
+                                ticket.void_legs,
+                                ticket.open_legs,
+                                ticket.combined_odds.unwrap_or(0.0),
+                                ticket
+                                    .payout
+                                    .map(|p| format!("{p:.2}"))
+                                    .unwrap_or_else(|| "-".into()),
+                                ticket
+                                    .profit
+                                    .map(|p| format!("{p:+.2}"))
+                                    .unwrap_or_else(|| "-".into()),
+                            );
+                        }
                     }
                 }
             }

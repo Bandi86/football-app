@@ -41,6 +41,36 @@ a régit (tranzakcióban).
   A 51 kar miatt a `tartsd` verdikt jelölt, nem bizonyított él: akkor erős,
   ha több egymást követő napon is a 0 felett van a CI.
 
+## „5 Best of” (1,50–2,00 odds) — 2026-12-24
+
+A labor egy külön napi stratégiát is mér (`kitti_lab.best_of_*` táblák):
+minden nap (a meccsek UTC kickoff-dátuma szerint) a hét árazott piac
+jelöltjei közül az **1,50 ≤ odds ≤ 2,00** sávba eső, kalibrált
+valószínűség szerint legjobb **5 külön meccs** ad egy kombinált szelvényt.
+Meccsenként legfeljebb egy láb kerülhet be; ha egy nap nincs legalább 5
+érvényes meccs, a nap `no_ticket` (nincs szelvény). A tét lapos: 1
+egység/szelvény. A szelvény csak akkor nyert, ha minden láb nyert; egy
+vesztes láb → vesztett (payout 0); a void láb (törölt/elhalasztott meccs,
+döntetlen DNB, pontos vonal push) 1,00 oddsszal számít; a nyitott láb
+nyitott szelvényt ad.
+
+Mért mutatók: tipp-találati arány (nyert / (nyert + vesztett lábak)),
+szelvény-siker (nyert / (nyert + vesztett szelvények)), ROI a lezárt
+szelvényeken, átlagos kombinált odds. A void lábak nem rontják a találati
+arány nevezőjét.
+
+- **Napi worker:** a meglévő laborablakkal (30 nap, tegnapig, `LAB_AT`
+  után) verziónként egyszer fut (`worker::best_of`), a `kitti_lab.best_of_run`
+  sor létezése a „ma már kész” jel. A core `kitti_bot.*` portfóliót nem
+  érinti.
+- **Backtest / riport:** `footballctl kitty-bot best-of --from --to
+  [--model-version] [--details] [--apply]`; a `lab-report --days N` külön
+  „5 Best of” szakaszt ír a legutóbbi futásokról és napokról.
+- **Táblák:** `kitti_lab.best_of_run` (napi összesítő futás),
+  `best_of_ticket` (`model_version`, `match_date`, státusz, kombinált odds,
+  láb-számok, payout/profit, `computed_on`), `best_of_leg` (rangsor, meccs,
+  piac, kimenetel, odds, valószínűségek, edge, eredmény, magyarázat).
+
 ## Kar-verdikt
 
 A `lab-report` a legutóbbi `all` futásból verdiktet is ad karonként:
@@ -126,6 +156,10 @@ footballctl kitty-bot lab-report --days 5 --all-scopes  # minden scope listája
 
 ## Visszaállítás (migrációk)
 
+- `0058_kitti_lab_best_of.sql`: `DROP TABLE IF EXISTS kitti_lab.best_of_leg,
+  kitti_lab.best_of_ticket, kitti_lab.best_of_run;` (majd a migrációs sor
+  törlése); a 0058 előtti állapot a `kitti_lab.run` / `arm_result` táblákat
+  nem érinti.
 - `0057_kitti_lab_scope_check.sql`: `ALTER TABLE kitti_lab.run DROP CONSTRAINT
   IF EXISTS run_scope_format_check;`
 - `0056_kitti_lab_scopes.sql`: csak akkor vonható vissza, ha egy napra

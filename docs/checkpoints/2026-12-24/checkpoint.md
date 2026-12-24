@@ -175,3 +175,44 @@ folytatva.
   egymást követő napokon (a `tartsd` jelölt, nem bizonyított él).
 - A szöglet-modell érdemi javítása (Poisson helyett túlszóródás: negatív
   binomiális vagy meccsszintű kovariánsok), ha kell.
+
+## Utólagos kiegészítés 6 (esti szelet: Kitti Labor „5 Best of”)
+
+- [x] **Új stratégia a laborban** — `kittybot::best_of`: napi top 5 tipp a 7
+  árazott piac jelöltjei közül, `1,50 <= odds <= 2,00` sávban, kalibrált
+  valószínűség szerint; meccsenként legfeljebb 1 láb; 5 külön meccs = egy
+  kombinált szelvény (lapos tét 1 egység); <5 jelölt → `no_ticket`; void láb
+  1,00, egy vesztes láb → vesztett szelvény.
+- [x] **Migráció `0058_kitti_lab_best_of.sql`** — `kitti_lab.best_of_run`,
+  `best_of_ticket`, `best_of_leg` (test DB előbb, majd dev DB; `db-check`
+  73 tábla, test 0 sor). Visszaállítás: a három tábla `DROP TABLE`-je.
+- [x] **Tárolás + backtest** — `best_of_repository::run_backtest`,
+  `best_of_store::{store_run, latest_runs, recent_tickets, ticket_legs,
+  run_exists, versions_on_run_date}`; integrációs teszt (vesztes nap, void
+  lábas nyertes nap, 4 meccses `no_ticket` nap, idempotens tárolás, core
+  `kitti_bot.*` érintetlen).
+- [x] **Napi worker** — `worker::best_of::maybe_run` a labor után, verziónként
+  naponta egyszer (`LAB_*` ablak, `kitti_lab.best_of_run` a kész jel); a
+  `runner` hívja, hiba csak `warn`. A daemon még a régi binárist futtatja,
+  ezért az automatikus napi futás a következő daemon-telepítésig nem él.
+- [x] **CLI** — `footballctl kitty-bot best-of --from --to [--model-version]
+  [--details] [--apply] [--run-date]`; a `lab-report --days N` új „5 Best of”
+  szakaszt ír. Éles dev backtesztek (tárolva is, `run_date=2026-12-24`):
+  - `dixon-coles-eb-v2-temp-opp-rho` (12-18–12-23, 6 nap): 6 szelvény,
+    0 nyert / 6 vesztett; tippek 30 (14 nyert / 14 vesztett / 2 void),
+    tipp találat 50,0%, szelvény siker 0,0%, ROI −100,0%, átl. odds 12,83.
+  - `dixon-coles-eb-v1` (11-23–12-22, 17 nap): 17 szelvény, 2 nyert /
+    15 vesztett; tippek 85 (51 nyert / 32 vesztett / 2 void), tipp találat
+    61,4%, szelvény siker 11,8%, ROI +40,2%, profit +6,83, átl. odds 13,16.
+  - Megjegyzés: a v1 csak a régi (1x2/ou/btts) előrejelzésekkel; a legfrissebb
+    `-w30-cntcal` verzió még nem szerepel a lezárt ablakban.
+- [x] **Ellenőrzések** — `cargo test --workspace -- --test-threads=1` →
+  **1124 passed / 0 failed** (benne a 4 új `best_of` unit test, 1
+  integrációs teszt és 1 worker verzió-teszt); `cargo clippy -p
+  football-kittybot --all-targets`, `-p football-worker --lib`, `-p
+  footballctl --bin footballctl` → 0; `db-check.sh` → dev/test 73 tábla, test
+  0 sor. `cargo fmt --all --check` a más munkakönyvtárból származó
+  `storage/tests/match_detail_odds_merge.rs` miatt nem zöld (a saját fájlok
+  formázottak).
+- [ ] **Daemon újraépítés + telepítés** — launchd-telepítés, külön döntés;
+  a napi automatikus Best of futás emiatt még nem ellenőrzött élesben.

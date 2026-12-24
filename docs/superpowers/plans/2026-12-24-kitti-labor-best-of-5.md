@@ -116,7 +116,7 @@
 
 **Interfaces:**
 - `KittyBotAction::BestOf { from, to, model_version: Option<String>, apply: bool, run_date: Option<NaiveDate>, details: bool }`; kiírja a napi sorokat (dátum, jelöltek, sávos meccsek, tipp-találat, szelvény státusz/odds/payout/profit) és az összesítést; `--details` a lábakat is; `--apply` a `best_of_store::store_run`-t hívja (alap `run_date`: mai helyi nap).
-- `lab-report` új szakasz: `best_of_store::latest_runs` + verziönként a legutóbbi `--days` nap ticketjei (`recent_tickets`) és az összesítő sor.
+- `lab-report` új szakasz: `best_of_store::latest_runs` + verziónként a legutóbbi `--days` nap ticketjei (`recent_tickets`) és az összesítő sor.
 - Doksi: új stratégia leírása, futtatás, riport, migráció visszaállítás.
 - [ ] **Step 1: Implement CLI** (fordítás előbb bukik, mint a hiányzó store miatt nincs — a store már kész).
 - [ ] **Step 2: `cargo test -p footballctl` (ha van) + `cargo build -p footballctl` + fmt/clippy.**
