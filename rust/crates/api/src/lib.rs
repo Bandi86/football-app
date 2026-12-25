@@ -118,6 +118,14 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/ops/status", get(routes::ops::status))
         .route("/v1/ops/sources", get(routes::ops::sources))
         .route("/v1/ops/system", get(routes::ops_system::system))
+        .route(
+            "/v1/ops/data-catalog",
+            get(routes::data_catalog::data_catalog),
+        )
+        .route(
+            "/v1/ops/data-catalog/issues",
+            get(routes::data_catalog::data_catalog_issues),
+        )
         .route("/v1/ops/audit", get(routes::audit::audit))
         .route("/v1/ops/summary", get(routes::summary::summary))
         .route(

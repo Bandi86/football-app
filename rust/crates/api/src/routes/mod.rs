@@ -3,6 +3,7 @@ pub mod asset;
 pub mod asset_upload;
 pub mod audit;
 pub mod competition;
+pub mod data_catalog;
 pub mod day;
 pub mod day_summary;
 pub mod edit;
