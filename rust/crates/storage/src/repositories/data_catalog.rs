@@ -140,15 +140,52 @@ async fn build_base_table(
     tx: &mut Transaction<'_, Postgres>,
     filter: &DataCatalogFilter,
 ) -> Result<()> {
+    // A szűrőfeltételek kétszer kerülnek be: egyszer a `dup` CTE-be (csak a
+    // szűrt körben keressünk duplikátumot — ország-szűrésnél ez nagyságrenddel
+    // kevesebb sor), egyszer a fő lekérdezésbe. Ugyanazok a dátum-határok,
+    // így a két hely ugyanazt a halmazt jelenti.
+    let from_ts = match filter.from {
+        Some(from) => Some(DateTime::<Utc>::from_naive_utc_and_offset(
+            from.and_hms_opt(0, 0, 0).context("dátum")?,
+            Utc,
+        )),
+        None => None,
+    };
+    let to_ts = match filter.to {
+        Some(to) => {
+            let next = to.succ_opt().unwrap_or(to);
+            Some(DateTime::<Utc>::from_naive_utc_and_offset(
+                next.and_hms_opt(0, 0, 0).context("dátum")?,
+                Utc,
+            ))
+        }
+        None => None,
+    };
+
     let mut qb = QueryBuilder::<Postgres>::new(
         r#"CREATE TEMP TABLE catalog_base ON COMMIT DROP AS
            WITH dup AS (
-               SELECT competition_id, home_team_id, away_team_id,
-                      (kickoff_at AT TIME ZONE 'UTC')::date AS d
-                 FROM core.match
-                WHERE status <> 'canceled' AND NOT duplicate_placeholder
-                GROUP BY 1,2,3,4
-               HAVING count(*) > 1
+               SELECT m.competition_id, m.home_team_id, m.away_team_id,
+                      (m.kickoff_at AT TIME ZONE 'UTC')::date AS d
+                 FROM core.match m
+                 JOIN core.competition c ON c.id = m.competition_id
+                 LEFT JOIN core.country co ON co.id = c.country_id
+                WHERE m.status <> 'canceled' AND NOT m.duplicate_placeholder"#,
+    );
+    if let Some(code) = &filter.country_code {
+        qb.push(" AND co.code = ").push_bind(code.clone());
+    }
+    if let Some(id) = filter.competition_id {
+        qb.push(" AND m.competition_id = ").push_bind(id);
+    }
+    if let Some(ts) = from_ts {
+        qb.push(" AND m.kickoff_at >= ").push_bind(ts);
+    }
+    if let Some(ts) = to_ts {
+        qb.push(" AND m.kickoff_at < ").push_bind(ts);
+    }
+    qb.push(
+        r#" GROUP BY 1,2,3,4 HAVING count(*) > 1
            ),
            res AS (
                SELECT DISTINCT match_id FROM core.match_result
@@ -215,21 +252,11 @@ async fn build_base_table(
     if let Some(id) = filter.competition_id {
         qb.push(" AND m.competition_id = ").push_bind(id);
     }
-    if let Some(from) = filter.from {
-        qb.push(" AND m.kickoff_at >= ")
-            .push_bind(DateTime::<Utc>::from_naive_utc_and_offset(
-                from.and_hms_opt(0, 0, 0).context("dátum")?,
-                Utc,
-            ));
+    if let Some(ts) = from_ts {
+        qb.push(" AND m.kickoff_at >= ").push_bind(ts);
     }
-    if let Some(to) = filter.to {
-        // A felső határ a záró UTC-nap vége (exkluzív).
-        let next = to.succ_opt().unwrap_or(to);
-        qb.push(" AND m.kickoff_at < ")
-            .push_bind(DateTime::<Utc>::from_naive_utc_and_offset(
-                next.and_hms_opt(0, 0, 0).context("dátum")?,
-                Utc,
-            ));
+    if let Some(ts) = to_ts {
+        qb.push(" AND m.kickoff_at < ").push_bind(ts);
     }
     qb.build()
         .execute(&mut **tx)
