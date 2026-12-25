@@ -814,6 +814,24 @@ struct MatchItemRow: View {
 
 struct LiveDot: View {
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
+
+    var body: some View {
+        // Az animáció csak akkor létezik a nézetfában, amikor az ablak key
+        // és a mozgás nincs letiltva. Eltávolításkor az animáció biztosan leáll,
+        // mert a view onAppear animációja a view-val együtt megszűnik.
+        if !reduceMotion && controlActiveState == .key {
+            AnimatedLiveDot()
+        } else {
+            Circle()
+                .fill(AppTheme.liveGreen)
+                .frame(width: 6, height: 6)
+                .opacity(0.3)
+        }
+    }
+}
+
+private struct AnimatedLiveDot: View {
     @State private var on = false
 
     var body: some View {
@@ -822,7 +840,6 @@ struct LiveDot: View {
             .frame(width: 6, height: 6)
             .opacity(on ? 1 : 0.3)
             .onAppear {
-                guard !reduceMotion else { return }
                 withAnimation(.easeInOut(duration: 0.9).repeatForever(autoreverses: true)) {
                     on = true
                 }

@@ -104,6 +104,7 @@ struct HomeView: View {
     @State private var weather = WeatherModel(location: SavedWeatherLocation.load())
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.controlActiveState) private var controlActiveState
     @Environment(\.scenePhase) private var scenePhase
     /// Az utolsó ismert életciklus-állapot — az aktíválódás felismeréséhez.
     @State private var previousPhase: AppLifecyclePhase = .inactive
@@ -680,6 +681,7 @@ private extension AppLifecyclePhase {
 }
 
 private struct TopNavigationBar: View {
+    @Environment(\.controlActiveState) private var controlActiveState
     let selected: AppTab
     let focused: AppFocus?
     /// Keskeny ablakban az óra helyet ad a füleknek.
@@ -748,7 +750,7 @@ private struct TopNavigationBar: View {
 
             if !compact {
                 HStack(spacing: 14) {
-                    TimelineView(.periodic(from: .now, by: 1)) { context in
+                    TimelineView(.periodic(from: .now, by: controlActiveState == .key ? 1 : 3600)) { context in
                         Text(Self.clock.string(from: context.date))
                             .font(.system(size: 12, weight: .medium).monospacedDigit())
                             .foregroundStyle(AppTheme.secondaryText)

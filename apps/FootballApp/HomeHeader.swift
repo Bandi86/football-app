@@ -31,7 +31,6 @@ struct HomeHeader: View {
 
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @Environment(\.controlActiveState) private var controlActiveState
-    @State private var pulse = false
 
     // A napfejléc a napi lista Budapest szerinti napját mutatja, nem a gép
     // időzónáját — különben a felirat és a betöltött lista eltérhet.
@@ -82,7 +81,10 @@ struct HomeHeader: View {
     var body: some View {
         //Másodpercenként újraértékeljük a napszakot és a visszaszámlálót; a
         //részecske-animáció saját TimelineView-ja ettől függetlenül fut.
-        TimelineView(.periodic(from: .now, by: 1)) { timeline in
+        // Háttérben (nem key ablak) a fejléc másodpercenkénti újraépítése
+        // felesleges: az adatok nem változnak, csak a visszaszámláló.
+        // 3600 s = gyakorlatilag soha, amíg az ablak nem lesz újra key.
+        TimelineView(.periodic(from: .now, by: controlActiveState == .key ? 1 : 3600)) { timeline in
             let now = timeline.date
             let phase = DayPhase.phase(at: now)
             let palette = HeaderMood.resolve(phase: phase, weather: weather.current)
@@ -334,12 +336,8 @@ struct HomeHeader: View {
     ) -> some View {
         HStack(spacing: 5) {
             ZStack {
-                if pulsing {
-                    Circle()
-                        .stroke(tint.opacity(0.55), lineWidth: 1.5)
-                        .frame(width: 20, height: 20)
-                        .scaleEffect(pulse ? 1.5 : 1)
-                        .opacity(pulse ? 0 : 0.9)
+                if pulsing && !reduceMotion && controlActiveState == .key {
+                    PulsingRing(tint: tint)
                 }
                 Image(systemName: icon)
                     .font(.system(size: 10, weight: .semibold))
@@ -363,14 +361,7 @@ struct HomeHeader: View {
         .accessibilityElement(children: .combine)
         .accessibilityLabel("\(value) \(label)")
         .accessibilityIdentifier(identifier)
-        .onAppear {
-            // Csak aktív ablaknál indítjuk a végtelen pulzálást: a repeatForever
-            // animáció különben a háttérben is folyamatos kijelzőfrissítést kér.
-            guard pulsing, !reduceMotion, controlActiveState == .key else { return }
-            withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
-                pulse = true
-            }
-        }
+
     }
 
     private func weatherTile(palette: HeaderPalette) -> some View {
@@ -576,6 +567,27 @@ struct HomeHeader: View {
         .accessibilityIdentifier("nav.\(systemName)")
         .focusAccessibility(isFocused)
         .circleFocusRing(isFocused)
+    }
+}
+
+/// Pulzáló gyűrű, ami csak akkor létezik a nézetfában, amikor az ablak key
+/// és a mozgás nincs letiltva. Eltávolításkor az animáció biztosan leáll,
+/// mert a view onAppear animációja a view-val együtt megszűnik.
+private struct PulsingRing: View {
+    let tint: Color
+    @State private var pulse = false
+
+    var body: some View {
+        Circle()
+            .stroke(tint.opacity(0.55), lineWidth: 1.5)
+            .frame(width: 20, height: 20)
+            .scaleEffect(pulse ? 1.5 : 1)
+            .opacity(pulse ? 0 : 0.9)
+            .onAppear {
+                withAnimation(.easeOut(duration: 1.6).repeatForever(autoreverses: false)) {
+                    pulse = true
+                }
+            }
     }
 }
 

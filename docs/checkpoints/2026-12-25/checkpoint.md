@@ -121,8 +121,82 @@ Bughunt: a research forrás csapat-kulcs névtér hibájának javítása.
   `manual_review` alias („Ind Santa Fe”, „Verona U19”, „Pretoria University”,
   „Quwa Al Jawiya”).
 
+## Bughunt — első kör (2026-12-25, commit után)
+
+- `git commit` `de0ea03` (5 fájl: adapter, teszt, 2 SQL, checkpoint); a
+  párhuzamos Swift fájlok és a `statsinfo_import.rs` érintetlen.
+- **Ellenőrzött, tiszta:** `cargo clippy --workspace --all-targets -- -D warnings`
+  exit 0; `./scripts/daily-check.sh` ZÖLD (0 failed job, 0 pending review,
+  API health 200); `footballctl integrity` (globális) OK — de ADATHIÁNY
+  (0/0 kemény hiba, 35 lejárt scheduled, 2543 withheld);
+  `/v1/ops/status` 200 (16 pending job mind jövőbeli slot, 0 leased,
+  6 quarantined coverage slot, integritás cache frissítés működik);
+  ma 0 ERROR a naplóban; 71 slow statement (max 6,73 s).
+- **Talált adatdefektusok (még nincs javítva, külön szelet):**
+  1. **Placeholder csapatok kanonikus meccsekben** — inaktív `TBD Home`,
+     `TBD Away`, `5th ranked`, `4th ranked` entitások 6 research-meccsben,
+     közülük 4 `verified_publish` gate-tel (Coupe de France 11-28
+     `TBD Home–Stade de Reims` ugyanabban a pillanatban, mint a valódi
+     `Charleville–Reims`; NCAAW 11-27 `TBD Home–TBD Away`; Liga MX QF
+     11-25/28 `5th ranked–4th ranked`; női barátságos 11-29
+     `Indonesia–TBD Away`). A napi feed elrejti őket, de a
+     `/v1/match/{id}` 200-at ad rájuk. 6 aktív ref (fm:1, fm:2,
+     fm:1000022854, fm:1000022855, espn:131554, espn:131556) mutat az
+     inaktív placeholder csapatokra.
+  2. **Profil nélküli verseny-entitásra mutató aktív refek** — 6 ref
+     (`Liga II|ROM`, `Liga II|ROU` → 2a0b409c; `World Cup U17 - I/J/K/L|INT`)
+     olyan competition entitásra mutat, amelyhez nincs `core.competition`
+     sor. Az integrity `active_refs_to_merged` ezt nem számolja.
+  3. **Integritás-riport eltérés (szándékos, de félrevezető)** — CLI
+     `same_pair_same_day_groups: 42`, `/v1/ops/status` 0 (a gyors riport
+     kihagyja a történeti keresést). A 42 csoport mind történeti.
+- **Következő döntési pont:** a placeholder meccsek forrás-bizonyítékos
+  rendezése (valódi csapatpár pótlása vagy placeholder sor canceled +
+  gate visszavonás) és a profi nélküli competition refek tisztítása;
+  valamint új integritás-ellenőrzés placeholder/inaktív csapatú
+  publikálható meccsekre.
+
+## Placeholder és verseny-ref tisztítás + gyökér-ok (2026-12-25, 10:00 után)
+
+- [x] **Gyökér-ok javítva** — `football_domain::identity::is_placeholder_team_name`
+  eddig csak a `4th/5th ranked` alakot ismerte; a fotmob a Liga MX
+  negyeddöntő mind a 8 párosát `1st…8th ranked` néven hozza. Mostantól
+  bármely `Nth ranked` (számjegy + st/nd/rd/th + `ranked`) placeholder; új
+  egységtesztek (1st–8th ranked, negatív kontrollok). A canonicalize
+  placeholder-guardjai ezt használják, így a jövőben nem keletkezik
+  placeholder csapat/meccs.
+- [x] **Adattisztítás** — `scripts/archive/2026-12/2026-12-25-placeholder-match-and-ref-cleanup.sql`
+  (dry-run + apply, 24 audit sor) és rollback
+  (`rollback-2026-12-25-placeholder-match-and-ref-cleanup.sql`, tranzakciósan
+  próbálva: 4 meccs, 4 eredmény, 4 gate, 1 hold, 1 ref, 1 meccs-csapat,
+  6+6 ref/alias, 6 verseny-ref visszaáll, audit törölve; utána rollback).
+  Eredmény:
+  - 4 placeholder meccs canceled + duplicate_placeholder (Coupe de France
+    TBD Home–Stade de Reims = duplikátum, valódi Charleville–Reims 0-2;
+    Liga MX QF 5th/4th ranked 2 fantom sor; NCAAW TBD–TBD fantom);
+    match_result / publish_gate / editorial_hold archiválva törölve;
+  - `espn:401934478` match-ref rejected (valódi sor él);
+  - Indonesia–Bhutan (W) 2-0 (2026-11-29): away TBD Away → Bhutan (W)
+    (`01a2260e-93ca-7434-931c-d0333b31c007`), RRI/Global Sports Archive/
+    Foot Mercato bizonyíték; `/v1/match/{id}`: Indonesia 2-0 Bhutan;
+  - 6 placeholder csapat-ref (fm:1, fm:2, fm:1000022854, fm:1000022855,
+    espn:131554, espn:131556) és 6 placeholder alias rejected;
+  - `Liga II|ROM`/`Liga II|ROU` ref → valódi Liga II entitás (9cc45b64);
+    `World Cup U17 - I/J/K/L|INT` ref → kanonikus World Cup U17 (01a1fa03).
+  Mérve: aktív ref inaktív csapatra 0, profi nélküli verseny-ref 0, nem
+  leállított placeholder meccs 0; ismételt dry-run 0/0/0/0/0/0.
+- [x] **Daemon-élesítés** — `cargo build -p footballd -p footballctl --features obscura`
+  exit 0 (18 s); régi bináris mentve `footballd.bak-20261225-placeholder`,
+  `install-footballd-agent.sh` → agent újraindítva 10:02, health 200.
+- [x] **Új pending review-k** — a 10:52–10:53-i import 6 új forebet fuzzy
+  review-t nyitott (forebet:1118 Académica Coimbra, 4770 Cardiff Met, 20348
+  Ostia Mare Lidocalcio, 892 Willem II Tilburg, 29335 Benghazi Al Jadida,
+  2857 Bali United Pusam) — forrás-bizonyítékos döntésük külön döntési pont.
+
 ## Következő döntési pont
 
-1. A `rust/bins/footballctl/src/statsinfo_import.rs` módosítás nem ehhez a
+1. A 6 új forebet fuzzy review eldöntése forrás-bizonyítékkal.
+2. A `rust/bins/footballctl/src/statsinfo_import.rs` módosítás nem ehhez a
    szelethez tartozik (párhuzamos munka), érintetlen.
-2. Commit csak kérésre.
+3. Commit csak kérésre (a mai placeholder/ref javítás és a checkpoint
+   bughunt-bekezdése nincs commitolva).

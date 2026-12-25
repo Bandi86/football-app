@@ -1844,15 +1844,18 @@ pub fn is_placeholder_team_name(name: &str) -> bool {
     if n.is_empty() {
         return false;
     }
-    const EXACT: &[&str] = &[
-        "4th ranked",
-        "5th ranked",
-        "tbd home",
-        "tbd away",
-        "tbd",
-        "to be determined",
-    ];
+    const EXACT: &[&str] = &["tbd home", "tbd away", "tbd", "to be determined"];
     if EXACT.contains(&n.as_str()) {
+        return true;
+    }
+    // Bármely sorszámos helyezés-placeholder: `1st ranked` … `8th ranked`.
+    // A fotmob a liga-rájátszás mind a nyolc párosát így nevezi, ezért a
+    // korábbi `4th/5th ranked` felsorolás nem volt elég (2026-11-25/28-i
+    // Liga MX negyeddöntők: 1st…8th ranked sorok).
+    if let Some((ordinal, rest)) = n.split_once(' ')
+        && rest.trim() == "ranked"
+        && is_ordinal_number(ordinal)
+    {
         return true;
     }
     n.starts_with("winner of ")
@@ -1861,6 +1864,16 @@ pub fn is_placeholder_team_name(name: &str) -> bool {
         || n.starts_with("winner / loser of ")
         || n.starts_with("winner/loser ")
         || n.starts_with("winner / loser ")
+}
+
+/// Angol sorszám (`1st`, `2nd`, `3rd`, `4th`, …): számjegyek + st/nd/rd/th.
+fn is_ordinal_number(s: &str) -> bool {
+    let digits = s
+        .strip_suffix("st")
+        .or_else(|| s.strip_suffix("nd"))
+        .or_else(|| s.strip_suffix("rd"))
+        .or_else(|| s.strip_suffix("th"));
+    matches!(digits, Some(d) if !d.is_empty() && d.chars().all(|c| c.is_ascii_digit()))
 }
 
 #[cfg(test)]
@@ -1901,8 +1914,14 @@ mod placeholder_team_name_tests {
     #[test]
     fn placeholder_names_detected() {
         for n in [
+            "1st ranked",
+            "2nd ranked",
+            "3rd ranked",
             "4th ranked",
             "5th ranked",
+            "6th ranked",
+            "7th ranked",
+            "8th ranked",
             "TBD Home",
             "TBD Away",
             "TBD",
@@ -1912,6 +1931,7 @@ mod placeholder_team_name_tests {
             "winner/loser of R1",
             "Winner / Loser of QF",
             "  4th Ranked  ",
+            "8TH RANKED",
         ] {
             assert!(is_placeholder_team_name(n), "{n}");
         }
@@ -1924,6 +1944,8 @@ mod placeholder_team_name_tests {
             "Saint Louis",
             "West Ham United",
             "4th ranked FC",
+            "ranked",
+            "st ranked",
             "TBD United",
             "",
         ] {
