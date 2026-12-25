@@ -168,6 +168,76 @@ fn day_parse_emits_both_genders_for_shared_team_id() {
     );
 }
 
+/// 2026-12-25: egyesített napi dokumentumban a `forebet:` uid-ú meccs
+/// csapat-ID-i a livescore (vagy espn) névtérből jöhetnek. A kulcs prefixe
+/// ezért a csapat-ID tényleges forrása: enélkül a forebet:6096 ütközik a
+/// Buqa'a Amman megfigyeléssel (és a csapat rosszul linkelődhet).
+#[test]
+fn merged_forebet_record_uses_the_team_id_source_namespace() {
+    let daily = r#"{
+      "meta": { "generated_at": "2026-12-25T07:30:00Z" },
+      "data": [
+        {
+          "uid": "forebet:2520669",
+          "source_ids": { "espn": null, "fotmob": null, "livescore": "1873748", "forebet": "2520669" },
+          "kickoff": { "utc": "2026-12-23T13:00:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "finished" },
+          "competition": { "name": "Ligue I", "country": "TUN" },
+          "teams": { "home": { "id": "6096", "name": "Avenir de La Marsa" },
+                     "away": { "id": "4556", "name": "Club Africain" } },
+          "score": { "home": 0, "away": 1 }
+        },
+        {
+          "uid": "forebet:2487875",
+          "source_ids": { "espn": "401901980", "fotmob": null, "livescore": null, "forebet": "2487875" },
+          "kickoff": { "utc": "2026-12-22T17:30:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "scheduled" },
+          "competition": { "name": "PSL", "country": "RSA" },
+          "teams": { "home": { "id": "7085", "name": "Orlando Pirates" },
+                     "away": { "id": "7099", "name": "Polokwane City FC" } }
+        },
+        {
+          "uid": "forebet:2520001",
+          "source_ids": { "espn": null, "fotmob": null, "livescore": null, "forebet": "2520001" },
+          "kickoff": { "utc": "2026-12-22T17:30:00Z", "timezone": "Europe/Budapest" },
+          "status": { "code": "scheduled" },
+          "competition": { "name": "Premier League", "country": "ENG" },
+          "teams": { "home": { "id": "4318", "name": "AS Marsa" },
+                     "away": { "id": "4319", "name": "Club Africain Tunis" } }
+        }
+      ]
+    }"#;
+    let adapter = ResearchAdapter::default();
+    let obs = adapter.parse(&raw(daily), &ctx("day:2026-12-25")).unwrap();
+    let keys: std::collections::BTreeSet<_> = obs
+        .iter()
+        .filter(|o| o.aspect == "team_identity")
+        .map(|o| o.source_record_key.as_str())
+        .collect();
+    assert!(
+        keys.contains("livescore:6096"),
+        "livescore névtér kell: {keys:?}"
+    );
+    assert!(keys.contains("livescore:4556"));
+    assert!(keys.contains("espn:7085"), "espn névtér kell: {keys:?}");
+    assert!(keys.contains("espn:7099"));
+    assert!(
+        keys.contains("forebet:4318"),
+        "forebet-only marad forebet: {keys:?}"
+    );
+    assert!(
+        !keys.contains("forebet:6096"),
+        "a hibás névtér nem szabad: {keys:?}"
+    );
+    assert!(!keys.contains("forebet:7085"));
+    let core = obs
+        .iter()
+        .find(|o| o.aspect == "match_core" && o.source_record_key == "forebet:2520669")
+        .expect("match_core");
+    assert_eq!(core.payload["source_home_id"], "livescore:6096");
+    assert_eq!(core.payload["source_away_id"], "livescore:4556");
+}
+
 #[test]
 fn midnight_kickoff_is_marked_date_only() {
     let daily = r#"{

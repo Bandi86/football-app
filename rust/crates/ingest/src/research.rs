@@ -110,6 +110,35 @@ struct DayMatch {
     /// `enriched` | `fixture_only`; a részletes forrás-adat jelzése.
     #[serde(default)]
     data_tier: Option<String>,
+    /// A meccs forrásonkénti ID-i (egyesített dokumentumnál több forrás is
+    /// szerepelhet). A csapat-ID-k névterének meghatározásához kell.
+    #[serde(default)]
+    source_ids: Option<SourceIds>,
+}
+
+#[derive(Debug, Deserialize)]
+struct SourceIds {
+    #[serde(default, deserialize_with = "de_opt_id_string")]
+    espn: Option<String>,
+    #[serde(default, deserialize_with = "de_opt_id_string")]
+    livescore: Option<String>,
+}
+
+fn de_opt_id_string<'de, D>(deserializer: D) -> Result<Option<String>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::de::Error as _;
+    let value = Option::<serde_json::Value>::deserialize(deserializer)?;
+    match value {
+        None | Some(serde_json::Value::Null) => Ok(None),
+        Some(serde_json::Value::String(value)) if !value.trim().is_empty() => Ok(Some(value)),
+        Some(serde_json::Value::String(_)) => Ok(None),
+        Some(serde_json::Value::Number(value)) => Ok(Some(value.to_string())),
+        Some(other) => Err(D::Error::custom(format!(
+            "forrás-ID csak szöveg vagy szám lehet: {other}"
+        ))),
+    }
 }
 
 #[derive(Debug, Deserialize)]
@@ -474,9 +503,9 @@ impl ResearchAdapter {
         let mut seen_teams = BTreeSet::new();
 
         for m in &doc.data {
-            let source_prefix = m.uid.split(':').next().unwrap_or("research");
-            let home_key = format!("{source_prefix}:{}", m.teams.home.id);
-            let away_key = format!("{source_prefix}:{}", m.teams.away.id);
+            let team_prefix = team_source_prefix(m);
+            let home_key = format!("{team_prefix}:{}", m.teams.home.id);
+            let away_key = format!("{team_prefix}:{}", m.teams.away.id);
             if home_key == away_key {
                 continue;
             }
@@ -863,6 +892,31 @@ impl ResearchAdapter {
             }),
         })
     }
+}
+
+/// Az egyesített napi dokumentum csapat-ID-jének forrás-névtere.
+///
+/// A research napi dokumentum több forrást egyesít egy meccsbe (`uid` +
+/// `source_ids`). A `teams` ID-párja nem mindig az `uid` forrásából jön:
+/// mérve a 2026-12-21..24 napi dokumentumokon, a `forebet:` uid-ú, más
+/// forrással is egyesített 14 meccsből 13 a livescore, 1 az espn névteret
+/// használta (a forebet saját csapat-ID-i mások: forebet:6096 = Buqa'a
+/// Amman, livescore:6096 = Avenir de La Marsa). Rossz prefix esetén a kulcs
+/// ütközik egy másik csapattal, és a névváltozás-őr csendben eldobja a
+/// megfigyelést.
+fn team_source_prefix(m: &DayMatch) -> &str {
+    let uid_prefix = m.uid.split(':').next().unwrap_or("research");
+    if uid_prefix == "forebet"
+        && let Some(ids) = &m.source_ids
+    {
+        if ids.livescore.is_some() {
+            return "livescore";
+        }
+        if ids.espn.is_some() {
+            return "espn";
+        }
+    }
+    uid_prefix
 }
 
 /// S82: kér-e a nap meccse detail-fájlt?
