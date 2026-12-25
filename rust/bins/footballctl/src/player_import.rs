@@ -28,6 +28,21 @@ pub struct ImportReport {
 }
 
 /// `root` a research `api/v1` könyvtár (FOOTBALL_RESEARCH_API_DIR).
+/// A research detail fájlok kiválasztása játékos/keret/lövés adatokhoz:
+/// ESPN, FotMob, LiveScore és Forebet egyaránt hordozhat `lineups`,
+/// `player_statistics` és `shotmap` blokkot.
+fn is_player_detail_file(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()) == Some("json")
+        && (name.contains("_fm")
+            || name.contains("_espn")
+            || name.contains("_ls")
+            || name.contains("_fb")
+            || name.starts_with("fm-")
+            || name.starts_with("espn-")
+            || name.starts_with("ls-")
+            || name.starts_with("fb-"))
+}
+
 fn detail_dirs(root: &Path, date: NaiveDate) -> Vec<PathBuf> {
     let y = format!("{:04}", date.year());
     let m = format!("{:02}", date.month());
@@ -232,13 +247,9 @@ pub async fn run(
             .flat_map(|dir| std::fs::read_dir(dir).into_iter().flatten())
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|p| {
-                p.extension().and_then(|e| e.to_str()) == Some("json")
-                    && p.file_name().and_then(|n| n.to_str()).is_some_and(|n| {
-                        n.contains("_fm")
-                            || n.contains("_espn")
-                            || n.starts_with("fm-")
-                            || n.starts_with("espn-")
-                    })
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_player_detail_file)
             })
             .collect();
         files.sort();
@@ -570,4 +581,29 @@ pub async fn run(
         date = next;
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_player_detail_file;
+
+    #[test]
+    fn player_detail_filter_includes_espn_fm_livescore_forebet() {
+        assert!(is_player_detail_file(
+            "2026-12-19_ac-milan-vs-como-1907_espn401932578.json"
+        ));
+        assert!(is_player_detail_file(
+            "2026-12-19_ac-milan-vs-como-1907_fm888452.json"
+        ));
+        assert!(is_player_detail_file(
+            "2026-12-21_wolves-u21-vs-derby-county-u21_ls1870903.json"
+        ));
+        assert!(is_player_detail_file(
+            "2026-12-21_al-jeel-vs-al-bukiryah_fb2567849.json"
+        ));
+        assert!(!is_player_detail_file("2026-12-21_summary.json"));
+        assert!(!is_player_detail_file(
+            "2026-12-21_wolves_ls1870903.json.bak"
+        ));
+    }
 }

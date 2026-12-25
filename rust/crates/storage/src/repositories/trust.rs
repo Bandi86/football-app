@@ -67,55 +67,43 @@ pub async fn trust_for_sources(pool: &PgPool, source_codes: &[String]) -> Result
         .collect()
 }
 
+/// A kanonikus odds-panel bookmaker-preferenciája (a régi 4 után a research
+/// LiveScore/Forebet záróárak fallbackként; a meglévő sorrend változatlan).
+const ODDS_BOOKMAKER_PRIORITY: [&str; 6] =
+    ["default", "B365", "Avg", "Max", "LiveScore", "Forebet"];
+
+fn canonical_odds_expr(alias: &str, market: &str, outcome: &str, line: Option<f64>) -> String {
+    let line_clause = line.map(|l| format!(" AND q.line={l}")).unwrap_or_default();
+    let branches = ODDS_BOOKMAKER_PRIORITY
+        .iter()
+        .map(|bm| {
+            format!(
+                "max(q.price) FILTER (WHERE q.bookmaker='{bm}' AND q.market='{market}' AND q.outcome='{outcome}'{line_clause})"
+            )
+        })
+        .collect::<Vec<_>>()
+        .join(", ");
+    format!("COALESCE({branches})::float8 AS {alias}")
+}
+
 /// Egy meccs oddsai forrásonként, az odds domainű trust sor providerével
 /// (LEFT JOIN: trust sor nélkül provider = None). A 7 kanonikus érték a
-/// `default` bookmaker `closing` fázisú quote-aiból jön; hiányzó mező hiba
-/// (fail-closed).
+/// `closing` fázisú quote-aiból jön a bookmaker-preferencia szerint;
+/// hiányzó mező hiba (fail-closed).
 pub async fn load_match_odds(pool: &PgPool, match_id: Uuid) -> Result<Vec<SourceOdds>> {
-    let rows = sqlx::query(
+    let exprs = [
+        canonical_odds_expr("home", "1x2", "home", None),
+        canonical_odds_expr("draw", "1x2", "draw", None),
+        canonical_odds_expr("away", "1x2", "away", None),
+        canonical_odds_expr("btts_yes", "btts", "yes", None),
+        canonical_odds_expr("btts_no", "btts", "no", None),
+        canonical_odds_expr("over25", "ou", "over", Some(2.5)),
+        canonical_odds_expr("under25", "ou", "under", Some(2.5)),
+    ]
+    .join(",\n                ");
+    let sql = format!(
         "SELECT s.code AS source_code, t.provider,
-                COALESCE(
-                    (max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='1x2' AND q.outcome='home')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='1x2' AND q.outcome='home')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='home')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='1x2' AND q.outcome='home'))
-                )::float8 AS home,
-                COALESCE(
-                    (max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='1x2' AND q.outcome='draw')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='1x2' AND q.outcome='draw')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='draw')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='1x2' AND q.outcome='draw'))
-                )::float8 AS draw,
-                COALESCE(
-                    (max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='1x2' AND q.outcome='away')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='1x2' AND q.outcome='away')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='away')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='1x2' AND q.outcome='away'))
-                )::float8 AS away,
-                COALESCE(
-                    (max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='btts' AND q.outcome='yes')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='btts' AND q.outcome='yes')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='btts' AND q.outcome='yes')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='btts' AND q.outcome='yes'))
-                )::float8 AS btts_yes,
-                COALESCE(
-                    (max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='btts' AND q.outcome='no')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='btts' AND q.outcome='no')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='btts' AND q.outcome='no')),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='btts' AND q.outcome='no'))
-                )::float8 AS btts_no,
-                COALESCE(
-                    (max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='ou' AND q.outcome='over' AND q.line=2.5)),
-                    (max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='ou' AND q.outcome='over' AND q.line=2.5)),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='ou' AND q.outcome='over' AND q.line=2.5)),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='ou' AND q.outcome='over' AND q.line=2.5))
-                )::float8 AS over25,
-                COALESCE(
-                    (max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='ou' AND q.outcome='under' AND q.line=2.5)),
-                    (max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='ou' AND q.outcome='under' AND q.line=2.5)),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='ou' AND q.outcome='under' AND q.line=2.5)),
-                    (max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='ou' AND q.outcome='under' AND q.line=2.5))
-                )::float8 AS under25
+                {exprs}
          FROM fact.odds_snapshot o
          JOIN ops.source s ON s.id = o.source_id
          LEFT JOIN ops.source_trust t
@@ -125,12 +113,13 @@ pub async fn load_match_odds(pool: &PgPool, match_id: Uuid) -> Result<Vec<Source
           AND q.phase = 'closing'
          WHERE o.match_id = $1
          GROUP BY o.source_id, s.code, t.provider
-         ORDER BY s.code",
-    )
-    .bind(match_id)
-    .fetch_all(pool)
-    .await
-    .context("meccs odds lekérés")?;
+         ORDER BY s.code"
+    );
+    let rows = sqlx::query(&sql)
+        .bind(match_id)
+        .fetch_all(pool)
+        .await
+        .context("meccs odds lekérés")?;
     rows.iter()
         .map(|row| {
             let field = |k: &str| -> Result<Option<f64>> {
@@ -168,4 +157,23 @@ pub async fn update_odds_trust_state(
         .await
         .context("odds trust állapot frissítés")?;
     Ok(res.rows_affected())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn canonical_odds_keeps_legacy_priority_and_adds_livescore_forebet() {
+        assert_eq!(ODDS_BOOKMAKER_PRIORITY[0], "default");
+        assert!(ODDS_BOOKMAKER_PRIORITY.contains(&"LiveScore"));
+        assert!(ODDS_BOOKMAKER_PRIORITY.contains(&"Forebet"));
+        let expr = canonical_odds_expr("over25", "ou", "over", Some(2.5));
+        assert!(expr.starts_with("COALESCE("));
+        assert!(expr.contains("q.bookmaker='default'"));
+        assert!(expr.contains("q.bookmaker='LiveScore'"));
+        assert!(expr.contains("q.bookmaker='Forebet'"));
+        assert!(expr.contains("q.line=2.5"));
+        assert!(expr.ends_with("::float8 AS over25"));
+    }
 }

@@ -255,7 +255,7 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
             st.home_red, st.away_red,
             st.home_fouls, st.away_fouls,
             st.home_xg, st.away_xg,
-            o.odds, o.market_count, o.display_name AS odds_source,
+            all_odds.odds, o.market_count, o.display_name AS odds_source,
             o.captured_at AS odds_captured_at, o.trust_state AS odds_trust_state,
             g.state AS gate_state,
             g.blockers AS gate_blockers,
@@ -413,32 +413,82 @@ pub async fn fetch_match_detail(pool: &PgPool, match_id: Uuid) -> Result<Option<
              ORDER BY (src.code = 'research') DESC, e.captured_at DESC
              LIMIT 1
          ) env ON true
+         -- Képesség-alapú odds-összeállítás: a metaadatot a leggazdagabb
+         -- snapshot adja (verified > market_count > captured_at > source_id),
+         -- de a 7 kanonikus piac értéke minden forrás quote-jaiból összefogódik.
+         -- Így a tipplap BTTS, a footballdata OU és a research DC/OU együtt
+         -- jelenik meg, nem veszik el a nem kiválasztott snapshottal.
+         LEFT JOIN LATERAL (
+             SELECT os.market_count, src.display_name, os.captured_at, os.trust_state
+               FROM fact.odds_snapshot os
+               JOIN ops.source src ON src.id = os.source_id
+              WHERE os.match_id = m.id
+              ORDER BY (os.trust_state = 'verified') DESC,
+                       os.market_count DESC, os.captured_at DESC, os.source_id
+              LIMIT 1
+         ) o ON true
          LEFT JOIN LATERAL (
              SELECT jsonb_build_object(
-                        'home', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='1x2' AND q.outcome='home'), max(q.price) FILTER (WHERE q.market='1x2' AND q.outcome='home')),
-                        'draw', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='1x2' AND q.outcome='draw'), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='1x2' AND q.outcome='draw'), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='draw'), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='1x2' AND q.outcome='draw'), max(q.price) FILTER (WHERE q.market='1x2' AND q.outcome='draw')),
-                        'away', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='1x2' AND q.outcome='away'), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='1x2' AND q.outcome='away'), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='away'), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='1x2' AND q.outcome='away'), max(q.price) FILTER (WHERE q.market='1x2' AND q.outcome='away')),
-                        'btts_yes', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='btts' AND q.outcome='yes'), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='btts' AND q.outcome='yes'), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='btts' AND q.outcome='yes'), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='btts' AND q.outcome='yes'), max(q.price) FILTER (WHERE q.market='btts' AND q.outcome='yes')),
-                        'btts_no', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='btts' AND q.outcome='no'), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='btts' AND q.outcome='no'), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='btts' AND q.outcome='no'), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='btts' AND q.outcome='no'), max(q.price) FILTER (WHERE q.market='btts' AND q.outcome='no')),
-                        'over25', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='ou' AND q.outcome='over' AND q.line=2.5), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='ou' AND q.outcome='over' AND q.line=2.5), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='ou' AND q.outcome='over' AND q.line=2.5), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='ou' AND q.outcome='over' AND q.line=2.5), max(q.price) FILTER (WHERE q.market='ou' AND q.outcome='over' AND q.line=2.5)),
-                        'under25', COALESCE(max(q.price) FILTER (WHERE q.bookmaker='default' AND q.market='ou' AND q.outcome='under' AND q.line=2.5), max(q.price) FILTER (WHERE q.bookmaker='B365' AND q.market='ou' AND q.outcome='under' AND q.line=2.5), max(q.price) FILTER (WHERE q.bookmaker='Avg' AND q.market='ou' AND q.outcome='under' AND q.line=2.5), max(q.price) FILTER (WHERE q.bookmaker='Max' AND q.market='ou' AND q.outcome='under' AND q.line=2.5), max(q.price) FILTER (WHERE q.market='ou' AND q.outcome='under' AND q.line=2.5))
-                    ) AS odds,
-                    os.market_count, src.display_name AS display_name,
-                    os.captured_at, os.trust_state
-             FROM fact.odds_snapshot os
-             JOIN LATERAL (
-                 SELECT DISTINCT ON (bookmaker, market, outcome, line) *
-                 FROM fact.odds_quote
-                 WHERE match_id = os.match_id AND source_id = os.source_id
-                 ORDER BY bookmaker, market, outcome, line, (phase = 'closing') DESC
-             ) q ON true
-             JOIN ops.source src ON src.id = os.source_id
-             WHERE os.match_id = m.id
-             GROUP BY os.market_count, os.source_id, os.captured_at,
-                      os.trust_state, src.display_name
-             ORDER BY (os.trust_state = 'verified') DESC, os.source_id
-             LIMIT 1
-         ) o ON true
+                        'home', COALESCE(
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='default' AND q.market='1x2' AND q.outcome='home'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='B365' AND q.market='1x2' AND q.outcome='home'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='home'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Max' AND q.market='1x2' AND q.outcome='home'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.market='1x2' AND q.outcome='home'),
+                            max(q.price) FILTER (WHERE q.market='1x2' AND q.outcome='home')
+                        ),
+                        'draw', COALESCE(
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='default' AND q.market='1x2' AND q.outcome='draw'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='B365' AND q.market='1x2' AND q.outcome='draw'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='draw'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Max' AND q.market='1x2' AND q.outcome='draw'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.market='1x2' AND q.outcome='draw'),
+                            max(q.price) FILTER (WHERE q.market='1x2' AND q.outcome='draw')
+                        ),
+                        'away', COALESCE(
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='default' AND q.market='1x2' AND q.outcome='away'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='B365' AND q.market='1x2' AND q.outcome='away'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Avg' AND q.market='1x2' AND q.outcome='away'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Max' AND q.market='1x2' AND q.outcome='away'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.market='1x2' AND q.outcome='away'),
+                            max(q.price) FILTER (WHERE q.market='1x2' AND q.outcome='away')
+                        ),
+                        'btts_yes', COALESCE(
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='default' AND q.market='btts' AND q.outcome='yes'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='B365' AND q.market='btts' AND q.outcome='yes'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Avg' AND q.market='btts' AND q.outcome='yes'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Max' AND q.market='btts' AND q.outcome='yes'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.market='btts' AND q.outcome='yes'),
+                            max(q.price) FILTER (WHERE q.market='btts' AND q.outcome='yes')
+                        ),
+                        'btts_no', COALESCE(
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='default' AND q.market='btts' AND q.outcome='no'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='B365' AND q.market='btts' AND q.outcome='no'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Avg' AND q.market='btts' AND q.outcome='no'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Max' AND q.market='btts' AND q.outcome='no'),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.market='btts' AND q.outcome='no'),
+                            max(q.price) FILTER (WHERE q.market='btts' AND q.outcome='no')
+                        ),
+                        'over25', COALESCE(
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='default' AND q.market='ou' AND q.outcome='over' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='B365' AND q.market='ou' AND q.outcome='over' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Avg' AND q.market='ou' AND q.outcome='over' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Max' AND q.market='ou' AND q.outcome='over' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.market='ou' AND q.outcome='over' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.market='ou' AND q.outcome='over' AND q.line=2.5)
+                        ),
+                        'under25', COALESCE(
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='default' AND q.market='ou' AND q.outcome='under' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='B365' AND q.market='ou' AND q.outcome='under' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Avg' AND q.market='ou' AND q.outcome='under' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.bookmaker='Max' AND q.market='ou' AND q.outcome='under' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.phase='closing' AND q.market='ou' AND q.outcome='under' AND q.line=2.5),
+                            max(q.price) FILTER (WHERE q.market='ou' AND q.outcome='under' AND q.line=2.5)
+                        )
+                    ) AS odds
+               FROM fact.odds_quote q
+              WHERE q.match_id = m.id
+         ) all_odds ON true
          LEFT JOIN LATERAL (
              SELECT state, blockers, evaluated_at, rule_set_version, publish_date
              FROM ops.publish_gate

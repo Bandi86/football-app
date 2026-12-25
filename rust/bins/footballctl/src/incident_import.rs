@@ -53,6 +53,20 @@ fn i16_value(value: Option<&Value>) -> Option<i16> {
 /// A nyers ESPN detail a teljes idővonalat hordozza (`keyEvents`); a
 /// `matches/**` exporter csak gólokat és `type: null` mezőket ír. A nyers
 /// fájl nyer, ha van benne esemény — így a kártyák és cserék is megjelennek.
+/// Eseményeket hordozó research detail fájlok: ESPN mellett FotMob,
+/// LiveScore és Forebet is szolgáltat `events` blokkot.
+fn is_incident_detail_file(name: &str) -> bool {
+    Path::new(name).extension().and_then(|e| e.to_str()) == Some("json")
+        && (name.contains("_espn")
+            || name.contains("_fm")
+            || name.contains("_ls")
+            || name.contains("_fb")
+            || name.starts_with("espn-")
+            || name.starts_with("fm-")
+            || name.starts_with("ls-")
+            || name.starts_with("fb-"))
+}
+
 fn choose_document(
     api_root: &Path,
     matches_path: &Path,
@@ -122,10 +136,9 @@ pub async fn run(
             .flatten()
             .filter_map(|entry| entry.ok().map(|e| e.path()))
             .filter(|p| {
-                p.extension().and_then(|e| e.to_str()) == Some("json")
-                    && p.file_name()
-                        .and_then(|n| n.to_str())
-                        .is_some_and(|n| n.contains("_espn"))
+                p.file_name()
+                    .and_then(|n| n.to_str())
+                    .is_some_and(is_incident_detail_file)
             })
             .collect();
         files.sort();
@@ -224,4 +237,20 @@ pub async fn run(
         date = next;
     }
     Ok(report)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_incident_detail_file;
+
+    #[test]
+    fn incident_detail_filter_includes_all_research_formats() {
+        assert!(is_incident_detail_file(
+            "2026-12-19_ac-milan_espn401932578.json"
+        ));
+        assert!(is_incident_detail_file("2026-12-19_ac-milan_fm888452.json"));
+        assert!(is_incident_detail_file("2026-12-21_wolves_ls1870903.json"));
+        assert!(is_incident_detail_file("2026-12-21_al-jeel_fb2567849.json"));
+        assert!(!is_incident_detail_file("2026-12-21_summary.json"));
+    }
 }

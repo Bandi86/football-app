@@ -50,6 +50,7 @@ mod prediction_fit;
 mod prediction_measure;
 mod referee_alias_seed;
 mod research_match_link;
+mod research_odds_import;
 mod result_fill;
 mod round_label;
 mod rounds;
@@ -596,6 +597,16 @@ enum Command {
     /// Research team_statistics teljes numerikus blokkja a fact.match_team_stats
     /// taraba a helyi JSON-ekbol, halozat nelkul. Alapbol dry-run.
     TeamStatsImport {
+        #[arg(long)]
+        from: NaiveDate,
+        #[arg(long)]
+        to: NaiveDate,
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+    },
+    /// Research LiveScore/Forebet detail odds-markets visszatöltése a
+    /// fact.odds_quote táblába, helyi JSON-ekből, stabil ref-kötéssel. Alapból dry-run.
+    ResearchOddsImport {
         #[arg(long)]
         from: NaiveDate,
         #[arg(long)]
@@ -1578,6 +1589,28 @@ async fn main() -> Result<()> {
             );
             for sample in report.samples.iter().take(10) {
                 println!("  minta: {sample}");
+            }
+        }
+        Command::ResearchOddsImport { from, to, apply } => {
+            let api_dir = PathBuf::from(std::env::var("FOOTBALL_RESEARCH_API_DIR").unwrap_or_else(
+                |_| {
+                    format!(
+                        "{}/Library/Application Support/FootballResearch/api/v1",
+                        std::env::var("HOME").unwrap_or_else(|_| ".".to_string())
+                    )
+                },
+            ));
+            let report = research_odds_import::run(&pool, &api_dir, from, to, apply).await?;
+            println!(
+                "research-odds-import {from}..{to}: {} fájl / {} meccs / {} quote / {} írt meccs{}",
+                report.files,
+                report.matches,
+                report.quotes,
+                report.written,
+                if report.applied { "" } else { " (dry-run)" }
+            );
+            for skip in report.skipped.iter().take(10) {
+                println!("  kihagyva: {skip}");
             }
         }
         Command::TeamStatsImport { from, to, apply } => {
