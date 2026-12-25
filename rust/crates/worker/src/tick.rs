@@ -1962,13 +1962,12 @@ mod tests {
         .await
         .unwrap();
         assert!(matches!(outcome, AutoMerge::Merged));
-        assert!(
+        let exists =
             sqlx::query_scalar::<_, bool>("SELECT EXISTS(SELECT 1 FROM core.match WHERE id=$1)")
                 .bind(victim)
                 .fetch_one(&pool)
                 .await
-                .unwrap()
-                == false
-        );
+                .unwrap();
+        assert!(!exists);
     }
 }
