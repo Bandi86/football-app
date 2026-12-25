@@ -415,6 +415,25 @@ enum Command {
         #[command(subcommand)]
         action: DedupeAction,
     },
+    /// Teljes adatrendszer-naplózás: ország/verseny/szezon katalógus és
+    /// hibák/hiányok. Alapból dry-run; --apply az ops.data_catalog_log-ba naplóz.
+    DataCatalog {
+        #[arg(long)]
+        country: Option<String>,
+        #[arg(long)]
+        competition: Option<Uuid>,
+        #[arg(long)]
+        from: Option<NaiveDate>,
+        #[arg(long)]
+        to: Option<NaiveDate>,
+        /// Szintenkénti sorlétszám (1..5000); az alapértelmezés a teljes naplóhoz elég.
+        #[arg(long, default_value_t = 5000)]
+        limit: i64,
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// S47: heti duplikátum- és konzisztencia-audit (read-only); találat esetén exit 1.
     Audit {
         #[arg(long)]
@@ -997,6 +1016,57 @@ async fn main() -> Result<()> {
                 report.capture_id,
                 report.observation_ids.len()
             );
+        }
+        Command::DataCatalog {
+            country,
+            competition,
+            from,
+            to,
+            limit,
+            apply,
+            json,
+        } => {
+            let filter = football_storage::repositories::data_catalog::DataCatalogFilter {
+                country_code: country,
+                competition_id: competition,
+                from,
+                to,
+                limit,
+            };
+            let snapshot =
+                football_storage::repositories::data_catalog::snapshot(&pool, &filter, apply)
+                    .await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&snapshot)?);
+            } else {
+                let t = &snapshot.totals;
+                println!(
+                    "adatrendszer-katalógus: {} ország / {} verseny / {} szezon / {} meccs ({} lezárt){}",
+                    snapshot.countries.len(),
+                    snapshot.competitions.len(),
+                    snapshot.seasons.len(),
+                    t.matches,
+                    t.finished,
+                    if apply { "" } else { " (dry-run)" }
+                );
+                println!(
+                    "  hiány/hiba: eredmény {} | kezdés {} | lejárt scheduled {} | visszatartva {} | odds {} | csapatstat {} | esemény {} | duplikátum-gyanú {}",
+                    t.missing_result,
+                    t.missing_kickoff,
+                    t.stale_scheduled,
+                    t.withheld,
+                    t.missing_odds,
+                    t.missing_team_stats,
+                    t.missing_incidents,
+                    t.duplicate_suspect
+                );
+                if apply {
+                    println!(
+                        "  naplózva: {} sor az ops.data_catalog_log-ba",
+                        snapshot.logged_rows
+                    );
+                }
+            }
         }
         Command::Audit { from, to, json } => {
             let report = audit_repo::audit_range(&pool, from, to).await?;

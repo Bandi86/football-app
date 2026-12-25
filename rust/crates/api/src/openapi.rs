@@ -83,6 +83,8 @@ use crate::error::ApiError;
         crate::routes::ops::status,
         crate::routes::ops::sources,
         crate::routes::ops_system::system,
+        crate::routes::data_catalog::data_catalog,
+        crate::routes::data_catalog::data_catalog_issues,
         crate::routes::audit::audit,
         crate::routes::summary::summary,
         crate::routes::issue_action::resolve_issue,
@@ -259,7 +261,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 48, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 50, "dokumentált útvonalak: {paths:?}");
         assert!(paths.contains_key("/v1/match/{id}/analysis"));
         assert!(paths.contains_key("/v1/day/{date}/summary"));
         for (path, item) in paths {

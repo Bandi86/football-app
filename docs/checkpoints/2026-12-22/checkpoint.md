@@ -481,3 +481,62 @@ A same-day review 3 nyitott döntési pontja lezárva:
    binárisokban benne van. A szelet `b434b4d` commitja pusholva
    (`origin/feat/forebet-research-integracio`), a párhuzamos `a01e479`,
    `9f60e53` commitok is felkerültek az originra; a WIP fájlok érintetlenek.
+
+## 2026-12-25 — Teljes adatrendszer-katalógus, napi naplózás és API (feat/data-catalog-ops)
+
+Branch: `feat/data-catalog-ops` (külön worktree, alap: `da8f4ff`).
+
+### Induló állapot
+
+- [x] A napi névváriáns dedupe (2e95384) már automatizálva a workerben;
+  a felhasználó kérése: országonként hány liga/bajnokság/kupa és szezon van,
+  meccsszám ligánként, hiányos/hibás meccsek láthatók legyenek, naplózva és
+  API-n lekérdezhetően.
+
+### Megvalósítás
+
+- [x] `db/migrations/0059_data_catalog_log.sql`: `ops.data_catalog_log`
+  (napi „pillanatkép” ország/verseny/szezon szinten, darabszámokkal és 10
+  hiányjelzővel, természetes kulcs: nap + szint + azonosító).
+- [x] `rust/crates/storage/src/repositories/data_catalog.rs`:
+  - `snapshot(filter, apply)` — ország/verseny/szezon aggregátumok
+    (`CatalogCounts`), a meccs-szintű tények egyszeri ideiglenes táblába
+    (`catalog_base`) számolva; a forráslista az aktív match-refekből
+    (`identity.source_entity_ref`), nem a 4 GB-os provenance-ből.
+  - `issues(filter, kind)` — tételes hibás/hiányos meccslista.
+  - `record_log_tx` — idempotens naplózás.
+- [x] `rust/crates/api/src/routes/data_catalog.rs`: `GET /v1/ops/data-catalog`
+  és `GET /v1/ops/data-catalog/issues` (ops token, szűrők: ország, verseny,
+  dátum, kind, limit), OpenAPI-ban (50 útvonal) + api tesztek.
+- [x] `rust/bins/footballctl/src/main.rs`: `footballctl data-catalog`
+  (dry-run alapból, `--apply` naplóz, `--json` gép-olvasható; alap limit 5000).
+- [x] `docs/operations/data-catalog.md`: definíciók, API, CLI, tábla.
+- [x] `rust/crates/storage/tests/connection.rs`: 73 → **74 tábla** az 0059-cel.
+
+### Mért állapot (2026-12-25, dev DB)
+
+- [x] Teljes katalógus: **171 ország, 1 067 verseny, 5 000+ szezon,
+  1 234 667 meccs (1 211 261 lezárt)**. Hiányok: eredmény 392, kezdés nélküli
+  `date_only` 12 777, lejárt `scheduled` 861, withheld 2 543, odds 961 983,
+  csapatstat 1 192 087, esemény 1 181 694, duplikátum-gyanú 0.
+- [x] `footballctl data-catalog --apply`: **1 238 sor** naplózva
+  (`data_catalog_log`: 171 ország + 1 067 verseny, a versenysorok meccsszáma
+  pontosan a teljes 1 234 667).
+- [x] Élő API ellenőrzés: `/v1/ops/data-catalog?country=HU` (18 130 meccs,
+  9 verseny, 82 szezon) és `/v1/ops/data-catalog/issues?country=HU&kind=stale_scheduled`
+  (2 sor) 200 OK.
+
+### Ellenőrzések
+
+- [x] Test DB: `scripts/db-reset.sh` (59 migráció), `cargo fmt --all --check`,
+  `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace -- --test-threads=1`: **1119 passed / 0 failed**.
+- [x] Dev DB: `sqlx migrate run` → 0059 alkalmazva; `footballd` +
+  `footballctl` újraépítve és telepítve (`*.bak-20261225-catalog`), daemon
+  újraindítva (pid 54233, 0 migration hiba).
+- [x] Lemezhely: a worktree-targetek `cargo clean`-je után 16 GiB szabad.
+
+### Visszaállítás
+
+- [x] `git revert` a commitra; a migráció visszaállítása:
+  `DROP TABLE IF EXISTS ops.data_catalog_log` + a `_sqlx_migrations` 0059 sora.
