@@ -69,6 +69,7 @@ impl IssueCode {
             Self::StaleStatus => "Elavult státusz",
             Self::SourceConflict => "Forrásütközés",
             Self::ResultStatusConflict => "Állapot–eredmény ellentmondás",
+            Self::ForebetAlignment => "Forebet illeszkedés",
         }
     }
 }
@@ -89,6 +90,11 @@ pub enum IssueCode {
     /// Az állapot és az eredmény ellentmond egymásnak: lezárt meccs jövőbeli
     /// kezdéssel, vagy nem lezárt (pl. törölt) meccshez rögzített gólok.
     ResultStatusConflict,
+    /// A Forebet forrás-rekord nem illeszkedik a kanonikus meccshez:
+    /// nincs match-ref, hiányzik a forebet insight, függő csapat-review vagy
+    /// lemondott / kezdés nélküli sor. A részleteket a
+    /// `ops.forebet_alignment_log` és az issue `detail` mezője hordozza.
+    ForebetAlignment,
 }
 
 impl IssueCode {
@@ -103,6 +109,7 @@ impl IssueCode {
             Self::StaleStatus => "stale_status",
             Self::SourceConflict => "source_conflict",
             Self::ResultStatusConflict => "result_status_conflict",
+            Self::ForebetAlignment => "forebet_alignment",
         }
     }
 
@@ -117,6 +124,7 @@ impl IssueCode {
             "stale_status" => Some(Self::StaleStatus),
             "source_conflict" => Some(Self::SourceConflict),
             "result_status_conflict" => Some(Self::ResultStatusConflict),
+            "forebet_alignment" => Some(Self::ForebetAlignment),
             _ => None,
         }
     }

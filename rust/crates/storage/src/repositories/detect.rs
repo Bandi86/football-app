@@ -191,14 +191,18 @@ pub async fn detect_day(pool: &PgPool, date: NaiveDate) -> Result<Vec<DetectedIs
         });
     }
 
-    // Függő identitás-review: a forrás-entitás azonosítója UUID kell legyen.
-    let reviews: Vec<(String, String)> = sqlx::query_as(
-        "SELECT entity_kind, source_entity_id FROM identity.review_queue
+    // Függő identitás-review: a forrás-entitás azonosítója általában UUID, de
+    // külső forrásoknál (pl. `forebet:1118`) nem az. Ilyenkor a review első
+    // jelölt entitása (ha van) a tárgy, így a függő forebet review is látszik
+    // az issue-listában; a forrás-azonosító a detail-ben marad.
+    let reviews: Vec<(String, String, Option<Uuid>)> = sqlx::query_as(
+        "SELECT entity_kind, source_entity_id, (candidate_entity_ids->>0)::uuid
+           FROM identity.review_queue
           WHERE status = 'pending'",
     )
     .fetch_all(pool)
     .await?;
-    for (kind, raw_id) in reviews {
+    for (kind, raw_id, candidate) in reviews {
         let Some(subject_kind) = (match kind.as_str() {
             "team" => Some(IssueSubjectKind::Team),
             "competition" => Some(IssueSubjectKind::Competition),
@@ -206,7 +210,7 @@ pub async fn detect_day(pool: &PgPool, date: NaiveDate) -> Result<Vec<DetectedIs
         }) else {
             continue;
         };
-        let Ok(subject_id) = Uuid::parse_str(&raw_id) else {
+        let Some(subject_id) = Uuid::parse_str(&raw_id).ok().or(candidate) else {
             continue;
         };
         push(DetectedIssue {

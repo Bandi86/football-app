@@ -89,6 +89,7 @@ pub async fn test_pool() -> PgPool {
          ops.robots_cache, ops.coverage_slot, ops.job, ops.breaker_state,
          ops.fetch_ledger, ops.source_policy,
          ops.audit_event, ops.weather_cache, ops.integrity_cache,
+         ops.data_catalog_log, ops.forebet_alignment_log,
          analytics.measurement, analytics.prediction, analytics.market_line,
          kitti_lab.run,
          kitti_lab.best_of_run, kitti_lab.best_of_ticket, kitti_lab.best_of_leg

@@ -198,9 +198,30 @@ pub async fn variant_duplicate_groups_between(
         i
     }
     let mut edges = 0usize;
-    for (i, a) in rows.iter().enumerate() {
-        for (j, b) in rows.iter().enumerate().skip(i + 1) {
-            if variant_pair(a, b, allow_cross_competition) {
+    // Teljesítmény: a név-jellemzőket soronként egyszer számoljuk (nem
+    // páronként), és a sorokat kickoff szerint rendezve csak a 36 órás ablakon
+    // belüli párokat vizsgáljuk (a `date_only` ablak felső határa 36 óra).
+    let keys: Vec<(NameKey, NameKey)> = rows
+        .iter()
+        .map(|r| (NameKey::of(&r.home_name), NameKey::of(&r.away_name)))
+        .collect();
+    let ctxs: Vec<VariantCtx> = rows.iter().map(VariantCtx::of).collect();
+    let mut order: Vec<usize> = (0..rows.len()).collect();
+    order.sort_by_key(|&i| rows[i].kickoff_at);
+    for (pos, &i) in order.iter().enumerate() {
+        for &j in &order[pos + 1..] {
+            if (rows[j].kickoff_at - rows[i].kickoff_at) > chrono::Duration::hours(36) {
+                break;
+            }
+            if variant_pair_keys(
+                &rows[i],
+                (&keys[i].0, &keys[i].1),
+                &ctxs[i],
+                &rows[j],
+                (&keys[j].0, &keys[j].1),
+                &ctxs[j],
+                allow_cross_competition,
+            ) {
                 let (ri, rj) = (find(&mut parent, i), find(&mut parent, j));
                 if ri != rj {
                     parent[ri] = rj;
@@ -847,12 +868,81 @@ fn process_same_day_slice(
 /// verseny-országgal és egyező csapat-kontextussal. Az azonos csapat-azonosítójú
 /// párokat szándékosan kihagyja: azok a klasszikus `duplicate_groups` hatáskörébe
 /// tartoznak.
+/// A cross-competition összehasonlítás előre számolt sor-kontextusa.
+///
+/// A naponkénti sweep a párokat négyzetesen vizsgálja; a név-normalizálást
+/// (`normalize_name`: szóköz-mentes foldolás + tokenizálás) páronként hívni
+/// mérve 100% CPU-t emésztett fel (2026-12-25: a worker tick 2+ perce állt a
+/// sweepben). Ezért a kontextust soronként egyszer számoljuk.
+struct VariantCtx {
+    country_key: String,
+    neutral: bool,
+    home_gender: String,
+    away_gender: String,
+    home_branch: String,
+    away_branch: String,
+    home_age_marker: Option<String>,
+    away_age_marker: Option<String>,
+    home_womens: bool,
+    away_womens: bool,
+}
+
+impl VariantCtx {
+    fn of(row: &DuplicateMatchRow) -> Self {
+        let country_key = competition_country_key(&row.competition_country_code);
+        let neutral = country_key.is_empty() || country_key == "XX" || country_key == "INT";
+        Self {
+            country_key,
+            neutral,
+            home_gender: row.home_gender.clone(),
+            away_gender: row.away_gender.clone(),
+            home_branch: row.home_branch.clone(),
+            away_branch: row.away_branch.clone(),
+            home_age_marker: age_marker(&row.home_name),
+            away_age_marker: age_marker(&row.away_name),
+            home_womens: name_marks_womens(&row.home_name),
+            away_womens: name_marks_womens(&row.away_name),
+        }
+    }
+}
+
+#[cfg(test)]
 fn variant_pair(
     a: &DuplicateMatchRow,
     b: &DuplicateMatchRow,
     allow_cross_competition: bool,
 ) -> bool {
-    if a.match_id == b.match_id || !competitions_compatible(a, b, allow_cross_competition) {
+    let keys_a = (NameKey::of(&a.home_name), NameKey::of(&a.away_name));
+    let keys_b = (NameKey::of(&b.home_name), NameKey::of(&b.away_name));
+    variant_pair_keys(
+        a,
+        (&keys_a.0, &keys_a.1),
+        &VariantCtx::of(a),
+        b,
+        (&keys_b.0, &keys_b.1),
+        &VariantCtx::of(b),
+        allow_cross_competition,
+    )
+}
+
+/// A `variant_pair` előre számolt név-jellemzőkkel és sor-kontextussal
+/// (a napi teljesítményhez).
+fn variant_pair_keys(
+    a: &DuplicateMatchRow,
+    keys_a: (&NameKey, &NameKey),
+    ctx_a: &VariantCtx,
+    b: &DuplicateMatchRow,
+    keys_b: (&NameKey, &NameKey),
+    ctx_b: &VariantCtx,
+    allow_cross_competition: bool,
+) -> bool {
+    if a.match_id == b.match_id {
+        return false;
+    }
+    let same_competition = a.competition_id == b.competition_id;
+    if !same_competition
+        && !(allow_cross_competition && cross_competition_compatible_ctx(a, ctx_a, b, ctx_b))
+    {
         return false;
     }
     if !kickoff_within_window(a, b, 12) {
@@ -871,10 +961,8 @@ fn variant_pair(
         }
         return allow_cross_competition;
     }
-    let normal = names_likely_same(&a.home_name, &b.home_name)
-        && names_likely_same(&a.away_name, &b.away_name);
-    let flipped = names_likely_same(&a.home_name, &b.away_name)
-        && names_likely_same(&a.away_name, &b.home_name);
+    let normal = keys_a.0.likely_same(keys_b.0) && keys_a.1.likely_same(keys_b.1);
+    let flipped = keys_a.0.likely_same(keys_b.1) && keys_a.1.likely_same(keys_b.0);
     normal || flipped
 }
 
@@ -894,67 +982,86 @@ fn competitions_compatible(
 /// Cross-competition kompatibilitás: a normalizált verseny-ország egyezik, és a
 /// csapat-kontextus (gender/age_group/branch, home–home és away–away) egyezik.
 fn cross_competition_compatible(a: &DuplicateMatchRow, b: &DuplicateMatchRow) -> bool {
-    let ka = competition_country_key(&a.competition_country_code);
-    let kb = competition_country_key(&b.competition_country_code);
+    cross_competition_compatible_ctx(a, &VariantCtx::of(a), b, &VariantCtx::of(b))
+}
+
+/// A `cross_competition_compatible` előre számolt sor-kontextussal (a napi
+/// páronkénti vizsgálathoz; itt már nincs név-normalizálás).
+fn cross_competition_compatible_ctx(
+    a: &DuplicateMatchRow,
+    a_ctx: &VariantCtx,
+    b: &DuplicateMatchRow,
+    b_ctx: &VariantCtx,
+) -> bool {
     // A v1-import versenyei ország nélkül (NULL), a research/openfoot sorai
     // nemzetközi versenyeknél `XX` alatt élnek; ugyanaz a fixture ilyenkor két
     // entitás alatt áll. A semleges országot ezért wildcardként kezeljük — a
     // csapat-kontextus (nem/korosztály/ág) és a név-egyezés továbbra is kötelező.
-    let neutral = |key: &str| key.is_empty() || key == "XX" || key == "INT";
-    let country_ok = ka == kb || neutral(&ka) || neutral(&kb);
+    let country_ok = a_ctx.country_key == b_ctx.country_key || a_ctx.neutral || b_ctx.neutral;
+    #[allow(clippy::too_many_arguments)]
     let side_ok = |gender_a: &str,
                    gender_b: &str,
-                   name_a: &str,
-                   name_b: &str,
+                   marker_a: &Option<String>,
+                   marker_b: &Option<String>,
                    age_a: &str,
                    age_b: &str,
                    branch_a: &str,
-                   branch_b: &str| {
+                   branch_b: &str,
+                   womens_a: bool,
+                   womens_b: bool| {
         gender_a == gender_b
-            && age_compatible(name_a, age_a, name_b, age_b)
-            && branch_compatible(name_a, branch_a, name_b, branch_b)
-            && name_marks_womens(name_a) == name_marks_womens(name_b)
+            && age_compatible_marker(marker_a.as_deref(), marker_b.as_deref(), age_a, age_b)
+            && branch_compatible_marker(marker_a.is_some(), marker_b.is_some(), branch_a, branch_b)
+            && womens_a == womens_b
     };
     // A két sor tükrözött orientációban is ugyanazt a fixture-t írhatja le
     // (a források eltérően adják meg a hazai/vendég oldalt), ezért a
     // csapat-kontextust mindkét irányban elfogadjuk.
     let normal = side_ok(
-        &a.home_gender,
-        &b.home_gender,
-        &a.home_name,
-        &b.home_name,
+        &a_ctx.home_gender,
+        &b_ctx.home_gender,
+        &a_ctx.home_age_marker,
+        &b_ctx.home_age_marker,
         &a.home_age_group,
         &b.home_age_group,
-        &a.home_branch,
-        &b.home_branch,
+        &a_ctx.home_branch,
+        &b_ctx.home_branch,
+        a_ctx.home_womens,
+        b_ctx.home_womens,
     ) && side_ok(
-        &a.away_gender,
-        &b.away_gender,
-        &a.away_name,
-        &b.away_name,
+        &a_ctx.away_gender,
+        &b_ctx.away_gender,
+        &a_ctx.away_age_marker,
+        &b_ctx.away_age_marker,
         &a.away_age_group,
         &b.away_age_group,
-        &a.away_branch,
-        &b.away_branch,
+        &a_ctx.away_branch,
+        &b_ctx.away_branch,
+        a_ctx.away_womens,
+        b_ctx.away_womens,
     );
     let flipped = side_ok(
-        &a.home_gender,
-        &b.away_gender,
-        &a.home_name,
-        &b.away_name,
+        &a_ctx.home_gender,
+        &b_ctx.away_gender,
+        &a_ctx.home_age_marker,
+        &b_ctx.away_age_marker,
         &a.home_age_group,
         &b.away_age_group,
-        &a.home_branch,
-        &b.away_branch,
+        &a_ctx.home_branch,
+        &b_ctx.away_branch,
+        a_ctx.home_womens,
+        b_ctx.away_womens,
     ) && side_ok(
-        &a.away_gender,
-        &b.home_gender,
-        &a.away_name,
-        &b.home_name,
+        &a_ctx.away_gender,
+        &b_ctx.home_gender,
+        &a_ctx.away_age_marker,
+        &b_ctx.home_age_marker,
         &a.away_age_group,
         &b.home_age_group,
-        &a.away_branch,
-        &b.home_branch,
+        &a_ctx.away_branch,
+        &b_ctx.home_branch,
+        a_ctx.away_womens,
+        b_ctx.home_womens,
     );
     country_ok && (normal || flipped)
 }
@@ -983,8 +1090,13 @@ fn age_marker(name: &str) -> Option<String> {
 
 /// A branch-összehasonlítás csak akkor szigorú, ha a nevek nem mondanak
 /// korosztályt (U17/U21 stb.); ilyenkor a név-jelölő az erősebb bizonyíték.
-fn branch_compatible(name_a: &str, branch_a: &str, name_b: &str, branch_b: &str) -> bool {
-    if age_marker(name_a).is_some() && age_marker(name_b).is_some() {
+fn branch_compatible_marker(
+    has_age_a: bool,
+    has_age_b: bool,
+    branch_a: &str,
+    branch_b: &str,
+) -> bool {
+    if has_age_a && has_age_b {
         return true;
     }
     branch_a == branch_b
@@ -992,7 +1104,12 @@ fn branch_compatible(name_a: &str, branch_a: &str, name_b: &str, branch_b: &str)
 
 /// Két csapat korosztálya összeegyeztethető-e: erős név-jelölő esetén a
 /// jelölők egyezése, egyébként az `age_group` oszlop.
-fn age_compatible(name_a: &str, age_a: &str, name_b: &str, age_b: &str) -> bool {
+fn age_compatible_marker(
+    marker_a: Option<&str>,
+    marker_b: Option<&str>,
+    age_a: &str,
+    age_b: &str,
+) -> bool {
     // Ha csak az egyik oldal neve hordoz korosztály-jelölőt (pl. „Real Madrid"
     // vs „Real Madrid U19"), a másik oldal `age_group` mezőjének kell igazolnia
     // ugyanazt a korosztályt — különben felnőtt és utánpótlás meccs olvadna össze.
@@ -1001,10 +1118,10 @@ fn age_compatible(name_a: &str, age_a: &str, name_b: &str, age_b: &str) -> bool 
             || group.eq_ignore_ascii_case(&format!("u{marker}"))
             || group.eq_ignore_ascii_case(&format!("under {marker}"))
     };
-    match (age_marker(name_a), age_marker(name_b)) {
+    match (marker_a, marker_b) {
         (Some(x), Some(y)) => x == y,
-        (Some(x), None) => group_matches(&x, age_b),
-        (None, Some(y)) => group_matches(&y, age_a),
+        (Some(x), None) => group_matches(x, age_b),
+        (None, Some(y)) => group_matches(y, age_a),
         (None, None) => age_a == age_b,
     }
 }

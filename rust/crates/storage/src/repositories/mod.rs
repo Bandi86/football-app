@@ -12,6 +12,7 @@ pub mod day_summary;
 pub mod dedupe;
 pub mod detect;
 pub mod duplicate_fix;
+pub mod forebet_audit;
 pub mod history;
 pub mod history_on_this_day;
 pub mod identity;

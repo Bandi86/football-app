@@ -311,6 +311,34 @@ pub async fn tick(
                 }
             }
         }
+
+        // Forebet-illeszkedés automatikus napi auditja (ma és tegnap): a napi
+        // forebet batch minden rekordjára napló (ops.forebet_alignment_log),
+        // a problémákra ops.issue (`forebet_alignment` / `identity_review`),
+        // és a rendszer naplózza, ha valami nem illeszkedik.
+        for days_ago in 0..=1i64 {
+            let date = (now - Duration::days(days_ago)).date_naive();
+            match football_storage::repositories::forebet_audit::run_day(pool, date, true).await {
+                Ok(summary) => {
+                    if summary.problem_rows > 0 || !summary.pending_reviews.is_empty() {
+                        tracing::warn!(
+                            %date,
+                            total = summary.total,
+                            problem_rows = summary.problem_rows,
+                            unlinked = summary.unlinked,
+                            missing_insight = summary.missing_insight,
+                            pending_reviews = summary.pending_reviews.len(),
+                            "forebet illeszkedés problémák (ops.issue + forebet_alignment_log)"
+                        );
+                    } else if summary.total > 0 {
+                        tracing::info!(%date, total = summary.total, "forebet illeszkedés rendben");
+                    }
+                }
+                Err(err) => {
+                    tracing::warn!(%date, error = %err, "forebet illeszkedés audit hiba");
+                }
+            }
+        }
     }
 
     Ok(outcome)

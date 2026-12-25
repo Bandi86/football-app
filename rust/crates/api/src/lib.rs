@@ -119,6 +119,10 @@ pub fn router(state: AppState) -> Router {
         .route("/v1/ops/sources", get(routes::ops::sources))
         .route("/v1/ops/system", get(routes::ops_system::system))
         .route(
+            "/v1/ops/forebet-audit",
+            get(routes::forebet_audit::forebet_audit),
+        )
+        .route(
             "/v1/ops/data-catalog",
             get(routes::data_catalog::data_catalog),
         )

@@ -224,3 +224,66 @@ Bughunt: a research forrás csapat-kulcs névtér hibájának javítása.
   `ops.data_catalog_log`-ba (171 ország, 1 067 verseny; a versenysorok
   meccsszáma 1 234 666). `integrity` 12-18..12-24: 0 hard-fail,
   6 függő review (a 10:52-i forebet fuzzy review-k, külön döntési pont).
+
+## Forebet-illeszkedés: 6 függő review + automatikus napi audit és nyomvonal (2026-12-25, délután)
+
+- [x] **6 függő forebet csapat-review jóváhagyva** forrás-bizonyítékkal
+  (`footballctl identity approve`):
+  - `forebet:1118` Académica Coimbra → Académica de Coimbra (2026-12-18
+    Académica–AVS 0:0, research:espn:3698);
+  - `forebet:20348` Ostia Mare Lidocalcio → Ostia Mare (Sambenedettese–Ostia
+    Mare 0:1, research:livescore:3859);
+  - `forebet:2857` Bali United Pusam → Bali United (Bali United–PSIM
+    Yogyakarta 3:2, research:espn:17733);
+  - `forebet:29335` Benghazi Al Jadida → Al Jadida (Al Batnan–Al Jadida 2:1,
+    research:livescore:417787; Transfermarkt: Benghazi Al-Jadida SC,
+    BetExplorer: Al Jadida);
+  - `forebet:4770` Cardiff Met → Cardiff Met University (Cardiff Met
+    University–Connah's Quay Nomads 2:3, research:livescore:2820);
+  - `forebet:892` Willem II Tilburg → Willem II (Telstar–Willem II 2:0,
+    v1t-150/footballdata:willem-ii).
+  Mind a 6 `manual_review` team-ref + reviewed alias lett; függő review 0.
+- [x] **Automatikus napi forebet-illeszkedés audit** (a worker 30 perces
+  sweepjében, ma és tegnap): `rust/crates/storage/src/repositories/forebet_audit.rs`
+  + `0060_forebet_alignment_log.sql`.
+  - ellenőrzi: `unlinked` match-ref, `canceled_match`, `date_only_kickoff`,
+    `pending_team_review`, `missing_forebet_insight`;
+  - napló: `ops.forebet_alignment_log` (napi soronkénti kép),
+    `ops.issue` (`forebet_alignment` warning a meccsen, `identity_review` a
+    függő forebet review jelölt csapatán; megszűnéskor `resolved_at`),
+    `ops.audit_event` (`forebet_alignment_audit`), worker `tracing::warn!`.
+  - `ops.issue` kódbővítés: `forebet_alignment` (és a hiányzó
+    `result_status_conflict` pótlása); domain `IssueCode::ForebetAlignment`.
+  - `issues detect` most a nem-UUID `source_entity_id`-jű review-kat is
+    naplózza (`identity_review` a jelölt csapaton) — eddig a `forebet:…`
+    review-k teljesen láthatatlanok voltak az issue-listában.
+- [x] CLI `footballctl forebet-audit [--date] [--apply] [--json]` és API
+  `GET /v1/ops/forebet-audit?date=YYYY-MM-DD` (ops token; OpenAPI 51 útvonal),
+  dokumentáció: `docs/operations/forebet-alignment.md`.
+- [x] Mért állapot (`--apply`, dev DB):
+  - 2026-12-25: 1 121 forebet rekord, linkelt 1 121, unlinked 0, hiányzó
+    insight 108, lemondott 3, date_only 21, függő csapat-review 0, problémás
+    sor 131 → 1 121 naplósor;
+  - 2026-12-24: 1 056 rekord, linkelt 1 056, hiányzó insight 159, lemondott 3,
+    date_only 21, problémás 182 → 1 056 naplósor;
+  - nyitott `ops.issue`: `forebet_alignment` 223 (a két nap egyedi meccsei),
+    `identity_review` 0 (a 6 review jóváhagyva).
+- [x] **Worker sweep teljesítményhiba javítva** (a forebet audit bevezetése
+  után derült ki: a daemon 100% CPU-n állt, a tick nem fejeződött be):
+  a `variant_duplicate_groups_between` páros ciklusa páronként hívta a
+  `normalize_name`-et (`cross_competition_compatible` → `age_marker` /
+  `name_marks_womens`), a hétvégi napokon (±1 napos ablak ~1700 sor) ez percig
+  tartott. Most a név-kontextust (`VariantCtx`: ország-kulcs, nem, korosztály-
+  jelölő, női jelölő, branch) soronként egyszer számoljuk, és a ciklus csak a
+  36 órás kickoff-ablakot nézi. Mérve: `dedupe variants --date 2026-12-20
+  --cross-competition` 0.99s (előtte percek); a worker tick a 8 napos dedupe
+  sweep + 2 napos forebet audittal ~12s alatt lefut (log: `worker tick kész`),
+  a daemon nyugalomban 0% CPU.
+- [x] Ellenőrzések: `scripts/db-reset.sh` (60 migráció), `cargo fmt --all
+  --check`, `cargo clippy --workspace --all-targets -- -D warnings`,
+  `cargo test --workspace -- --test-threads=1`: **1134 passed / 0 failed**
+  (új: storage `forebet_audit` integrációs teszt, API `forebet_audit` teszt);
+  dev DB-n 0060 alkalmazva; `footballd`/`footballctl` újraépítve és telepítve
+  (`*.bak-20261225-forebet` ill. `-forebet2`), daemon újraindítva; élő API
+  `/v1/ops/forebet-audit?date=2026-12-25` 200 (1121 rekord / 131 probléma);
+  a worker logban mindkét napra `forebet illeszkedés problémák` WARN sor.

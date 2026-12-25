@@ -435,6 +435,18 @@ enum Command {
         #[arg(long, default_value_t = false)]
         json: bool,
     },
+    /// Forebet-illeszkedés napi ellenőrzése és naplózása (ország/verseny nélkül):
+    /// unlinked match, hiányzó forebet insight, függő csapat-review, lemondott
+    /// vagy date_only sor. Alapból dry-run; --apply naplóz (forebet_alignment_log
+    /// + ops.issue + audit_event).
+    ForebetAudit {
+        #[arg(long)]
+        date: Option<NaiveDate>,
+        #[arg(long, default_value_t = false)]
+        apply: bool,
+        #[arg(long, default_value_t = false)]
+        json: bool,
+    },
     /// S47: heti duplikátum- és konzisztencia-audit (read-only); találat esetén exit 1.
     Audit {
         #[arg(long)]
@@ -1075,6 +1087,48 @@ async fn main() -> Result<()> {
                     println!(
                         "  naplózva: {} sor az ops.data_catalog_log-ba",
                         snapshot.logged_rows
+                    );
+                }
+            }
+        }
+        Command::ForebetAudit { date, apply, json } => {
+            let date = date.unwrap_or_else(|| chrono::Utc::now().date_naive());
+            let summary =
+                football_storage::repositories::forebet_audit::run_day(&pool, date, apply).await?;
+            if json {
+                println!("{}", serde_json::to_string_pretty(&summary)?);
+            } else {
+                println!(
+                    "forebet-illeszkedés {}: {} rekord | linkelt {} | nincs match-ref {} | hiányzó insight {} | lemondott {} | date_only {} | függő csapat-review {} | problémás sor {}{}",
+                    summary.date,
+                    summary.total,
+                    summary.linked,
+                    summary.unlinked,
+                    summary.missing_insight,
+                    summary.canceled,
+                    summary.date_only_kickoff,
+                    summary.pending_team_reviews,
+                    summary.problem_rows,
+                    if apply {
+                        format!(" | naplózva {} sor", summary.logged_rows)
+                    } else {
+                        " (dry-run)".to_string()
+                    }
+                );
+                for row in summary.problems.iter().take(20) {
+                    println!(
+                        "  {} -> {} [{:?}]",
+                        row.source_entity_id,
+                        row.canonical_match_id
+                            .map(|id| id.to_string())
+                            .unwrap_or_else(|| "-".into()),
+                        row.problems
+                    );
+                }
+                for review in summary.pending_reviews.iter().take(20) {
+                    println!(
+                        "  függő forebet review: {} ({}) -> {:?}",
+                        review.source_entity_id, review.proposed_name, review.candidate_entity_id
                     );
                 }
             }
