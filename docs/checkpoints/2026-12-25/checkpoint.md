@@ -200,3 +200,27 @@ Bughunt: a research forrás csapat-kulcs névtér hibájának javítása.
    szelethez tartozik (párhuzamos munka), érintetlen.
 3. Commit csak kérésre (a mai placeholder/ref javítás és a checkpoint
    bughunt-bekezdése nincs commitolva).
+
+## Zárás — git-rendezés és branch-merge (2026-12-25, délután)
+
+- [x] Két ág összefésülve a `feat/kitti-labor-backtest` ágba (majd push):
+  `feat/data-catalog-ops` (`e39f694`, adatrendszer-katalógus + naplózás + ops API)
+  és `feat/forebet-research-integracio` (`2e95384`, belga adatjavítások,
+  odds/statisztika összerakási fixek, automatikus napi névváriáns dedupe);
+  a két szöveges konfliktus (README, checkpoint) kézi feloldással, mindkét
+  oldal megtartásával. Merge commitok: `ed3055e`, `9ad5dd0`.
+- [x] Worktree-takarítás: `football-app-v2-auto`, `football-app-v2-catalog`
+  eltávolítva; marad a fő worktree (`feat/kitti-labor-backtest`) és a
+  `feat/trends-board` worktree. `wip/research-odds-merge-2026-12-24` megtartva
+  (tartalmilag lefedve a `feat/forebet-research-integracio` ágon).
+- [x] A `footballd`/`footballctl` a merge utáni kódból újraépítve és
+  telepítve (`*.bak-20261225-merge`), a daemon újraindítva (pid 80211).
+  `cargo fmt --all --check`, `cargo clippy --workspace --all-targets -- -D
+  warnings` exit 0; `cargo test --workspace -- --test-threads=1`:
+  **1132 passed / 0 failed**.
+- [x] Élő API ellenőrzés: `/v1/ops/data-catalog?country=HU` (18 130 meccs),
+  `/v1/ops/data-catalog/issues?country=HU&kind=missing_result` (2 sor) 200.
+- [x] `footballctl data-catalog --apply`: **1 238 sor** a mai
+  `ops.data_catalog_log`-ba (171 ország, 1 067 verseny; a versenysorok
+  meccsszáma 1 234 666). `integrity` 12-18..12-24: 0 hard-fail,
+  6 függő review (a 10:52-i forebet fuzzy review-k, külön döntési pont).
