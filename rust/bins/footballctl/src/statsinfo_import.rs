@@ -664,13 +664,38 @@ pub async fn run(
     loop {
         report.days += 1;
         let feed_url = format!("{}/feed/1/{date}/?o=dt", statsinfo::BASE);
-        // A mai (és jövőbeli) nap feedje még változik → frissítés; a lezárt
-        // napok feedje már nem változik, ott a cache elég (backfill-nél ez
-        // nem égeti a kvótát és nem kockáztat 502-t).
+        // A feed visszamenőleg is változik: a meccs napján a status még „-”
+        // (nem fejeződött be), és csak napokkal később lesz „FT”. A lezárt
+        // napok feedje ezért NEM tekinthető véglegesnek, ha még van benne
+        // nem-finished meccs — olyankor a cache-t is frissíteni kell, különben
+        // a nap örökre „0 befejezett” marad (2026-12-21..23 eset).
         let today_utc = Utc::now().date_naive();
-        let refresh_feed = date >= today_utc;
+        let mut refresh_feed = date >= today_utc;
+        if !refresh_feed {
+            // Ha a cache-ben lévő feed még nyitott meccset tartalmaz, a forrás
+            // még nem végleges → frissítjük (de max 1x naponta, hogy ne égjen
+            // a kvóta: a cache mellé egy `.refreshed-<dátum>` jelzőt írunk).
+            if let Ok(cached) = std::fs::read(cache_path(&root, date, "feed.json"))
+                && let Ok(doc) = FeedDoc::parse(&cached)
+                && doc.games().iter().any(|g| {
+                    g.status
+                        .as_deref()
+                        .is_some_and(|s| !statsinfo::is_finished_status(s))
+                })
+            {
+                let stamp = cache_path(&root, date, &format!("feed.refreshed-{}", today_utc));
+                refresh_feed = !stamp.is_file();
+            }
+        }
         let feed_bytes =
             read_or_fetch(&root, date, "feed.json", &feed_url, &fetcher, refresh_feed).await?;
+        if refresh_feed && date < today_utc {
+            let stamp = cache_path(&root, date, &format!("feed.refreshed-{}", today_utc));
+            if let Some(parent) = stamp.parent() {
+                let _ = std::fs::create_dir_all(parent);
+            }
+            let _ = std::fs::write(&stamp, b"");
+        }
         let feed = FeedDoc::parse(&feed_bytes).with_context(|| format!("feed parse: {date}"))?;
         let games = feed.games();
         report.feed_games += games.len();
@@ -696,24 +721,28 @@ pub async fn run(
 
             let gid = g.id;
             let game_url = format!("{}/game/1/{gid}/?o=dt", statsinfo::BASE);
-            // A befejezett meccs részlete már nem változik: a puszta cache
-            // elég, így az óránkénti futás nem pazarolja a kvótát (1 feed/kör).
-            let game_bytes = match read_or_fetch(
-                &root,
-                date,
-                &format!("game-{gid}.json"),
-                &game_url,
-                &fetcher,
-                false,
-            )
-            .await
+            // A befejezett meccs részlete általában már nem változik: a puszta
+            // cache elég, így az óránkénti futás nem pazarolja a kvótát.
+            // KIVÉTEL: ha a cache-elt game-doc ÜRES (nincs stats/events), az
+            // a forrás korábbi hiánya volt (a meccs napján még nem volt adat)
+            // — olyankor le kell tölteni újra, különben a nap örökre adat
+            // nélkül ragad (2026-12-21..23, 79 üres doc esete).
+            let game_name = format!("game-{gid}.json");
+            let mut force_game = false;
+            if let Ok(cached) = std::fs::read(cache_path(&root, date, &game_name))
+                && let Ok(doc) = GameDoc::parse(&cached)
             {
-                Ok(bytes) => bytes,
-                Err(err) => {
-                    report.no_match.push(format!("{gid}: letöltés: {err}"));
-                    continue;
-                }
-            };
+                force_game = doc.stats.is_empty() && doc.events.is_empty();
+            }
+            let game_bytes =
+                match read_or_fetch(&root, date, &game_name, &game_url, &fetcher, force_game).await
+                {
+                    Ok(bytes) => bytes,
+                    Err(err) => {
+                        report.no_match.push(format!("{gid}: letöltés: {err}"));
+                        continue;
+                    }
+                };
             let Ok(game) = GameDoc::parse(&game_bytes) else {
                 report.no_match.push(format!("{gid}: parse hiba"));
                 continue;
