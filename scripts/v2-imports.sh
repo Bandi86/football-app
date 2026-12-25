@@ -72,6 +72,21 @@ for DATE in "$@"; do
   fi
 done
 
+# A statsinfo feed VISSZAMENŐLEG állítja FT-re a meccseket (a meccs napján még
+# „-”). Ezért a lezárt napokra is újra kell futtatni: a statsinfo-import a
+# cache-elt feedet naponta egyszer frissíti, ha még van benne nyitott meccs
+# (`.refreshed-<date>` jelző), utána magától leáll. Így a tegnapinál régebbi
+# napok is beérnek, amikor a forrás végre lezárja őket.
+for BACK in 1 2 3 4 5; do
+  BDATE="$(date -v-${BACK}d +%F 2>/dev/null || date -d "-${BACK} days" +%F)"
+  out_b="$("$CTL" statsinfo-import --from "$BDATE" --to "$BDATE" --apply 2>&1)" \
+    || { log "  ! statsinfo-import hiba ($BDATE): $out_b"; events+="HIBA: statsinfo-import ($BDATE)"$'\n'; rc=1; }
+  log "  $out_b"
+  if ! printf '%s' "$out_b" | grep -q "0 befejezett"; then
+    events+="statsinfo potlas $BDATE: $(printf '%s' "$out_b" | head -1)"$'\n'
+  fi
+done
+
 # Kapu: a tegnapi lezart napnak legyen insight/lineup/player sora.
 gate_out="$(psql "$DATABASE_URL" -X -q -tA -v ON_ERROR_STOP=1 2>&1 <<'SQL'
 DO $$
