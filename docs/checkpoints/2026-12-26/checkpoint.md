@@ -335,8 +335,9 @@ előtt elvégzett ellenőrzések:
   esemény, lineup, bíró, odds és egyéb fact hiánya szolgáltatói lefedettségtől
   függ, ezért nem tekinthető automatikusan pipeline hibának.
 
-**Integrációs állapot:** az integrációs branch 8 commit-tal előrébb van a
-követett feature ágnál; a záró tesztjavítás még commitolandó. A remote `main`
-aktuális állapotát push előtt frissíteni és ellenőrizni kell. Force művelet
-nem megengedett; ha a távoli `main` nem fast-forward cél, külön merge és
-ellenőrzés szükséges.
+**Integrációs állapot:** a záró tesztjavítás commitja `9288bd5`. A távoli
+`main` fast-forward frissítése `ee11868` → `9288bd5` sikeres, a helyi `main`
+is ehhez szinkronizálva. A `feat/ui-home-match-detail` távoli branch ugyanitt
+áll; az integrációs worktree tiszta. A helyi Kitti ág előző négy commitja már
+része volt a `main` történetének; a külön commitolt adatjavítás a mainen a
+cherry-pickelt `7e66388` commitban van.
