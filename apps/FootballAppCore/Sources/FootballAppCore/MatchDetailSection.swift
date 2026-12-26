@@ -4,8 +4,8 @@ import Foundation
 ///
 /// A fül-sor, a görgetési horgonyok, az AX-azonosítók és az üres állapotok
 /// innen olvasnak — így nem tud szétcsúszni a navigáció és a tartalom.
-/// A szekciók **nem tűnnek el** adathiány miatt: ilyenkor őszinte magyar
-/// magyarázat jelenik meg, nem csendes kihagyás és nem kitalált adat.
+/// A szekciók sorrendje és címei közösek. A tényleges navigáció csak azokat
+/// mutatja, amelyekhez van adat; az adathiány így nem gyárt üres füleket.
 public enum MatchDetailSection: String, CaseIterable, Sendable {
     case overview
     case analysis
@@ -16,20 +16,26 @@ public enum MatchDetailSection: String, CaseIterable, Sendable {
     case lineups
     case shots
     case odds
+    case referee
+    case penalties
+    case corners
     case research
 
     public var title: String {
         switch self {
         case .overview: return "Áttekintés"
-        case .analysis: return "Elemzés"
-        case .prematch: return "Pre-match"
+        case .analysis: return "Modell és piac"
+        case .prematch: return "Meccs előtt"
         case .events: return "Események"
         case .h2h: return "Egymás ellen"
         case .stats: return "Statisztika"
         case .lineups: return "Felállás"
         case .shots: return "Lövések"
         case .odds: return "Odds"
-        case .research: return "Research"
+        case .referee: return "Bíró"
+        case .penalties: return "Büntetők"
+        case .corners: return "Szögletek"
+        case .research: return "Források és háttér"
         }
     }
 
@@ -44,6 +50,9 @@ public enum MatchDetailSection: String, CaseIterable, Sendable {
         case .lineups: return "soccerball"
         case .shots: return "scope"
         case .odds: return "percent"
+        case .referee: return "person.badge.shield.checkmark"
+        case .penalties: return "scope"
+        case .corners: return "flag"
         case .research: return "sparkles"
         }
     }
@@ -60,6 +69,9 @@ public enum MatchDetailSection: String, CaseIterable, Sendable {
         case .lineups: return "A forrás nem adott felállást vagy játékosstatisztikát."
         case .shots: return "A forrás nem adott lövésadatot."
         case .odds: return "Nincs érvényes odds vagy piaci adat a meccshez."
+        case .referee: return "Ehhez a mérkőzéshez nincs rögzített játékvezetői adat."
+        case .penalties: return "Nincs rögzített büntető- vagy tizenegyespárbaj-esemény."
+        case .corners: return "Nincs rögzített szögletadat ehhez a mérkőzéshez."
         case .research: return "Nincs magyar riport, forráslink, jegyzet vagy eseménylista."
         }
     }
@@ -80,12 +92,20 @@ public enum MatchDetailSection: String, CaseIterable, Sendable {
     public static func ordered(for phase: Phase) -> [MatchDetailSection] {
         switch phase {
         case .upcoming:
-            return [.overview, .analysis, .prematch, .h2h, .odds, .research,
-                    .events, .stats, .lineups, .shots]
+            return [.overview, .prematch, .analysis, .odds, .h2h, .stats,
+                    .corners, .referee, .penalties, .events, .lineups, .shots, .research]
         case .live, .finished:
-            return [.overview, .analysis, .events, .stats, .lineups, .shots,
-                    .h2h, .odds, .research, .prematch]
+            return [.overview, .events, .stats, .shots, .lineups, .penalties,
+                    .corners, .referee, .analysis, .h2h, .odds, .research, .prematch]
         }
+    }
+
+    /// Fázissorrendben tartja a ténylegesen elérhető szekciókat. Az áttekintés
+    /// mindig elérhető marad, mert abban vannak a meccs alapadatai és az
+    /// állapothoz kötött magyarázatok.
+    public static func ordered(for phase: Phase,
+                               available: Set<MatchDetailSection>) -> [MatchDetailSection] {
+        ordered(for: phase).filter { $0 == .overview || available.contains($0) }
     }
 
     /// A legutóbbi szekció, amelynek felső éle elérte a küszöböt (S286).

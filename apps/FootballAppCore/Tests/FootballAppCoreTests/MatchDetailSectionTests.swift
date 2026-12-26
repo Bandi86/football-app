@@ -3,10 +3,10 @@ import XCTest
 
 final class MatchDetailSectionTests: XCTestCase {
     func testEverySectionHasStableIdentityAndHungarianEmptyState() {
-        XCTAssertEqual(MatchDetailSection.allCases.count, 10)
+        XCTAssertEqual(MatchDetailSection.allCases.count, 13)
         XCTAssertEqual(MatchDetailSection.allCases.map(\.rawValue), [
             "overview", "analysis", "prematch", "events", "h2h", "stats",
-            "lineups", "shots", "odds", "research"
+            "lineups", "shots", "odds", "referee", "penalties", "corners", "research"
         ])
         for section in MatchDetailSection.allCases {
             XCTAssertFalse(section.title.isEmpty)
@@ -28,6 +28,14 @@ final class MatchDetailSectionTests: XCTestCase {
         XCTAssertEqual(controls.count, MatchDetailSection.allCases.count)
     }
 
+    func testSpecialistSectionsUseClearHungarianLabels() {
+        XCTAssertEqual(MatchDetailSection.referee.title, "Bíró")
+        XCTAssertEqual(MatchDetailSection.penalties.title, "Büntetők")
+        XCTAssertEqual(MatchDetailSection.corners.title, "Szögletek")
+        XCTAssertEqual(MatchDetailSection.analysis.title, "Modell és piac")
+        XCTAssertEqual(MatchDetailSection.prematch.title, "Meccs előtt")
+    }
+
     // MARK: - Sorrend (S285)
 
     func testEveryPhaseListsEverySectionExactlyOnce() {
@@ -40,14 +48,14 @@ final class MatchDetailSectionTests: XCTestCase {
 
     func testUpcomingLeadsWithPrematchContext() {
         let order = MatchDetailSection.ordered(for: .upcoming)
-        XCTAssertEqual(Array(order.prefix(5)), [.overview, .analysis, .prematch, .h2h, .odds])
-        XCTAssertEqual(order.last, .shots)
+        XCTAssertEqual(Array(order.prefix(5)), [.overview, .prematch, .analysis, .odds, .h2h])
+        XCTAssertEqual(order.last, .research)
     }
 
     func testAfterKickoffLeadsWithEventsAndPrematchIsLast() {
         for phase in [MatchDetailSection.Phase.live, .finished] {
             let order = MatchDetailSection.ordered(for: phase)
-            XCTAssertEqual(Array(order.prefix(4)), [.overview, .analysis, .events, .stats], "\(phase)")
+            XCTAssertEqual(Array(order.prefix(4)), [.overview, .events, .stats, .shots], "\(phase)")
             XCTAssertEqual(order.last, .prematch, "\(phase)")
         }
     }
@@ -57,6 +65,18 @@ final class MatchDetailSectionTests: XCTestCase {
                        MatchDetailSection.ordered(for: .finished))
         XCTAssertNotEqual(MatchDetailSection.ordered(for: .live),
                           MatchDetailSection.ordered(for: .upcoming))
+    }
+
+    func testAvailableSectionsKeepPhaseOrderAndAlwaysKeepOverview() {
+        let available: Set<MatchDetailSection> = [.stats, .corners, .analysis]
+        XCTAssertEqual(
+            MatchDetailSection.ordered(for: .upcoming, available: available),
+            [.overview, .analysis, .stats, .corners]
+        )
+        XCTAssertEqual(
+            MatchDetailSection.ordered(for: .finished, available: [.corners]),
+            [.overview, .corners]
+        )
     }
 
     // MARK: - Aktív szekció görgetésnél (S286)

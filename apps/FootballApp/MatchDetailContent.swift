@@ -114,6 +114,11 @@ struct MatchDetailContent: View {
             .accessibilityIdentifier("\(accessibilityPrefix).scroll")
             .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selectedSection)
         }
+        .onChange(of: orderedSections) { _, sections in
+            if !sections.contains(selectedSection) {
+                selectedSection = .overview
+            }
+        }
     }
 
     private var sectionNavigation: some View {
@@ -147,11 +152,15 @@ struct MatchDetailContent: View {
         return .upcoming
     }
 
-    /// A fül-sor és a tartalom közös sorrendje (S285).
-    private var orderedSections: [Section] { Section.ordered(for: detailPhase) }
+    /// A fül-sor fázissorrendje az adatot tartalmazó részekre szűkítve.
+    private var orderedSections: [Section] {
+        let available = Set(Section.allCases.filter { isAvailable($0) })
+        return Section.ordered(for: detailPhase, available: available)
+    }
 
-    /// Egy szekció tartalma a közös sorrendből. Az áttekintés mindig
-    /// elérhető; a többi őszinte üres állapotot kap, ha nincs adata.
+    /// Egy szekció tartalma a közös, fázis és adat szerint szűrt sorrendből.
+    /// Az áttekintés mindig elérhető; az üres állapot adatfrissítési versenyre
+    /// és a már elindult meccs hiányzó timeline-jára marad.
     @ViewBuilder
     private func sectionView(_ section: Section) -> some View {
         switch section {
@@ -197,6 +206,12 @@ struct MatchDetailContent: View {
             renderedSection(.shots) { shotsContent }
         case .odds:
             renderedSection(.odds) { oddsContent }
+        case .referee:
+            renderedSection(.referee) { refereeContent }
+        case .penalties:
+            renderedSection(.penalties) { penaltiesContent }
+        case .corners:
+            renderedSection(.corners) { cornersContent }
         case .research:
             renderedSection(.research) { researchContent }
         }
@@ -215,8 +230,8 @@ struct MatchDetailContent: View {
         .id(section.anchorID(prefix: accessibilityPrefix))
     }
 
-    /// A szekció mindenképpen megjelenik; ha az adata nincs, az üres állapot
-    /// maga mondja el, mi hiányzik. A meglévő tartalom így nem tűnik el.
+    /// Az elérhető szekció saját tartalmat vagy pontos hiányállapotot mutat;
+    /// a rendesen adat nélküli részek nincsenek kitéve üres fülként.
     @ViewBuilder
     private func renderedSection<Content: View>(_ section: Section,
                                                 @ViewBuilder content: () -> Content) -> some View {
@@ -281,6 +296,15 @@ struct MatchDetailContent: View {
         case .odds:
             return detail.odds?.hasAnyValue == true || !(markets?.quotes.isEmpty ?? true)
                 || prediction != nil
+        case .referee:
+            return detail.referee != nil || detail.homeYellow != nil || detail.awayYellow != nil
+                || detail.homeRed != nil || detail.awayRed != nil || detail.homeFouls != nil || detail.awayFouls != nil
+        case .penalties:
+            return (detail.incidents ?? []).contains(where: isPenaltyIncident)
+                || (detail.homePens != nil && detail.awayPens != nil)
+        case .corners:
+            return detail.homeCorners != nil || detail.awayCorners != nil
+                || detail.homePrematch?.cornersForAvg != nil || detail.awayPrematch?.cornersForAvg != nil
         case .research:
             return detail.insight != nil || !(detail.links ?? []).isEmpty
                 || !notes.isEmpty || !history.isEmpty
@@ -408,6 +432,17 @@ struct MatchDetailContent: View {
     @ViewBuilder
     private var prematchContent: some View {
         VStack(alignment: .leading, spacing: 12) {
+            if analysis != nil || detail.insight?.forebet != nil {
+                MatchPreKickoffForecastCard(
+                    analysis: analysis,
+                    forebet: detail.insight?.forebet,
+                    kickoffAt: detail.kickoffAt,
+                    accessibilityPrefix: accessibilityPrefix
+                )
+            }
+            if let analysis {
+                ReformContextFactsCard(analysis: analysis)
+            }
             LazyVGrid(columns: [GridItem(.adaptive(minimum: 360), spacing: 12)],
                       alignment: .leading, spacing: 12) {
                 PrematchMetricsBlock(
@@ -644,6 +679,106 @@ struct MatchDetailContent: View {
     }
 
     @ViewBuilder
+    private var refereeContent: some View {
+        DetailSectionCard(
+            title: detail.referee ?? "Játékvezetői adatok",
+            symbol: "person.badge.shield.checkmark",
+            note: detail.referee == nil ? "Név nincs rögzítve" : "A mérkőzéshez rendelt játékvezető",
+            accessibilityID: "\(accessibilityPrefix).referee.profile"
+        ) {
+            let rows = statRows.filter { ["Sárga", "Piros", "Szabálytalanság"].contains($0.label) }
+            if rows.isEmpty {
+                Text("A játékvezető neve elérhető, a meccshez rögzített lap- és szabálytalanságadat még nem.")
+                    .font(.appText(11)).foregroundStyle(AppTheme.secondaryText)
+            } else {
+                StatsDuel(homeName: detail.homeName, awayName: detail.awayName,
+                          rows: rows, source: DetailPresentation.sourceLabel(detail.statsSource))
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var penaltiesContent: some View {
+        let penaltyEvents = (detail.incidents ?? []).filter {
+            isPenaltyIncident($0)
+        }
+        if !penaltyEvents.isEmpty {
+            DetailSectionCard(
+                title: "Büntetőesemények",
+                symbol: "scope",
+                note: "A meccs közben rögzített büntetők és a párbaj eseményei",
+                accessibilityID: "\(accessibilityPrefix).penalties.events"
+            ) {
+                MatchTimeline(homeName: detail.homeName, awayName: detail.awayName, incidents: penaltyEvents)
+            }
+        }
+        if let home = detail.homePens, let away = detail.awayPens {
+            DetailSectionCard(
+                title: "Tizenegyespárbaj",
+                symbol: "target",
+                note: "Párbajeredmény; nem a meccsen megítélt büntetők száma",
+                accessibilityID: "\(accessibilityPrefix).penalties.shootout"
+            ) {
+                StatsDuel(homeName: detail.homeName, awayName: detail.awayName,
+                          rows: [("Értékesített", Double(home), Double(away), "%d")], source: nil)
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var cornersContent: some View {
+        if detail.homeCorners != nil || detail.awayCorners != nil {
+            DetailSectionCard(
+                title: "Meccs szögletei",
+                symbol: "flag",
+                note: DetailPresentation.sourceLabel(detail.statsSource),
+                accessibilityID: "\(accessibilityPrefix).corners.match"
+            ) {
+                StatsDuel(homeName: detail.homeName, awayName: detail.awayName,
+                          rows: [("Szöglet", detail.homeCorners.map(Double.init), detail.awayCorners.map(Double.init), "%d")],
+                          source: nil)
+            }
+        }
+        if detail.homePrematch?.cornersForAvg != nil || detail.awayPrematch?.cornersForAvg != nil {
+            DetailSectionCard(
+                title: "Szögletátlag a meccs előtt",
+                symbol: "chart.bar.xaxis",
+                note: "Csapatonkénti átlag · mintaszám külön megadva",
+                accessibilityID: "\(accessibilityPrefix).corners.prematch"
+            ) {
+                VStack(alignment: .leading, spacing: 8) {
+                    prematchCornerRow(name: detail.homeName, stats: detail.homePrematch)
+                    prematchCornerRow(name: detail.awayName, stats: detail.awayPrematch)
+                }
+            }
+        }
+    }
+
+    private func prematchCornerRow(name: String, stats: PrematchStats?) -> some View {
+        HStack {
+            Text(name).font(.appText(11, weight: .medium)).foregroundStyle(AppTheme.primaryText)
+            Spacer()
+            Text(stats?.cornersForAvg.map { String(format: "%.1f", $0) } ?? "–")
+                .font(.scoreboard(12, weight: .semibold)).foregroundStyle(AppTheme.accent)
+            Text(stats.map { $0.cornersMatches > 0 ? "\($0.cornersMatches) meccs" : "Minta nincs megadva" } ?? "Minta nincs megadva")
+                .font(.appLabel(9)).foregroundStyle(AppTheme.tertiaryText)
+        }
+        .accessibilityElement(children: .combine)
+    }
+
+    private func isPenaltyIncident(_ incident: MatchIncident) -> Bool {
+        switch incident.kind {
+        case .missedPenalty, .penaltyShootout:
+            return true
+        case .goal:
+            let detail = incident.detail?.localizedLowercase ?? ""
+            return detail.contains("penalty") || detail.contains("büntető")
+        default:
+            return false
+        }
+    }
+
+    @ViewBuilder
     private var researchContent: some View {
         if let insight = detail.insight {
             MatchInsightView(insight: insight, accessibilityPrefix: accessibilityPrefix)
@@ -669,6 +804,109 @@ struct MatchDetailContent: View {
             rows.append(("xG", detail.homeXg, detail.awayXg, "%.2f"))
         }
         return rows.filter { $0.1 != nil || $0.2 != nil }
+    }
+}
+
+/// A saját modell és a Forebet ugyanarra a meccsre rögzített előzetesét
+/// egymás mellé teszi. A két forrás külön kártya és külön időbélyeg marad.
+private struct MatchPreKickoffForecastCard: View {
+    let analysis: MatchAnalysisResponseDTO?
+    let forebet: ForebetInsight?
+    let kickoffAt: Date
+    let accessibilityPrefix: String
+
+    private var forebetOneXTwo: ForebetMarket? {
+        forebet?.markets.first { $0.market.lowercased() == "1x2" }
+    }
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 10) {
+            Label("Előzetes előrejelzések", systemImage: "chart.xyaxis.line")
+                .font(.appText(13, weight: .semibold))
+                .foregroundStyle(AppTheme.primaryText)
+
+            LazyVGrid(columns: [GridItem(.adaptive(minimum: 280), spacing: 10)],
+                      alignment: .leading, spacing: 10) {
+                if let analysis, let probabilities = analysis.model1x2 {
+                    forecastCard(
+                        title: "Saját modell",
+                        stamp: "\(analysis.model?.modelVersion ?? "Modell") · \(analysis.model?.quality ?? "minőség nincs megadva") · rögzítve \(analysis.model?.asOf.formatted(date: .abbreviated, time: .shortened) ?? "–")",
+                        entries: [
+                            ("Hazai", AnalysisDisplay.percent(probabilities.home), probabilities.home),
+                            ("Döntetlen", AnalysisDisplay.percent(probabilities.draw), probabilities.draw),
+                            ("Vendég", AnalysisDisplay.percent(probabilities.away), probabilities.away),
+                        ],
+                        warning: analysis.model.map { $0.asOf > kickoffAt ? "A modell rögzítése a kezdés után történt." : nil } ?? nil,
+                        id: "\(accessibilityPrefix).forecast.model"
+                    )
+                }
+                if let forebet, let market = forebetOneXTwo {
+                    let split = market.probSplit ?? []
+                    let entries: [(String, String, Double)] = split.count >= 3
+                        ? [("Hazai", Self.percent(split[0]), split[0] / 100),
+                           ("Döntetlen", Self.percent(split[1]), split[1] / 100),
+                           ("Vendég", Self.percent(split[2]), split[2] / 100)]
+                        : []
+                    forecastCard(
+                        title: "Forebet · 1X2",
+                        stamp: ForebetPresentation.sourceStamp(capturedAt: forebet.predictionCapturedAt ?? forebet.capturedAt),
+                        entries: entries,
+                        note: market.pick.map { "Tipp: \($0)" },
+                        warning: forebet.predictionCapturedAfterKickoff == true
+                            ? "A jóslat a kezdés után rögzült; nem meccs előtti snapshot."
+                            : nil,
+                        id: "\(accessibilityPrefix).forecast.forebet"
+                    )
+                }
+            }
+        }
+        .padding(12)
+        .appCard(elevated: true)
+        .accessibilityIdentifier("\(accessibilityPrefix).forecast.comparison")
+        .accessibilityLabel("Előzetes előrejelzések: saját modell és Forebet, külön forrásjelöléssel")
+    }
+
+    private func forecastCard(
+        title: String,
+        stamp: String,
+        entries: [(String, String, Double)],
+        note: String? = nil,
+        warning: String? = nil,
+        id: String
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title).font(.appText(11, weight: .semibold)).foregroundStyle(AppTheme.primaryText)
+            Text(stamp).font(.appLabel(8)).foregroundStyle(AppTheme.tertiaryText).lineLimit(2)
+            if entries.isEmpty {
+                Text(note ?? "Ehhez a forráshoz nincs teljes 1X2 valószínűség.")
+                    .font(.appText(10)).foregroundStyle(AppTheme.secondaryText)
+            } else {
+                ForEach(Array(entries.enumerated()), id: \.offset) { _, entry in
+                    HStack(spacing: 7) {
+                        Text(entry.0).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText)
+                            .frame(width: 64, alignment: .leading)
+                        ProgressView(value: min(max(entry.2, 0), 1))
+                            .tint(AppTheme.accent)
+                        Text(entry.1).font(.appLabel(9).monospacedDigit())
+                            .foregroundStyle(AppTheme.primaryText)
+                            .frame(width: 34, alignment: .trailing)
+                    }
+                }
+            }
+            if let note {
+                Text(note).font(.appLabel(9)).foregroundStyle(AppTheme.secondaryText)
+            }
+            if let warning {
+                Text(warning).font(.appLabel(9)).foregroundStyle(AppTheme.warning)
+            }
+        }
+        .padding(10)
+        .background(AppTheme.surface, in: RoundedRectangle(cornerRadius: AppTheme.Radius.panel, style: .continuous))
+        .accessibilityIdentifier(id)
+    }
+
+    private static func percent(_ value: Double) -> String {
+        "\(Int(value.rounded()))%"
     }
 }
 

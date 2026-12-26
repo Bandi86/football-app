@@ -138,3 +138,84 @@ navigáció állapota változott, de az AX fókuszjelentés a főablakon maradt.
 
 **Következő döntési pont:** a fennmaradó VoiceOver/Tab/téma ellenőrzés és a
 keskeny ablak mérése; az UI-szelet ezek nélkül nem teljesen igazolt.
+
+## S7 — meccs-adatlap bővített információs szerkezete (folyamatban)
+
+- [x] Adatleltár: saját modell/market outcome, Forebet tippek és találati
+      mezők, támadó/védekező coverage, események, lövések, lineup/játékosok,
+      sérülések, forma, H2H és tabella.
+- [x] Három külön rész került a fázisfülek közé: **Bíró**, **Büntetők**,
+      **Szögletek**. A bírókártya a rögzített nevet és meccs-lap/fault adatot
+      mutatja; a büntetőlap külön kezeli a kihagyott büntetőt és párbajt; a
+      szögletlap külön mutatja a mérkőzésértéket és a pre-match átlagot.
+- [x] A hiányzó adat nem válik nullává. Nem állítunk bírói szezonstílust és
+      nem rajzolunk szöglet-idővonalat, mert ilyen adat nincs a jelenlegi
+      klienskontraktban.
+- [x] Valódi appablak ellenőrizve. A telepített appfolyamat automatikusan
+      újraindult az alap bundle ID-val, ezért a friss worktree build ideiglenes
+      egyedi bundle ID-t kapott. A 13 tab megjelent; a live Bolton–Burnley
+      meccsen a Büntetők forrás szerinti üres állapota és a Szögletek 5 meccses
+      pre-match átlaga látszott. Screenshot: Büntetők kártya 1440×680-on.
+- [x] A Bíró tabot is ellenőriztem: bíró hiányakor „Nincs adat” magyarázat
+      jelent meg, kitalált név vagy mutató nélkül.
+- [x] A rövid tabcímkék magyarosítva: „Modell és piac”, „Meccs előtt”,
+      „Források és háttér”; a büntető-szekció a párbaj-score mezőket is kezeli,
+      a szögletmintánál nincs hamis 0 elemszám.
+
+**Futott ellenőrzések:**
+
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
+  (`apps/FootballAppCore`) → **227 teszt, 0 hiba**.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test
+  -project apps/FootballApp.xcodeproj -scheme FootballApp -destination
+  'platform=macOS' -only-testing:FootballAppTests` → **162 teszt, 0 hiba**,
+  `** TEST SUCCEEDED **`.
+- Ugyanez külön `-derivedDataPath /private/tmp/football-app-v2-ui-derived`
+  útvonallal is → **162 teszt, 0 hiba**, worktree források lefordítva.
+- `swift test --filter MatchDetailSectionTests` → **11 teszt, 0 hiba**.
+- `git diff --check` → exit 0.
+
+**Nem ellenőrzött:** keskeny ablak és VoiceOver/Tab; a fázisonkénti elrendezés
+pre-match és befejezett meccsen. A friss élő nézet és üres állapot ellenőrizve.
+Commit/push/merge még nem történt.
+
+### S7 folytatás — modell-előnézet és elérhető szekciók
+
+- [x] A „Meccs előtt” lap külön 1X2 sávkártyán mutatja a saját modellt
+      (verzió, quality, rögzítési idő), mellette csak tényleges adat esetén
+      jelenik meg a Forebet 1X2. A kezdés utáni rögzítés figyelmeztetést kap.
+- [x] Az előzetes összefüggéskártya összekapcsolja az Elo-különbséget,
+      tabellahelyet, utolsó öt meccs pontját, gól/xG átlagát és H2H mintát.
+- [x] A fül-sor fázissorrendben csak a ténylegesen elérhető szekciókat
+      jeleníti meg. Hiányzó adatfrissítés közben az eltűnő aktív fül helyett
+      az Áttekintés választódik ki.
+- [x] Valódi appban a közelgő Stoke–Wrexham meccsen ellenőriztem a modell
+      (42/31/27%), összefüggések és pre-match támadó/védekező, szöglet,
+      fegyelmi értékek megjelenését. Az adat nélküli bíró, büntető, esemény,
+      felállás és lövés fülek eltűntek.
+- [x] Befejezett Western Sydney–Newcastle meccsen ellenőriztem a 4–2,
+      félidei 2–1 állást, a várakozás–valóság összevetést, az eseményfeed
+      hiányának státuszát, csapatformát és a ligaátlaghoz viszonyított
+      támadó/védekező mutatókat.
+- [x] Élő Eastleigh–Worthing meccsen ellenőriztem az 1–0 állást, modell
+      előnézetet és az eseményfeed hiányának státuszát.
+- [x] Tottenham–Bournemouth meccsen a saját modell megjelent; Forebet adat
+      nem érkezett, ezért nem jelent meg kitalált vagy üres Forebet-kártya.
+
+**Futott ellenőrzések:**
+
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
+  (`apps/FootballAppCore`) → **226 teszt, 0 hiba**.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test
+  -project apps/FootballApp.xcodeproj -scheme FootballApp -destination
+  'platform=macOS' -only-testing:FootballAppTests -derivedDataPath
+  /private/tmp/football-app-v2-ui-derived` → **162 teszt, 0 hiba**,
+  `** TEST SUCCEEDED **`.
+- `git diff --check` → exit 0.
+
+**Nem ellenőrzött:** Forebet snapshotot tartalmazó meccs és VoiceOver/teljes
+billentyűzetes fókuszkör. A live és lezárt meccs forrása sem adott
+esemény-incidenst, így a tényleges eseménysor működését valódi meccsadaton
+nem tudtam igazolni. A statisztika nézetet
+1040 px és 950 px széles ablakban ellenőriztem, majd az ablakot
+visszaállítottam.
