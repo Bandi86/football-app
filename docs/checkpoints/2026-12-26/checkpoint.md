@@ -219,3 +219,8 @@ esemény-incidenst, így a tényleges eseménysor működését valódi meccsada
 nem tudtam igazolni. A statisztika nézetet
 1040 px és 950 px széles ablakban ellenőriztem, majd az ablakot
 visszaállítottam.
+
+**Git zárás:** a szelet `9da015b` commitja felment a
+`feat/ui-home-match-detail` branch-re. Merge nem történt: ez a branch az
+`origin/main`-tól 73 commit-tal előrébb van, több független fejlesztést is
+tartalmaz, így a `main` célágként való használata nem biztonságos.
