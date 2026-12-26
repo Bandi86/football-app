@@ -390,3 +390,250 @@ A laborfuttatás két hibát mutatott ki; mindkettő javítva, teszttel.
 - Megjegyzés: a `football-storage` analytics teszt párhuzamos
   (`--test-threads` alap) futásnál a meglévő `test_pool` miatt elakad;
   `--test-threads=1`-gyel zöld. Ez nem ehhez a szelethez tartozik.
+
+## Trend-tábla backend (2026-12-23, külön branch: `feat/trends-board`)
+
+A FootyLab „Trends → Streaks” ötletéből: read-only `GET /v1/trends` streak
+board a következő napokban játszó csapatokra. Külön worktree-ben készült
+(`../football-app-v2-trends`), mert a fő munkakönyvtárban közben más
+(félidejű) változtatások jelentek meg; azokhoz nem nyúltunk.
+
+- [x] `docs/superpowers/specs/2026-12-23-trends-board-design.md` és
+  `docs/superpowers/plans/2026-12-23-trends-board.md`.
+- [x] `rust/crates/storage/src/repositories/trends.rs`: 8 tábla (`result`,
+  `over25`, `under25`, `btts`, `clean_sheet`, `first_half_goal`, `ht_lead`,
+  `ht_ft`), a legfrissebb elöl értékelt sorozat, `known`/`sample`/`hits`,
+  as-of cutoff (Europe/Budapest nap vége), csak `finished` + `valid` FT
+  eredmény, következő meccs ablaka, verseny-szűrő, limit; 6 unit teszt.
+- [x] SQL: a történetet csapatonkénti `CROSS JOIN LATERAL … LIMIT $4`
+  kéri le az `idx_match_home_team_kickoff` / `idx_match_away_team_kickoff`
+  indexekről (dev DB, 2026-12-23, 593 csapat): 1 369 ms → **71,6 ms**
+  (a következő meccsek lekérdezése 2,6 ms).
+- [x] `rust/crates/api/src/routes/trends.rs` + route az `api/lib.rs`-ben,
+  OpenAPI path + `TrendsResponse`/`TrendBoard`/`TrendRow` sémák (49 útvonal),
+  read scope, paraméter-validálás (400), 401 token nélkül.
+- [x] `rust/crates/api/tests/trends.rs`: seedelt DB-n eredmény-sorozat,
+  over/under, BTTS, clean sheet, hiányzó HT (`known` < `sample`), HT/FT
+  kombináció, cutoff utáni és `void` eredmény kizárása, limit, verseny-szűrő,
+  üres jövőbeli nap; `openapi.rs` 48 → 49 és a storage `connection.rs`
+  elavult táblaszám-várakozása 68 → 70 (0055 óta 70 tábla).
+- [x] Futtatott ellenőrzés: `cargo fmt -p football-storage -p football-api` exit 0;
+  `cargo clippy -p football-storage -p football-api --all-targets -- -D warnings`
+  exit 0; `cargo test -p football-storage -p football-api -- --test-threads=1`
+  minden teszt zöld (trends unit 6, API trends 1, openapi 7, storage lib 88,
+  connection 1; 0 failed).
+- [ ] Nem ellenőrzött: teljes workspace kapu és `cargo fmt --all --check`; a futó daemon/bináris még nem
+  tartalmazza a végpontot (nincs telepítés); a SwiftUI Trendek-nézet
+  következő szelet; élő HTTP válaszidő a daemonon nem mért.
+- Visszaállítás: csak új fájlok + 5 érintett fájl egy soros módosításai;
+  `git revert` a szelet commitjára. Adatbázis-séma nem változott.
+
+
+## Trend-tábla kliens (2026-12-23, `feat/trends-board`)
+
+- [x] `apps/FootballAppCore/.../TrendsModels.swift`, `TrendsPresentation.swift`,
+  `TrendsService.swift`: `/v1/trends` DTO-k, magyar szövegek (sorozat, minta,
+  chip, következő meccs, akadálymentességi címke) és HTTP-kliens (date opcionális,
+  window/days/limit, 400 szerverüzenet, 401/500/decoding hibák).
+- [x] `apps/FootballApp/TrendsView.swift`: új „Trendek” fül (a Modell után),
+  vízszintes tábla-választó 8 táblával, ranglistás sorok (csapat, sorozat-címke,
+  következő meccs + helyi idő, verseny, minta/known, sorozat-chip-ek), üres
+  tábla és betöltés/hiba állapot; AppFocus Tab-sorrend `.tab(.trends)`.
+- [x] `apps/FootballApp/AppFocus.swift` + `HomeView.swift`: `.trends` tab és
+  pill (`nav.tab.trends`); `AppFocus.order` hét fül.
+- [x] Fixture: `tests/fixtures/ui/trends.json` + `scripts/ui-fixture-server.py`
+  `--trends-fixture` (`/v1/trends`) + `scripts/run-ui-tests.sh` loaded szerver;
+  új UI-teszt `testTrendsBoardShowsStreaksAndSwitchesBoards`, a Tab-sorrend
+  tesztje kiegészítve a Trendek füllel.
+- [x] Tesztek: Core `swift test` → XCTest **91** (új TrendsModelsTests 4) +
+  Swift Testing **226** zöld; app `xcodebuild test -only-testing:FootballAppTests`
+  → **166** teszt zöld (új TrendsViewTests 4).
+- [x] Valódi macOS ellenőrzés: a Debug app a fixture-szerverre
+  (`FOOTBALL_APP_RUNTIME_FILE`) mutatva elindult, `ax-press` „Trendek” lap;
+  AX-fa: 8 tábla-gomb és `Team A, 3× Győzelem, 5 meccs, következő: vs Opp 1,
+  12. 27. 18:00, Comp One, sorozat: Gy Gy Gy V D`; „Over 2.5” váltás után
+  a sor, „Under 2.5” után „Ebben a táblában nincs aktív sorozat.” A két
+  képernyőkép mentve (`/tmp/trends-view.png`, `/tmp/trends-empty.png`).
+- [ ] XCUITest futtatás: a runner `Timed out while enabling automation mode`
+  hibával elbukott (kétszer, a futó app bezárása után is) — környezeti/TCC
+  ok, nem a nézet; a build és a UI-tesztek fordultak, a viselkedést AX-szel
+  kézzel ellenőriztük. A teljes UI-suite nem futott.
+- [ ] Nem ellenőrzött: a telepített app/daemon még nem tartalmazza a
+  változást; `install-footballd-agent.sh` / app-telepítés külön lépés.
+- Visszaállítás: `git revert` erre a commitra; adatbázis nem változott.
+
+
+## Gólablakok (Best Goal Windows) (2026-12-23, `feat/trends-board`)
+
+A FootyLab fotó „BEST GOAL WINDOWS · NEXT 24H” sávjából: a következő órák
+meccseinek legvalószínűbb 15 perces gólsávja a kanonikus gólidőzítésből.
+
+- [x] `docs/superpowers/specs/2026-12-23-goal-windows-design.md`.
+- [x] `rust/crates/storage/src/repositories/goal_windows.rs`: 6 ablak
+  (0–15 … 76–90+), csapatonként utolsó 20 esemény-adatos meccs, minimum 5
+  minta, meccsenként egy preferált esemény-forrás (`research` előbb, hogy a
+  kettős forrás ne duplázzon), `finished` + `valid` + nem hosszabbításos
+  meccsek, `lift_pct` a meccs 6 ablakos átlagához mérve; 5 unit teszt.
+- [x] `GET /v1/goal-windows?at&hours&limit` route + OpenAPI (50 útvonal),
+  read scope, 400 validáció, `at` alapból most; `api/tests/goal_windows.rs`:
+  seedelt DB-n dupla forrású gól egyszer számol, void/hosszabbítás/at utáni
+  meccs kizárva, kevés mintás meccs skipped, száraz 1 órás ablak üres,
+  401/400; `openapi.rs` 49 → 50.
+- [x] Dev DB mérés (2026-12-23, 105 következő meccs): következő-meccs
+  lekérdezés 2,7 ms, csapat-gólidőzítés lekérdezés 231,8 ms (hideg, 105
+  meccs / ~200 csapat, 20 meccses ablak).
+- [x] Kliens: `GoalWindowsModels/Presentation/Service` (DTO, magyar szövegek,
+  visszaszámlálás, HTTP-kliens), a `TrendsView` tetején „Legjobb gólablakok ·
+  következő 24 óra” kártya a top 3 meccsel (páros, ablak, lift, countdown,
+  verseny), külön gólablak-hibaállapot; fixture `tests/fixtures/ui/goal-windows.json`
+  + `--goal-windows-fixture` a fixture-szerveren; UI-teszt assertion
+  kiegészítve.
+- [x] Tesztek: Rust `cargo test -p football-storage --lib repositories::goal_windows`
+  → 5 passed; `cargo test -p football-api --test goal_windows` → 1 passed;
+  `cargo test -p football-api --test openapi` → 7 passed; clippy
+  (`-p football-storage -p football-api --all-targets -- -D warnings`) exit 0.
+  Swift Core: 95 XCTest + 226 Swift Testing zöld (új GoalWindowsModelsTests 4);
+  app unit: 166 zöld; `xcodebuild` UI-test target fordult.
+- [x] Valódi macOS ellenőrzés fixture-ön: Trendek fül → AX-fában
+  „Team A – Team B, 31–45' ablak, +275% emelés, 2ó 0p múlva, Comp One, minta 5/5”
+  és a második gólablak-sor; képernyőkép `/tmp/trends-goal-windows.png`.
+- [ ] XCUITest futtatás továbbra sem indult (`Timed out while enabling automation
+  mode`); a teljes UI-suite nem futott. Daemon/app telepítés nem történt.
+- Visszaállítás: `git revert` a szelet commitjára; séma nem változott.
+
+
+## Napi részletes áttekintő (Daily Report) (2026-12-23, `feat/trends-board`)
+
+A felhasználó kérdéseire rögzített döntések alapján
+(`docs/superpowers/specs/2026-12-23-daily-report-design.md`,
+`docs/superpowers/plans/2026-12-23-daily-report.md`).
+
+- [x] `rust/crates/storage/src/repositories/daily_report.rs`: a nap összes
+  meccse + 41 fő `(piac, vonal, kimenet)` tábla (1x2, ou 0.5–4.5, btts, dc,
+  dnb, clean sheet, odd/even, cards 3.5/4.5/5.5, corners 8.5/9.5/10.5,
+  ht_1x2), minden napi meccsel (hiány = `null`), **Átlag %** =
+  `(modell + Forebet)/2` (vagy a rendelkezésre álló egyik) szerint csökkenően;
+  legjobb elérhető odds kimenetenként forrással; de-vig **fair piac %** mindig
+  egyetlen koherens könyvárus-pillanatképből (forrás jelölve); dinamikus
+  extra szekció (exact score, HTFT, double chance, ázsiai hendikep stb.);
+  `-bt-` modellverziók kizárva. 6 unit teszt.
+- [x] `daily_report_html.rs`: önálló CSS-es, magyar, sötét témájú HTML riport
+  (napi meccslista + fő/extra táblák, hiány = `–`, HTML-escape, atomikus írás),
+  2 unit teszt.
+- [x] `GET /v1/report/daily/{date}` (read scope, OpenAPI 51 útvonal) +
+  `rust/crates/api/tests/daily_report.rs`: seedelt DB-n ellenőrzi a teljes
+  meccslistát, 41 fő táblát, Átlag %-ot, koherens fair %-et és a tőle eltérő
+  legjobb odds forrását, `-bt-` kizárást, csonka piac `null` fair %-ét,
+  extra táblákat, 400/401.
+- [x] Worker: `crate::daily_report::maybe_run` 08/12/16 Budapest, fájl-mtime
+  őrrel, atomikus írás, hiba nem állítja meg a tick-et; 3 unit teszt.
+  CLI: `footballctl daily-report --date YYYY-MM-DD [--out PATH]`.
+- [x] Kapuk: `cargo fmt --all --check` exit 0; `cargo clippy
+  -p football-storage -p football-api -p football-worker -p footballctl
+  --all-targets -- -D warnings` exit 0; `cargo test -p football-storage
+  -p football-api -p football-worker -p footballctl -- --test-threads=1`
+  minden teszt zöld (92 teszt-bináris, 0 failed).
+- [x] Éles próba a dev DB-n (`footballctl daily-report --date 2026-12-23`):
+  **137 meccs (odds 30 / modell 91 / Forebet 101), 41 fő + 47 extra tábla**,
+  2,4 MB HTML, futási idő **0,65 s**;
+  `~/Library/Application Support/FootballAppV2/reports/2026-12-23.html`.
+  Ellenőrizve: „1X2 · Hazai győzelem” első sora Ross County–Montrose
+  (Átlag 65,4% = modell 62,8 + Forebet 68,0; fair 82,8% research;
+  legjobb odds 1.13 research), nincs dupla `%`.
+- [ ] Nem ellenőrzött: a futó daemon még a régi binárist futtatja, így az
+  automatikus 08/12/16 generálás a következő `install-footballd-agent.sh`
+  telepítésig nem él; a 12-24-i és későbbi napokon még nincs Forebet/odds
+  (forrásoldali lefedettség). A kliensben nem készült külön nézet a riporthoz.
+- Visszaállítás: új modulok + bekötések; `git revert` a szelet commitjára.
+  Séma nem változott; a generált HTML a felhasználói adatkönyvtárban van.
+
+
+## Jelzések — reggeli, meccs előtti Top lista az app-ban (2026-12-23)
+
+A felhasználó pontosítása: nem utólagos riport, hanem minden nap reggel az
+adott nap **még el nem kezdődött** meccseire vonatkozó, piaconként/kimenetenként
+szűrhető „Top jelzés” lista **az app-ban**
+(`docs/superpowers/specs/2026-12-23-signals-design.md`).
+
+- [x] `GET /v1/signals` (read scope, OpenAPI 52 útvonal): a napi áttekintő
+  egyetlen adatforrásából válogat; alap `upcoming_only=true` (`kickoff > most`),
+  `limit=5` (1–50), `Átlag %` = `(modell + Forebet)/2` csökkenő sorrend.
+  Szűrők: `date`, `market`, `line`, `outcome`, `competition_id`, `min_avg_pct`,
+  `require` (none|both|model|forebet), `upcoming_only`; válasz `signals[]` +
+  `facets` (piacok, kimenetek, versenyek darabszámmal).
+- [x] `rust/crates/api/tests/signals.rs`: jövőbeli/múltbeli meccs szétválasztás,
+  piac+vonal+kimenet+min. %+verseny+require szűrés, limit, Átlag % rendezés,
+  400/401; `openapi.rs` 51 → 52.
+- [x] Kliens: `SignalsModels/Presentation/Service` (DTO, magyar szövegek,
+  HTTP-kliens), új `SignalsView` + „Jelzések” fül (`nav.tab.signals`) az
+  `AppTheme` nyelvén: dátum-navigáció, „Csak előre” kapcsoló, piac- és
+  kimenet-chipek (köztük Kártyák O/U 3.5–5.5, Szögletek O/U 8.5–10.5),
+  Top 5/10/20, min. Átlag % (nincs/≥50/60/70), verseny-menü, ranglistás
+  jelzés-kártyák modell/Forebet/fair piac/odds oszlopokkal, magyar AX-címkék.
+- [x] Fixture `tests/fixtures/ui/signals.json` + `--signals-fixture` a
+  fixture-szerveren (piac/kimenet/limit/min. %/verseny szerinti szűréssel),
+  új UI-teszt `testSignalsViewShowsTopPreMatchSignalsAndFilters`, a Tab-sorrend
+  tesztje kiegészítve a Jelzések füllel; új Core (4) és app (3) teszt.
+- [x] Kapuk: `cargo fmt --all --check` exit 0; `cargo clippy
+  -p football-storage -p football-api -p football-worker -p footballctl
+  --all-targets -- -D warnings` exit 0; Rust tesztek 0 failed (új signals API
+  + openapi tesztek zöldek). Core `swift test`: **99 XCTest + 226 Swift
+  Testing** zöld. `xcodebuild build`: **BUILD SUCCEEDED**.
+- [x] Valódi macOS ellenőrzés fixture-ön: „Jelzések” fül → AX-fában
+  `1. Kártyák Over 4.5, Team A – Team B, 20:45, Comp One, Átlag 75.0%, Modell
+  70.0%, Forebet 80.0%, Fair piac –, Legjobb odds –`; „Szögletek” chipre
+  kattintva csak `1. Szögletek Over 9.5, Team C – Team D …` maradt.
+  Képernyőképek: `/tmp/signals-view.png`, `/tmp/signals-corners.png`.
+- [ ] XCUITest és app unit-test runner e környezetben megakadt a rendszer
+  `com.apple.linkd.autoShortcut` szolgáltatás hibája miatt (4 próba, mind
+  build után a runner-indításnál függött be); az új app-tesztek fordultak,
+  a viselkedést AX-szel és képernyőképpel kézzel ellenőriztük.
+- [ ] A futó daemon még a régi binárist használja, így a `/v1/signals` végpont
+  élesben a következő `install-footballd-agent.sh` után érhető el; a kártya/
+  szöglet piacokhoz jelenleg nincs odds-forrás (`–`), csapat-/játékos-szintű
+  sárga lap nincs az adatbázisban.
+- Visszaállítás: `git revert` a szelet commitjaira; séma nem változott.
+
+
+## Szöglet-/piacadatok javítása és validáció (2026-12-23)
+
+A felhasználó kérése: a szögletlefedettség bővítése és annak ellenőrzése, hogy
+az adatok más piacokon is helyesen számolnak-e.
+
+- [x] **Hibajavítás a Forebet-feldolgozásban** (`daily_report.rs`):
+  a `cards`/`corners`/`ou25` soroknál a hiányzó `line` + `[0,0]` `prob_split`
+  helyőrzőket korábban alapértelmezett vonalra (4.5/9.5) írtuk 0%-kal. Most
+  `forebet_split_valid` elutasítja a nem ~100%-os összeget és a vonal nélküli
+  sorokat; új regressziós unit teszt.
+- [x] **Tényleges lefedettségbővítés érvényes adattal** (2026-12-23, dev DB):
+  a modell 91 meccsre ad szöglet-/kártyaelőrejelzést; a valid Forebet 4.5 kártya
+  és 9.5 szöglet sorok bevonásával `cards:4.5:over` és `corners:9.5:over`
+  **121/137 meccsen** van valószínűség (ebből 61/60 meccsen modell + Forebet
+  átlag), szemben a korábbi hamis 0%-os sorokkal. `corners:8.5:over` továbbra
+  is csak modell (91/137), mert a Forebet csak 9.5-ös vonalon ad szögletet.
+- [x] **Piac-validációs audit:** `rust/crates/storage/src/repositories/market_validation.rs`,
+  `GET /v1/report/validation/{date}` (OpenAPI 53 útvonal) és
+  `footballctl market-check --date YYYY-MM-DD`. Ellenőrzi:
+  - modell-valószínűségek tartománya és piac-összege (1.0; `dc` átfedő pároknál
+    helyesen 2.0),
+  - Forebet `prob_split` összege (~100% ±2) és kötelező vonal,
+  - odds-piacok koherens pillanatkép-fedettsége,
+  - lezárt meccseken (7 nap) a Forebet `hit` egyezése a kanonikus eredménnyel,
+    szöglet- és kártyastatisztikával (kanonikus `fact.match_stats` sor
+    determinisztikusan választva, kártya = sárga + piros).
+- [x] Tesztek: storage 2 unit + daily_report 1 regressziós; API integrációs
+  `market_validation.rs` 1 teszt (hibás összeg jelzése, `[0,0]` kizárása,
+  lefedettségszámlálók); fmt/clippy/Rust tesztek zöld.
+- [x] **Éles audit** (`footballctl market-check --date 2026-12-23`, 3,3 s):
+  **0 modellhiba**; 21 Forebet `[0,0]`/vonal nélküli helyőrző kizárva
+  (10 kártya, 11 szöglet); odds koherens pillanatkép 30/91 (1x2),
+  26/91 (ou), 24/91 (btts), kártya/szöglet odds 0; hit-eltérés az elmúlt
+  7 napon: 1x2 3/1482, btts 1/1482, ou25 1/1482, kártyák 15/301,
+  szögletek 12/311 (források közötti valódi eltérések, figyelmeztetésként
+  jelezve, nem elnyomva).
+- [ ] A **szögletmodell本身** bővítése (több liga/meccs predikciója, XF felé)
+  nem ebben az ágban történt: a fő munkakönyvtárban párhuzamosan futó forecast
+  munka módosítja a `prediction`/`worker` modulokat, azokba diszjunkt írási
+  hatókör miatt nem nyúltunk. A modellbővítés összeolvasztás vagy egyeztetés
+  után kapcsolható be.
+- Visszaállítás: `git revert` a szelet commitjára; séma nem változott.

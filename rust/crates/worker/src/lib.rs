@@ -1,6 +1,7 @@
 pub mod best_of;
 pub mod breaker;
 pub mod coverage;
+pub mod daily_report;
 pub mod forebet_compare;
 pub mod forecast;
 pub mod lab;

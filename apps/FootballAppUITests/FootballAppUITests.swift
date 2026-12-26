@@ -435,11 +435,19 @@ final class FootballAppUITests: XCTestCase {
         XCTAssertTrue(waitForSelected(element("nav.tab.ops", in: app), timeout: 10),
                       "Tab nem lépett végig a felső navigáción")
 
-        // S34 óta a Kitti Bot és a Modell is fül: a fejléc elérése előtt
-        // ezt a kettőt is át kell lépni (AppFocus.order 6 eleme).
+        // S34 óta a Kitti Bot és a Modell is fül, utána a Trendek következik:
+        // a fejléc elérése előtt ezeket is át kell lépni.
         for _ in 0..<2 { app.typeKey("\t", modifierFlags: []) }
         XCTAssertTrue(waitForSelected(element("nav.tab.model", in: app), timeout: 10),
                       "Tab nem érte el a Modell fület")
+
+        app.typeKey("\t", modifierFlags: [])
+        XCTAssertTrue(waitForSelected(element("nav.tab.trends", in: app), timeout: 10),
+                      "Tab nem érte el a Trendek fület")
+
+        app.typeKey("\t", modifierFlags: [])
+        XCTAssertTrue(waitForSelected(element("nav.tab.signals", in: app), timeout: 10),
+                      "Tab nem érte el a Jelzések fület")
 
         app.typeKey("\t", modifierFlags: [])
         XCTAssertTrue(waitForSelected(element("nav.chevron.left", in: app), timeout: 10),
@@ -986,6 +994,72 @@ final class FootballAppUITests: XCTestCase {
                       "a kiválasztás indoklásának kibontója hiányzik")
         XCTAssertTrue(textElement(valueContains: "2,5 gól alatt", in: app).exists,
                       "a piac emberi nyelvű leírása hiányzik")
+    }
+
+    /// 2026-12-23: a Jelzések fül reggeli, meccs előtti Top listája és piac-szűrője.
+    func testSignalsViewShowsTopPreMatchSignalsAndFilters() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let tab = element("nav.tab.signals", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "a Jelzések fül hiányzik")
+        tab.click()
+        XCTAssertTrue(element("signals.view", in: app).waitForExistence(timeout: 20),
+                      "a Jelzések nézet nem töltődött be")
+        XCTAssertTrue(element("signals.upcoming", in: app).exists, "az előretekintő kapcsoló hiányzik")
+
+        let row = element("signals.row.0", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "az első jelzés hiányzik")
+        XCTAssertTrue(row.label.contains("Kártyák Over 4.5"), row.label)
+        XCTAssertTrue(row.label.contains("Team A – Team B"), row.label)
+        XCTAssertTrue(row.label.contains("Átlag 75.0%"), row.label)
+        XCTAssertTrue(row.label.contains("Modell 70.0%"), row.label)
+        XCTAssertTrue(row.label.contains("Forebet 80.0%"), row.label)
+
+        let corners = element("signals.market.corners", in: app)
+        XCTAssertTrue(corners.exists, "a Szögletek piac-szűrő hiányzik")
+        corners.click()
+        let cornerRow = element("signals.row.0", in: app)
+        XCTAssertTrue(cornerRow.waitForExistence(timeout: 10))
+        XCTAssertTrue(cornerRow.label.contains("Szögletek Over 9.5"), cornerRow.label)
+    }
+
+    /// 2026-12-23: a Trendek fül a `/v1/trends` fixture válaszából tölt,
+    /// magyar sorozat-címkéket és következő meccset mutat, táblát vált.
+    func testTrendsBoardShowsStreaksAndSwitchesBoards() throws {
+        let app = try launch(port: Self.loadedPort)
+        app.activate()
+        let tab = element("nav.tab.trends", in: app)
+        XCTAssertTrue(tab.waitForExistence(timeout: 15), "a Trendek fül hiányzik")
+        tab.click()
+        XCTAssertTrue(element("trends.view", in: app).waitForExistence(timeout: 20),
+                      "a Trendek nézet nem töltődött be")
+
+        let goalRow = element("trends.goal.row.0", in: app)
+        XCTAssertTrue(goalRow.waitForExistence(timeout: 15), "a gólablak sor hiányzik")
+        XCTAssertTrue(goalRow.label.contains("Team A – Team B"), goalRow.label)
+        XCTAssertTrue(goalRow.label.contains("31–45' ablak"), goalRow.label)
+        XCTAssertTrue(goalRow.label.contains("+275% emelés"), goalRow.label)
+        XCTAssertTrue(goalRow.label.contains("2ó 0p múlva"), goalRow.label)
+
+        let row = element("trends.row.result.0", in: app)
+        XCTAssertTrue(row.waitForExistence(timeout: 15), "az első eredmény-sor hiányzik")
+        XCTAssertTrue(row.label.contains("Team A"), row.label)
+        XCTAssertTrue(row.label.contains("3× Győzelem"), row.label)
+        XCTAssertTrue(row.label.contains("vs Opp 1"), row.label)
+        XCTAssertTrue(row.label.contains("sorozat: Gy Gy Gy V D"), row.label)
+
+        let overTab = element("trends.board.over25", in: app)
+        XCTAssertTrue(overTab.exists, "az Over 2.5 tábla füle hiányzik")
+        overTab.click()
+        let overRow = element("trends.row.over25.0", in: app)
+        XCTAssertTrue(overRow.waitForExistence(timeout: 10), "az Over 2.5 sor hiányzik")
+        XCTAssertTrue(overRow.label.contains("3× 3+ gól"), overRow.label)
+
+        let underTab = element("trends.board.under25", in: app)
+        XCTAssertTrue(underTab.exists)
+        underTab.click()
+        XCTAssertTrue(element("trends.board.empty", in: app).waitForExistence(timeout: 10),
+                      "az üres tábla jelzése hiányzik")
     }
 
     func testOperationsListsIssuesWithHungarianLabels() throws {

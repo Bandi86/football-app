@@ -20,6 +20,7 @@ use football_ingest::soccerway::SoccerwayAdapter;
 use football_storage::object_store::ObjectStore;
 use football_storage::repositories::audit as audit_repo;
 use football_storage::repositories::competition_merge;
+use football_storage::repositories::daily_report_html::write_report_html;
 use football_storage::repositories::day::{DayFilter, fetch_day};
 use football_storage::repositories::identity as identity_repo;
 use football_storage::repositories::identity_merge;
@@ -315,6 +316,18 @@ enum Command {
         date: NaiveDate,
         #[arg(long, default_value_t = false)]
         include_all: bool,
+    },
+    /// Piac-adatok minőségi ellenőrzése egy napra (modell, Forebet, odds, hit).
+    MarketCheck {
+        #[arg(long)]
+        date: NaiveDate,
+    },
+    /// Napi részletes áttekintő HTML-fájlba (minden nap és piac, Átlag % szerint).
+    DailyReport {
+        #[arg(long)]
+        date: NaiveDate,
+        #[arg(long)]
+        out: Option<PathBuf>,
     },
     Doctor,
     Worker {
@@ -2409,6 +2422,82 @@ async fn main() -> Result<()> {
             );
         }
         Command::Backfill { action } => backfill_commands::run(&pool, &store, action).await?,
+        Command::MarketCheck { date } => {
+            let report =
+                football_storage::repositories::market_validation::validate_markets(&pool, date)
+                    .await
+                    .context("piac-validáció")?;
+            println!(
+                "piac-validáció {date}: {} meccs, {} hiba, {} figyelmeztetés",
+                report.total_matches, report.error_count, report.warning_count
+            );
+            println!(
+                "{:<20} {:>8} {:>9} {:>9} {:>9} {:>10}",
+                "PIAC", "MODELL", "FB_OK", "FB_ROSSZ", "ODDS", "KOHERENS"
+            );
+            for row in &report.coverage {
+                println!(
+                    "{:<20} {:>8} {:>9} {:>9} {:>9} {:>10}",
+                    row.market,
+                    row.model_matches,
+                    row.forebet_valid_matches,
+                    row.forebet_rejected_matches,
+                    row.odds_quotes,
+                    row.odds_coherent_matches
+                );
+            }
+            for check in &report.hit_checks {
+                println!(
+                    "hit-check {}: {}/{} eltérés",
+                    check.market, check.mismatches, check.checked
+                );
+                for sample in &check.examples {
+                    println!("  {}", sample);
+                }
+            }
+            for issue in &report.issues {
+                println!(
+                    "[{}] {} / {} / {}: {} (db: {})",
+                    issue.severity.to_uppercase(),
+                    issue.source,
+                    issue.market,
+                    issue.code,
+                    issue.message,
+                    issue.affected
+                );
+                for sample in &issue.samples {
+                    println!("  {}", sample);
+                }
+            }
+        }
+        Command::DailyReport { date, out } => {
+            let report =
+                football_storage::repositories::daily_report::fetch_daily_report(&pool, date)
+                    .await
+                    .context("napi áttekintő építése")?;
+            let path = out.unwrap_or_else(|| {
+                football_worker::daily_report::report_dir()
+                    .map(|dir| football_worker::daily_report::report_path(&dir, date))
+                    .unwrap_or_else(|| PathBuf::from(format!("{date}.html")))
+            });
+            write_report_html(&path, &report)?;
+            let main = report.boards.iter().filter(|b| b.section == "main").count();
+            let extra = report
+                .boards
+                .iter()
+                .filter(|b| b.section == "extra")
+                .count();
+            println!(
+                "napi áttekintő {date}: {} meccs (odds {} / modell {} / Forebet {}),                  {} fő + {} extra tábla, fájl: {}",
+                report.coverage.matches,
+                report.coverage.with_odds,
+                report.coverage.with_model,
+                report.coverage.with_forebet,
+                main,
+                extra,
+                path.display()
+            );
+        }
         Command::Asset { action } => match action {
             AssetAction::Import { file } => {
                 let rows: Vec<serde_json::Value> = serde_json::from_slice(&std::fs::read(&file)?)?;

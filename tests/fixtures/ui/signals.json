@@ -1,0 +1,94 @@
+{
+  "date": "2026-12-23",
+  "as_of": "2026-12-23T13:00:00Z",
+  "timezone": "Europe/Budapest",
+  "upcoming_only": true,
+  "limit": 5,
+  "facets": {
+    "markets": [
+      {"key": "cards", "label": "Kártyák", "count": 2},
+      {"key": "corners", "label": "Szögletek", "count": 1},
+      {"key": "btts", "label": "BTTS", "count": 1}
+    ],
+    "outcomes": [
+      {"key": "cards:4.5:over", "label": "Kártyák Over 4.5", "count": 1},
+      {"key": "cards:4.5:under", "label": "Kártyák Under 4.5", "count": 1},
+      {"key": "corners:9.5:over", "label": "Szögletek Over 9.5", "count": 1},
+      {"key": "btts:yes", "label": "BTTS · Igen", "count": 1}
+    ],
+    "competitions": [
+      {"key": "22222222-2222-2222-2222-222222222222", "label": "Comp One", "count": 2},
+      {"key": "44444444-4444-4444-4444-444444444444", "label": "Comp Two", "count": 1}
+    ],
+    "upcoming_matches": 12,
+    "total_matches": 15
+  },
+  "signals": [
+    {
+      "rank": 1,
+      "match_id": "55555555-5555-5555-5555-555555555555",
+      "kickoff_at": "2026-12-23T19:45:00Z",
+      "kickoff_local": "20:45",
+      "home": "Team A",
+      "away": "Team B",
+      "competition_id": "22222222-2222-2222-2222-222222222222",
+      "competition_name": "Comp One",
+      "board_key": "cards:4.5:over",
+      "market": "cards",
+      "line": 4.5,
+      "outcome": "over",
+      "title": "Kártyák Over 4.5",
+      "avg_pct": 75.0,
+      "model_pct": 70.0,
+      "forebet_pct": 80.0,
+      "fair_market_pct": null,
+      "best_odds": null,
+      "best_odds_source": null,
+      "sources": ["model", "forebet"]
+    },
+    {
+      "rank": 2,
+      "match_id": "66666666-6666-6666-6666-666666666666",
+      "kickoff_at": "2026-12-23T18:00:00Z",
+      "kickoff_local": "19:00",
+      "home": "Team C",
+      "away": "Team D",
+      "competition_id": "44444444-4444-4444-4444-444444444444",
+      "competition_name": "Comp Two",
+      "board_key": "corners:9.5:over",
+      "market": "corners",
+      "line": 9.5,
+      "outcome": "over",
+      "title": "Szögletek Over 9.5",
+      "avg_pct": 68.0,
+      "model_pct": 66.0,
+      "forebet_pct": 70.0,
+      "fair_market_pct": null,
+      "best_odds": null,
+      "best_odds_source": null,
+      "sources": ["model", "forebet"]
+    },
+    {
+      "rank": 3,
+      "match_id": "77777777-7777-7777-7777-777777777777",
+      "kickoff_at": "2026-12-23T17:30:00Z",
+      "kickoff_local": "18:30",
+      "home": "Team E",
+      "away": "Team F",
+      "competition_id": "22222222-2222-2222-2222-222222222222",
+      "competition_name": "Comp One",
+      "board_key": "btts:yes",
+      "market": "btts",
+      "line": null,
+      "outcome": "yes",
+      "title": "BTTS · Igen",
+      "avg_pct": 62.0,
+      "model_pct": 62.0,
+      "forebet_pct": null,
+      "fair_market_pct": 58.0,
+      "best_odds": 1.91,
+      "best_odds_source": "tipplap",
+      "sources": ["model", "odds"]
+    }
+  ]
+}

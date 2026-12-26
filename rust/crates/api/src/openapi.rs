@@ -91,6 +91,11 @@ use crate::error::ApiError;
         crate::routes::issue_action::resolve_issue,
         crate::routes::weather::weather,
         crate::routes::on_this_day::on_this_day,
+        crate::routes::trends::trends,
+        crate::routes::goal_windows::goal_windows,
+        crate::routes::daily_report::daily_report,
+        crate::routes::signals::signals,
+        crate::routes::market_validation::market_validation,
         crate::routes::ai::ask,
         crate::routes::model::overview,
         crate::routes::model::markets,
@@ -137,6 +142,24 @@ use crate::error::ApiError;
         WeatherResponse,
         crate::routes::on_this_day::OnThisDayResponse,
         football_storage::repositories::history_on_this_day::OnThisDayMatch,
+        football_storage::repositories::trends::TrendsResponse,
+        football_storage::repositories::trends::TrendBoard,
+        football_storage::repositories::trends::TrendRow,
+        football_storage::repositories::goal_windows::GoalWindowsResponse,
+        football_storage::repositories::goal_windows::GoalWindowRow,
+        football_storage::repositories::daily_report::DailyReport,
+        football_storage::repositories::daily_report::DailyReportCoverage,
+        football_storage::repositories::daily_report::DailyReportMatch,
+        football_storage::repositories::daily_report::DailyReportBoard,
+        football_storage::repositories::daily_report::DailyReportBoardRow,
+        crate::routes::signals::SignalsResponse,
+        crate::routes::signals::SignalRow,
+        crate::routes::signals::SignalsFacets,
+        crate::routes::signals::FacetItem,
+        football_storage::repositories::market_validation::MarketValidationReport,
+        football_storage::repositories::market_validation::MarketValidationIssue,
+        football_storage::repositories::market_validation::MarketCoverageRow,
+        football_storage::repositories::market_validation::HitCheckRow,
         SearchResponse,
         PlayerResponse,
         football_storage::repositories::search::SearchHit,
@@ -262,7 +285,7 @@ mod tests {
         let version = doc["openapi"].as_str().unwrap();
         assert!(version.starts_with("3.1"), "openapi verzió: {version}");
         let paths = doc["paths"].as_object().unwrap();
-        assert_eq!(paths.len(), 51, "dokumentált útvonalak: {paths:?}");
+        assert_eq!(paths.len(), 56, "dokumentált útvonalak: {paths:?}");
         assert!(paths.contains_key("/v1/match/{id}/analysis"));
         assert!(paths.contains_key("/v1/day/{date}/summary"));
         for (path, item) in paths {

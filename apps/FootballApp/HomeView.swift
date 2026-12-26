@@ -30,6 +30,8 @@ enum AppTab: Equatable {
     case teams
     case kittiBot
     case model
+    case trends
+    case signals
 }
 
 /// Teljes ablakos útvonal a főoldalról (meccs → csapat/verseny → ...).
@@ -138,6 +140,10 @@ struct HomeView: View {
                         KittiBotView()
                     case .model:
                         ModelView()
+                    case .trends:
+                        TrendsView()
+                    case .signals:
+                        SignalsView()
                     }
                 }
             }
@@ -781,6 +787,8 @@ private struct TopNavigationBar: View {
             pill("Üzemeltetés", tab: .ops, identifier: "ops", active: selected == .ops) { onSelect(.ops) }
             pill("Kitti Bot", tab: .kittiBot, identifier: "kittiBot", active: selected == .kittiBot) { onSelect(.kittiBot) }
             pill("Modell", tab: .model, identifier: "model", active: selected == .model) { onSelect(.model) }
+            pill("Trendek", tab: .trends, identifier: "trends", active: selected == .trends) { onSelect(.trends) }
+            pill("Jelzések", tab: .signals, identifier: "signals", active: selected == .signals) { onSelect(.signals) }
         }
     }
 
