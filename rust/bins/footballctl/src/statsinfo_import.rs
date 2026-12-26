@@ -280,6 +280,26 @@ fn plausible_name(a: &str, b: &str) -> bool {
     ta.iter().all(|t| tb.contains(t)) || tb.iter().all(|t| ta.contains(t))
 }
 
+/// A névvariánsok másik gyakori esete: az egyik oldal egy megkülönböztető
+/// tokent tartalmaz, ami a másikban is ott van („Tersana Cairo” vs „Al
+/// Tersana”, „Nouakchott Kings” vs „Nouakchott King's”). Az anchor oldal
+/// PONTOS egyezése már bizonyíték; itt csak a másik oldalra kell legalább
+/// egy közös, megkülönböztető (>=4 betű, nem generikus) token. A generikus
+/// FC/SC/CF/AC/CLUB/… tokenek kizárva, hogy ne linkeljen össze bármit.
+fn shares_distinct_token(a: &str, b: &str) -> bool {
+    const GENERIC: &[&str] = &[
+        "club", "city", "united", "utd", "afc", "the", "team", "sport", "sports",
+    ];
+    let toks = |s: &str| -> Vec<String> {
+        s.split(|c: char| !c.is_alphanumeric())
+            .map(fold_name)
+            .filter(|t| t.len() >= 4 && !GENERIC.contains(&t.as_str()))
+            .collect()
+    };
+    let (ta, tb) = (toks(a), toks(b));
+    !ta.is_empty() && ta.iter().any(|t| tb.contains(t))
+}
+
 /// Opponent-anchor linkelés: a statsinfo feed névfeloldása fail-closed és
 /// kihagyja a névvariánsokat („Sporting" vs „Sporting CP"). Ha a KICKOFF
 /// másodpercre egyezik ÉS az egyik csapatnév fold-egyezős, a pár egyértelmű:
@@ -322,11 +342,15 @@ async fn find_match_by_anchor(
         let f_h = fold_name(&h);
         let f_a = fold_name(&a);
         // A forrás hazai oldala = a kanonikus hazai oldal (nem fordított).
-        let same_order = (f_h == fh && plausible_name(away_name, &a))
-            || (f_a == fa && plausible_name(home_name, &h));
+        let same_order = (f_h == fh
+            && (plausible_name(away_name, &a) || shares_distinct_token(away_name, &a)))
+            || (f_a == fa
+                && (plausible_name(home_name, &h) || shares_distinct_token(home_name, &h)));
         // Ellenkező orientáció: a forrás hazai oldala a kanonikus vendég.
-        let flipped = (f_h == fa && plausible_name(home_name, &h))
-            || (f_a == fh && plausible_name(away_name, &a));
+        let flipped = (f_h == fa
+            && (plausible_name(home_name, &h) || shares_distinct_token(home_name, &h)))
+            || (f_a == fh
+                && (plausible_name(away_name, &a) || shares_distinct_token(away_name, &a)));
         if same_order {
             consistent.push(mid);
         } else if flipped {
@@ -781,7 +805,17 @@ pub async fn run(
             let (match_id, reversed, anchor_only) = if let Some((home, away)) = resolved {
                 match find_match(pool, kickoff, home, away).await? {
                     Some((mid, rev)) => (mid, rev, false),
-                    None => (Uuid::nil(), false, false),
+                    // A csapatok feloldódtak, DE a kickoff nem egyezik pontosan
+                    // (a forrás késve/elcsúszva közli a kezdést). Ilyenkor sem
+                    // dobjuk el: az opponent-anchor (azonos kickoff + egyik név
+                    // fold-egyezős) még megtalálhatja ugyanazt a meccset.
+                    // 2026-12-26: enélkül 54 név-egyező meccsből csak 31 linkelt.
+                    None => match find_match_by_anchor(pool, kickoff, home_name, away_name, gender)
+                        .await?
+                    {
+                        Some((mid, rev)) => (mid, rev, true),
+                        None => (Uuid::nil(), false, false),
+                    },
                 }
             } else {
                 match find_match_by_anchor(pool, kickoff, home_name, away_name, gender).await? {
