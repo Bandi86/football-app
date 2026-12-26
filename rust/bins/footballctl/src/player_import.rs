@@ -192,7 +192,10 @@ async fn import_lineup(ctx: LineupImport<'_>, players: &[LineupPlayer]) -> Resul
         .bind(player_entity_id)
         .bind(role)
         .bind(player.position_id.map(|p| p.to_string()))
-        .bind(player.shirt_number)
+        // A séma: CHECK (shirt_number > 0). A forrás néha 0-t ad placeholderként
+        // (SofaScore/uf-mcp lineups) — ez nem mezszám, hanem hiányzó adat, ezért
+        // NULL-ként tároljuk (nem 0-ként, ami megsértené a constraintet).
+        .bind(player.shirt_number.filter(|n| *n > 0))
         .bind(player.rating)
         .execute(pool)
         .await?;

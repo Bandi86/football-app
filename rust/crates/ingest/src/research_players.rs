@@ -438,6 +438,15 @@ fn parse_espn(value: &Value) -> Result<ResearchPlayerDetail> {
 
 pub fn parse(bytes: &[u8]) -> Result<ResearchPlayerDetail> {
     let value: Value = serde_json::from_slice(bytes).context("research player detail JSON")?;
+    if value.get("object").and_then(Value::as_str) == Some("uf_mcp_detail") {
+        let inner = value.get("data").cloned().unwrap_or(Value::Null);
+        let uid = value
+            .get("match")
+            .and_then(|m| m.get("uid"))
+            .and_then(Value::as_str)
+            .map(str::to_string);
+        return parse_ufmcp(inner, uid);
+    }
     if value.get("header").is_some()
         && value.get("rosters").is_some()
         && value.get("lineups").is_none()
@@ -448,6 +457,23 @@ pub fn parse(bytes: &[u8]) -> Result<ResearchPlayerDetail> {
         serde_json::from_value(value).context("research player detail JSON")?;
     if detail.source_prefix.is_none() {
         detail.source_prefix = Some("fm".into());
+    }
+    Ok(detail)
+}
+
+/// Az uf-mcp (SofaScore) detail boríték: `{object:"uf_mcp_detail", match:{uid}, data:{...}}`.
+/// A `data` a FotMob-hoz hasonló alakú (lineups/player_statistics/shotmap), ezért
+/// ugyanaz a ResearchPlayerDetail-deszerializálás megy rá. A uid a `match.uid`
+/// (pl. `livescore:1926963` / `espn:401878500`), ami a kanonikus meccsref kulcsa.
+fn parse_ufmcp(data: Value, uid: Option<String>) -> Result<ResearchPlayerDetail> {
+    let mut detail: ResearchPlayerDetail =
+        serde_json::from_value(data).context("uf_mcp_detail data JSON")?;
+    detail.id = uid;
+    // A sofascore és a FotMob játékos-id-k nem azonosak; a source_prefix a
+    // játékos-oldali forrás kulcsa (nem lehet `fm`, mert az a FotMob id-ket
+    // ütköztetné). A sofascore id-k stabilak.
+    if detail.source_prefix.is_none() {
+        detail.source_prefix = Some("ss".into());
     }
     Ok(detail)
 }
@@ -542,5 +568,41 @@ mod tests {
         let stats = parsed.team_stats.as_ref().unwrap();
         assert_eq!(stats.home.shots, Some(12.0));
         assert_eq!(stats.away.shots, Some(7.0));
+    }
+
+    #[test]
+    fn parses_ufmcp_detail_envelope() {
+        let json = serde_json::json!({
+            "object": "uf_mcp_detail",
+            "version": 1,
+            "source": "sofascore",
+            "event_id": 17741193,
+            "match": {"match_id": "ls1926963", "uid": "livescore:1926963", "date": "2026-12-23"},
+            "data": {
+                "source": "sofascore",
+                "event_id": 17741193,
+                "lineups": {
+                    "home": {"name": "Shimizu", "formation": "4-4-2",
+                             "starters": [{"id": 882204, "name": "Togo Umeda", "shirt_number": 0}],
+                             "substitutes": []},
+                    "away": {"name": "Kashima", "formation": "4-2-3-1",
+                             "starters": [{"id": 2449917, "name": "Haruki Hayashi", "shirt_number": 11}],
+                             "substitutes": []}
+                },
+                "player_statistics": [{"player_id": 882204, "name": "Togo Umeda",
+                                       "stats": {"totalPass": 19}}],
+                "shotmap": [{"id": 10271735, "minute": 90, "team": "away",
+                             "player_id": 2449917, "player": "Haruki Hayashi", "xg": 0.047}]
+            }
+        });
+        let parsed = parse(&serde_json::to_vec(&json).unwrap()).unwrap();
+        assert_eq!(parsed.id.as_deref(), Some("livescore:1926963"));
+        assert_eq!(parsed.source_prefix.as_deref(), Some("ss"));
+        let home = parsed.lineups.as_ref().unwrap().home.as_ref().unwrap();
+        assert_eq!(home.starters.len(), 1);
+        assert_eq!(home.starters[0].id, 882204);
+        assert_eq!(home.starters[0].shirt_number, Some(0));
+        assert_eq!(parsed.player_statistics.as_ref().unwrap().len(), 1);
+        assert_eq!(parsed.shotmap.as_ref().unwrap()[0].player_id, Some(2449917));
     }
 }
