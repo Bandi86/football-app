@@ -1,21 +1,14 @@
 import SwiftUI
 import FootballAppCore
 
-/// FM27-inspirált főoldali dashboard (100% széles): KPI-k, gyorsszűrők,
-/// widgetek (nap fókusza, értékjelöltek, adatlefedettség, piacmélység,
-/// Elo-különbségek, ligák a napon). Minden widget a valós napi adatból dolgozik.
+/// Tömör meccsnapi áttekintő: kevés, azonnal használható jel a lista előtt.
 struct ReformHomeDashboard: View {
     let overview: DayOverview
     let matches: [DayMatch]
     let summaries: [UUID: DayMatchPredictionSummaryDTO]
-    let onSelectCompetition: (UUID, String) -> Void
     let onSelectMatch: (UUID) -> Void
     @Binding var valueOnly: Bool
     @Binding var compactMode: Bool
-    /// Alacsony ablakban (pl. a 680 pt-os alapméretben) a 2×3-as rács
-    /// 400 pt-ja majdnem teljesen elnyelné a meccslistát (32 pt maradt).
-    /// Ilyenkor egy vízszintesen görgethető sorba rendezzük a widgeteket,
-    /// hogy a lista legalább ~200 pt magas maradjon.
     var compactHeight: Bool = false
 
     private var valueSignals: [DayValueMatchSignal] {
@@ -23,23 +16,19 @@ struct ReformHomeDashboard: View {
     }
 
     var body: some View {
-        VStack(alignment: .leading, spacing: 10) {
+        VStack(alignment: .leading, spacing: 8) {
             topBar
-            widgetGrid
+            insightRow
         }
-        .padding(.horizontal, 28)
-        .padding(.vertical, 10)
+        .padding(.horizontal, 24)
+        .padding(.vertical, 8)
     }
 
     private var topBar: some View {
         HStack(spacing: 8) {
-            kpi("Meccs", value: overview.total, tint: AppTheme.primaryText, id: "total")
             kpi("Élő", value: overview.live, tint: AppTheme.liveGreen, id: "live")
             kpi("Következik", value: overview.upcoming, tint: AppTheme.accent, id: "upcoming")
             kpi("Lezárt", value: overview.finished, tint: AppTheme.secondaryText, id: "finished")
-            kpi("Oddsos", value: overview.withOdds, tint: AppTheme.info, id: "odds")
-            kpi("Modell", value: overview.withModel, tint: AppTheme.accent, id: "model")
-            kpi("Érték", value: overview.valueCandidates, tint: AppTheme.valueGold, id: "value")
             Spacer(minLength: 4)
             Button { valueOnly.toggle() } label: {
                 Text("Értékjelölt")
@@ -64,37 +53,11 @@ struct ReformHomeDashboard: View {
         }
     }
 
-    @ViewBuilder
-    private var widgetGrid: some View {
-        if compactHeight {
-            ScrollView(.horizontal, showsIndicators: true) {
-                HStack(alignment: .top, spacing: 10) {
-                    liveAndNextWidget.frame(width: 300)
-                    valueWidget.frame(width: 300)
-                    coverageWidget.frame(width: 300)
-                    marketDepthWidget.frame(width: 300)
-                    eloWidget.frame(width: 300)
-                    competitionsWidget.frame(width: 300)
-                }
-            }
-            .accessibilityIdentifier("dashboard.widgets.scroll")
-        } else {
-            LazyVGrid(
-                columns: [
-                    GridItem(.flexible(), spacing: 10),
-                    GridItem(.flexible(), spacing: 10),
-                    GridItem(.flexible(), spacing: 10),
-                ],
-                alignment: .leading,
-                spacing: 10
-            ) {
-                liveAndNextWidget
-                valueWidget
-                coverageWidget
-                marketDepthWidget
-                eloWidget
-                competitionsWidget
-            }
+    private var insightRow: some View {
+        HStack(alignment: .top, spacing: 10) {
+            liveAndNextWidget
+            valueWidget
+            coverageWidget
         }
     }
 
@@ -162,111 +125,18 @@ struct ReformHomeDashboard: View {
         }
     }
 
-    private var marketDepthWidget: some View {
-        let top = matches.compactMap { match -> (DayMatch, Int)? in
-            guard let count = match.marketCount, count > 0 else { return nil }
-            return (match, count)
-        }.sorted { ($0.1, $0.0.id.uuidString) > ($1.1, $1.0.id.uuidString) }.prefix(3)
-        return widgetCard(title: "Piacmélység", symbol: "chart.bar.doc.horizontal") {
-            if top.isEmpty {
-                emptyText("Ehhez a naphoz nincs részletes piacadat.")
-            } else {
-                ForEach(Array(top), id: \.0.id) { match, count in
-                    Button { onSelectMatch(match.id) } label: {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("\(match.home) – \(match.away)")
-                                    .font(.appText(11, weight: .medium)).foregroundStyle(AppTheme.primaryText).lineLimit(1)
-                                Text(match.competitionName ?? "—")
-                                    .font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText).lineLimit(1)
-                            }
-                            Spacer(minLength: 0)
-                            Text("\(count) piac")
-                                .font(.system(size: 10, weight: .bold).monospacedDigit())
-                                .foregroundStyle(AppTheme.info)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("dashboard.marketDepth.\(match.id.uuidString)")
-                }
-            }
-        }
-    }
-
-    private var eloWidget: some View {
-        let top = matches.compactMap { match -> (DayMatch, Double)? in
-            guard let h = match.homeElo, let a = match.awayElo else { return nil }
-            return (match, abs(h - a))
-        }.sorted { ($0.1, $0.0.id.uuidString) > ($1.1, $1.0.id.uuidString) }.prefix(3)
-        return widgetCard(title: "Legnagyobb Elo-különbség", symbol: "chart.line.uptrend.xyaxis") {
-            if top.isEmpty {
-                emptyText("Ehhez a naphoz nincs Elo-adat.")
-            } else {
-                ForEach(Array(top), id: \.0.id) { match, gap in
-                    Button { onSelectMatch(match.id) } label: {
-                        HStack(spacing: 8) {
-                            VStack(alignment: .leading, spacing: 1) {
-                                Text("\(match.home) – \(match.away)")
-                                    .font(.appText(11, weight: .medium)).foregroundStyle(AppTheme.primaryText).lineLimit(1)
-                                if let h = match.homeElo, let a = match.awayElo {
-                                    Text("\(Int(h.rounded())) vs \(Int(a.rounded()))")
-                                        .font(.appLabel(8)).foregroundStyle(AppTheme.secondaryText).lineLimit(1)
-                                }
-                            }
-                            Spacer(minLength: 0)
-                            Text("\(Int(gap.rounded()))")
-                                .font(.system(size: 11, weight: .bold).monospacedDigit())
-                                .foregroundStyle(AppTheme.accent)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("dashboard.elo.\(match.id.uuidString)")
-                }
-            }
-        }
-    }
-
-    private var competitionsWidget: some View {
-        var counts: [UUID: (String, Int)] = [:]
-        for match in matches {
-            guard let id = match.competitionId else { continue }
-            let name = match.competitionName ?? "Verseny"
-            counts[id, default: (name, 0)].1 += 1
-        }
-        let top = counts.sorted { $0.value.1 > $1.value.1 || ($0.value.1 == $1.value.1 && $0.value.0 < $1.value.0) }.prefix(4)
-        return widgetCard(title: "Ligák a napon", symbol: "trophy") {
-            if top.isEmpty {
-                emptyText("Nincs verseny ehhez a naphoz.")
-            } else {
-                ForEach(Array(top), id: \.key) { id, info in
-                    Button { onSelectCompetition(id, info.0) } label: {
-                        HStack(spacing: 8) {
-                            Text(info.0)
-                                .font(.appText(11, weight: .medium)).foregroundStyle(AppTheme.primaryText).lineLimit(1)
-                            Spacer(minLength: 0)
-                            Text("\(info.1) meccs")
-                                .font(.system(size: 10, weight: .medium).monospacedDigit())
-                                .foregroundStyle(AppTheme.secondaryText)
-                        }
-                    }
-                    .buttonStyle(.plain)
-                    .accessibilityIdentifier("dashboard.competition.\(id.uuidString)")
-                }
-            }
-        }
-    }
-
     private func widgetCard<Content: View>(title: String, symbol: String,
                                           @ViewBuilder content: () -> Content) -> some View {
-        VStack(alignment: .leading, spacing: 7) {
+        VStack(alignment: .leading, spacing: 6) {
             HStack(spacing: 6) {
                 Image(systemName: symbol).font(.system(size: 10, weight: .semibold)).foregroundStyle(AppTheme.accent)
                 Text(title).sectionLabel()
             }
             content()
         }
-        .padding(11)
-        .frame(maxWidth: .infinity, minHeight: 172, maxHeight: 172, alignment: .topLeading)
+        .padding(12)
+        .frame(maxWidth: .infinity, minHeight: compactHeight ? 112 : 124,
+               maxHeight: compactHeight ? 112 : 124, alignment: .topLeading)
         .appCard()
     }
 

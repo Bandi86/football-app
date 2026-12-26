@@ -372,7 +372,6 @@ struct HomeView: View {
                     overview: overview,
                     matches: loadedMatches,
                     summaries: loadedMatchSummaries,
-                    onSelectCompetition: { id, name in routeStack.append(.competition(id, name)) },
                     onSelectMatch: { id in routeStack = [.match(id)] },
                     valueOnly: $valueOnly,
                     compactMode: $compactList,
@@ -447,19 +446,23 @@ struct HomeView: View {
                 .keyboardShortcut("[", modifiers: .command)
                 .help("Vissza (⌘[)")
                 .accessibilityIdentifier("home.route.back")
-                HStack(spacing: 6) {
-                    Image(systemName: route.symbol)
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(AppTheme.accent)
-                    Text(route.title)
-                        .font(.appLabel(10))
-                        .tracking(1.2)
-                        .foregroundStyle(AppTheme.secondaryText)
-                        .lineLimit(1)
+                if case .match = route {
+                    Spacer(minLength: 0)
+                } else {
+                    HStack(spacing: 6) {
+                        Image(systemName: route.symbol)
+                            .font(.system(size: 11, weight: .semibold))
+                            .foregroundStyle(AppTheme.accent)
+                        Text(route.title)
+                            .font(.appLabel(10))
+                            .tracking(1.2)
+                            .foregroundStyle(AppTheme.secondaryText)
+                            .lineLimit(1)
+                    }
+                    .accessibilityElement(children: .combine)
+                    .accessibilityLabel("Útvonal: \(routeStack.map(\.title).joined(separator: " / "))")
+                    .accessibilityIdentifier("home.route.title")
                 }
-                .accessibilityElement(children: .combine)
-                .accessibilityLabel("Útvonal: \(routeStack.map(\.title).joined(separator: " / "))")
-                .accessibilityIdentifier("home.route.title")
                 Spacer()
             }
             .padding(.horizontal, 24)
@@ -472,6 +475,7 @@ struct HomeView: View {
             case .match(let id):
                 MatchDetailPane(
                     matchId: id,
+                    dayMatch: loadedMatches.first { $0.id == id },
                     onClose: nil,
                     headerTitle: "Meccs részletei",
                     contentMaxWidth: nil,

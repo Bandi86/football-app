@@ -93,3 +93,42 @@ S4 modell, S5 Best of változatok, S6 felület. A felhasználó mindet engedély
 1. A teljes megfigyelés-helyreállítás (insight/stats/events/standing) a
    CSV-ből vagy a 11:36-os dumpból?
 2. S4 (modell) vagy S6 (felület) legyen a következő szelet?
+
+## S6 — főoldal és meccsrészletező vizuális frissítése
+
+**Munkakönyvtár:** külön `/private/tmp/football-app-v2-ui-refresh` worktree,
+`feat/ui-home-match-detail` branch, kiinduló commit `9746c2f`. Az eredeti
+`feat/kitti-labor-backtest` munkakönyvtár adatjavító módosításaihoz nem nyúltam.
+
+- [x] A főoldali hét KPI-chipből három maradt; a hatos, fix magas widgetrács
+      három alacsony panel lett (nap fókusza, értékjelöltek, adatlefedettség).
+      A nyitóképernyőről kikerült a ritkán kitöltött Elo- és piacmélység-kártya.
+- [x] A meccsrészletező lapjai egyenként jelennek meg, a scoreboard és a
+      tartalom olvasási szélessége korlátozott, a dupla cím megszűnt.
+- [x] Élő meccsnél a napi nézetből átadott állás tartalék a később frissülő
+      részletező válasza mellé. A 2026-12-26-i Sheffield United–Middlesbrough
+      nézetben a lista és a hero is 1–0-t mutatott.
+- [x] A magyar feliratok és AX-címkék visszaolvasva; a főoldal, részletező és
+      „Elemzés” szekció valódi macOS appban megnyitva.
+
+**Futott ellenőrzések:**
+
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer swift test`
+  (`apps/FootballAppCore`) → **226 teszt, 0 hiba**.
+- `DEVELOPER_DIR=/Applications/Xcode.app/Contents/Developer xcodebuild test
+  -project apps/FootballApp.xcodeproj -scheme FootballApp -destination
+  'platform=macOS' -only-testing:FootballAppTests CODE_SIGNING_ALLOWED=NO`
+  → **162 teszt, 0 hiba**, `** TEST SUCCEEDED **`.
+- `git diff --check` → exit 0.
+- Teljes scheme-próba: a 162 app unit teszt zöld volt, de az UI-runner nem zárt
+  le; megszakítottam és a célzott app unit tesztet sikeresen külön lefuttattam.
+
+**Nem ellenőrzött:** VoiceOver felolvasás, teljes Tab-fókuszkör, világos mód és
+a keskeny ablak vizuális ellenőrzése. Ezek nem voltak bepipálva. A tesztelt
+képernyő 1920×1080-as macOS ablakban futott.
+
+**Visszaállás:** a szelet UI- és dokumentációs fájljai külön branch-en vannak;
+`git revert` a szelet commitján visszaállítja őket.
+
+**Következő döntési pont:** a fennmaradó VoiceOver/Tab/téma ellenőrzés és a
+keskeny ablak mérése után a UI-szelet teljesen zárható.

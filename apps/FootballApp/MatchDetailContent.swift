@@ -6,6 +6,9 @@ struct MatchDetailContent: View {
     let micro: MatchMicro?
     let markets: MarketsResponseDTO?
     let prediction: ShadowPrediction?
+    /// Napi nézetből megnyitva ez tartalmazhat frissebb élő eredményt, mint
+    /// a lassabban frissülő részletező végpont.
+    var dayMatch: DayMatch? = nil
     var analysis: MatchAnalysisResponseDTO? = nil
     var homeMetrics: TeamMetricsResponseDTO? = nil
     var awayMetrics: TeamMetricsResponseDTO? = nil
@@ -65,7 +68,13 @@ struct MatchDetailContent: View {
         )
     }
 
-    private var scoreText: String { scoreDisplay?.text ?? "–" }
+    private var scoreText: String {
+        if let final = scoreDisplay { return final.text }
+        if isLive, let home = dayMatch?.homeScore, let away = dayMatch?.awayScore {
+            return "\(home) – \(away)"
+        }
+        return "–"
+    }
 
     private var scoreNote: String? { scoreDisplay?.note }
 
@@ -88,37 +97,32 @@ struct MatchDetailContent: View {
 
     var body: some View {
         VStack(spacing: 0) {
-            ScrollViewReader { proxy in
-                sectionNavigation(proxy: proxy)
-                Rectangle().fill(AppTheme.hairline).frame(height: 1)
-                ScrollView {
-                    VStack(alignment: .leading, spacing: AppTheme.Spacing.xl) {
-                        ForEach(orderedSections, id: \.self) { section in
-                            sectionView(section)
-                        }
-                    }
-                    .padding(.horizontal, AppTheme.Spacing.xl)
-                    .padding(.top, AppTheme.Spacing.l)
-                    .padding(.bottom, AppTheme.Spacing.xl)
-                    .frame(maxWidth: contentMaxWidth, alignment: .leading)
-                    .frame(maxWidth: .infinity)
+            sectionNavigation
+            Rectangle().fill(AppTheme.hairline).frame(height: 1)
+            ScrollView {
+                VStack(alignment: .leading, spacing: AppTheme.Spacing.l) {
+                    sectionView(selectedSection)
+                        .id(selectedSection)
+                        .transition(reduceMotion ? .identity : .opacity)
                 }
-                .accessibilityIdentifier("\(accessibilityPrefix).scroll")
-                .coordinateSpace(name: Self.scrollSpace)
-                .onPreferenceChange(SectionTopKey.self) { tops in
-                    syncSelectedSection(with: tops)
-                }
+                .padding(.horizontal, AppTheme.Spacing.xl)
+                .padding(.top, AppTheme.Spacing.m)
+                .padding(.bottom, AppTheme.Spacing.xl)
+                .frame(maxWidth: contentMaxWidth ?? 1360, alignment: .leading)
+                .frame(maxWidth: .infinity)
             }
+            .accessibilityIdentifier("\(accessibilityPrefix).scroll")
+            .animation(reduceMotion ? nil : .easeOut(duration: 0.18), value: selectedSection)
         }
     }
 
-    private func sectionNavigation(proxy: ScrollViewProxy) -> some View {
+    private var sectionNavigation: some View {
         DetailTabStrip(
             items: orderedSections.map { section in
                 DetailTabItem(id: section.rawValue,
                               title: section.title,
                               symbol: section.symbol,
-                              isEnabled: isAvailable(section))
+                              isEnabled: true)
             },
             selectedID: selectedSection.rawValue,
             containerIdentifier: "\(accessibilityPrefix).sections",
@@ -132,9 +136,6 @@ struct MatchDetailContent: View {
             onSelect: { item in
                 guard let section = Section(rawValue: item.id) else { return }
                 selectedSection = section
-                withAnimation(reduceMotion ? nil : .easeOut(duration: 0.22)) {
-                    proxy.scrollTo(section.anchorID(prefix: accessibilityPrefix), anchor: .top)
-                }
             }
         )
     }
@@ -201,27 +202,6 @@ struct MatchDetailContent: View {
         }
     }
 
-    /// A görgetett tartalom koordináta-tere: ehhez képest mérjük a szekciók
-    /// felső élét, hogy a fül-sáv kövesse, hol jár a felhasználó.
-    private static let scrollSpace = "match.detail.scroll"
-
-    /// A szekciók felső éle a görgető koordináta-terében.
-    private struct SectionTopKey: PreferenceKey {
-        static var defaultValue: [MatchDetailSection: CGFloat] { [:] }
-        static func reduce(value: inout [MatchDetailSection: CGFloat],
-                           nextValue: () -> [MatchDetailSection: CGFloat]) {
-            value.merge(nextValue(), uniquingKeysWith: { $1 })
-        }
-    }
-
-    /// A legutóbbi látható szekció a felső él alapján; a fül-sáv ezt jelöli.
-    private func syncSelectedSection(with tops: [Section: CGFloat]) {
-        let active = Section.active(in: orderedSections, tops: tops)
-        if active != selectedSection {
-            selectedSection = active
-        }
-    }
-
     private func detailSection<Content: View>(
         _ section: Section,
         @ViewBuilder content: () -> Content
@@ -233,14 +213,6 @@ struct MatchDetailContent: View {
             content()
         }
         .id(section.anchorID(prefix: accessibilityPrefix))
-        .background(
-            GeometryReader { geometry in
-                Color.clear.preference(
-                    key: SectionTopKey.self,
-                    value: [section: geometry.frame(in: .named(Self.scrollSpace)).minY]
-                )
-            }
-        )
     }
 
     /// A szekció mindenképpen megjelenik; ha az adata nincs, az üres állapot
@@ -327,6 +299,10 @@ struct MatchDetailContent: View {
             onSelectTeam: onSelectTeam,
             onSelectCompetition: onSelectCompetition
         )
+        .padding(12)
+        .frame(maxWidth: 1120)
+        .appCard(elevated: true, accent: isLive)
+        .frame(maxWidth: .infinity)
 
         ReformMatchKpiStrip(detail: detail, analysis: analysis, prediction: prediction)
 

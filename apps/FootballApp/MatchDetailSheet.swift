@@ -28,6 +28,8 @@ struct MatchDetailPane: View {
     let matchId: UUID
     /// Láncolt meccslapnál a fejléc „Vissza" gombot mutat.
     var isPresentedInChain = false
+    /// Napi nézetből érkező azonos meccs a friss élő eredményhez.
+    var dayMatch: DayMatch? = nil
     /// Bezáró gomb: a sheet a `dismiss`-t, a beágyazott panel a kijelölés
     /// törlését küldi ide. `nil` esetén nincs bezáró gomb.
     var onClose: (() -> Void)? = nil
@@ -125,6 +127,7 @@ struct MatchDetailPane: View {
                 micro: model.micro,
                 markets: model.markets,
                 prediction: model.prediction,
+                dayMatch: dayMatch,
                 analysis: model.analysis,
                 homeMetrics: model.homeMetrics,
                 awayMetrics: model.awayMetrics,
