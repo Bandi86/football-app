@@ -25,6 +25,43 @@ pub const MAX_ODDS: f64 = 2.0;
 /// Lapos tét: 1 egység minden szelvényre.
 pub const STAKE: f64 = 1.0;
 
+/// Egy mérhető stratégia-változat (láb-szám + odds-sáv).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct StrategyConfig {
+    /// Rövid azonosító a riporthoz.
+    pub name: &'static str,
+    pub legs_per_ticket: usize,
+    pub min_odds: f64,
+    pub max_odds: f64,
+}
+
+/// Az alapértelmezett (tárolt, napi) stratégia: 5 láb, 1,50–2,00.
+pub const DEFAULT_STRATEGY: StrategyConfig = StrategyConfig {
+    name: STRATEGY,
+    legs_per_ticket: LEGS_PER_TICKET,
+    min_odds: MIN_ODDS,
+    max_odds: MAX_ODDS,
+};
+
+/// Összehasonlítható változatok (2026-12-26): a 5 láb mellett egy rövidebb,
+/// alacsonyabb oddsú és egy napi egy tippes változat. Nem tárolódnak, csak a
+/// riport hasonlítja össze őket ugyanazon a mintán.
+pub const VARIANTS: [StrategyConfig; 3] = [
+    DEFAULT_STRATEGY,
+    StrategyConfig {
+        name: "best-of-3",
+        legs_per_ticket: 3,
+        min_odds: 1.20,
+        max_odds: 1.60,
+    },
+    StrategyConfig {
+        name: "best-of-1",
+        legs_per_ticket: 1,
+        min_odds: 1.50,
+        max_odds: 2.00,
+    },
+];
+
 /// Egy jelölt láb a napi stratégia számára.
 #[derive(Debug, Clone, PartialEq)]
 pub struct BestOfCandidate {
@@ -57,7 +94,11 @@ impl BestOfCandidate {
     }
 
     pub fn in_odds_band(&self) -> bool {
-        self.odds.is_finite() && (MIN_ODDS..=MAX_ODDS).contains(&self.odds)
+        self.in_odds_band_of(&DEFAULT_STRATEGY)
+    }
+
+    pub fn in_odds_band_of(&self, config: &StrategyConfig) -> bool {
+        self.odds.is_finite() && (config.min_odds..=config.max_odds).contains(&self.odds)
     }
 }
 
@@ -176,6 +217,11 @@ pub struct BestOfSummary {
 /// A napok a `match_date` szerint rendezve jönnek vissza. Egy nap akkor is
 /// szerepel, ha nincs szelvény (`no_ticket`), feltéve hogy volt jelölt.
 pub fn build_days(candidates: &[BestOfCandidate]) -> Vec<BestOfDay> {
+    build_days_with(candidates, &DEFAULT_STRATEGY)
+}
+
+/// Ugyanaz, adott stratégia-változattal (láb-szám, odds-sáv).
+pub fn build_days_with(candidates: &[BestOfCandidate], config: &StrategyConfig) -> Vec<BestOfDay> {
     let mut by_day: BTreeMap<NaiveDate, Vec<&BestOfCandidate>> = BTreeMap::new();
     for candidate in candidates {
         by_day
@@ -186,15 +232,19 @@ pub fn build_days(candidates: &[BestOfCandidate]) -> Vec<BestOfDay> {
 
     by_day
         .into_iter()
-        .map(|(match_date, day_candidates)| build_day(match_date, &day_candidates))
+        .map(|(match_date, day_candidates)| build_day(match_date, &day_candidates, config))
         .collect()
 }
 
-fn build_day(match_date: NaiveDate, candidates: &[&BestOfCandidate]) -> BestOfDay {
+fn build_day(
+    match_date: NaiveDate,
+    candidates: &[&BestOfCandidate],
+    config: &StrategyConfig,
+) -> BestOfDay {
     let mut eligible: Vec<&BestOfCandidate> = candidates
         .iter()
         .copied()
-        .filter(|c| c.in_odds_band() && c.model_probability.is_finite())
+        .filter(|c| c.in_odds_band_of(config) && c.model_probability.is_finite())
         .collect();
     // Determinisztikus sorrend: egyenlő valószínűségnél a kulcs dönt.
     eligible.sort_by(|a, b| {
@@ -227,10 +277,11 @@ fn build_day(match_date: NaiveDate, candidates: &[&BestOfCandidate]) -> BestOfDa
             .then_with(|| a.outcome.cmp(&b.outcome))
     });
 
-    let ticket = if ranked.len() >= LEGS_PER_TICKET {
+    let ticket = if ranked.len() >= config.legs_per_ticket {
         Some(build_ticket(
             match_date,
-            ranked.into_iter().take(LEGS_PER_TICKET),
+            ranked.into_iter().take(config.legs_per_ticket),
+            config,
         ))
     } else {
         None
@@ -247,8 +298,9 @@ fn build_day(match_date: NaiveDate, candidates: &[&BestOfCandidate]) -> BestOfDa
 fn build_ticket<'a>(
     match_date: NaiveDate,
     selected: impl Iterator<Item = &'a BestOfCandidate>,
+    config: &StrategyConfig,
 ) -> BestOfTicket {
-    let mut legs = Vec::with_capacity(LEGS_PER_TICKET);
+    let mut legs = Vec::with_capacity(config.legs_per_ticket);
     for (index, candidate) in selected.enumerate() {
         let (result, explanation) = settle_candidate(candidate);
         legs.push(BestOfLeg {
@@ -500,6 +552,26 @@ mod tests {
         }
         let expected_odds = 1.80 * 1.50 * 2.00 * 1.70 * 1.60;
         assert!((ticket.combined_odds - expected_odds).abs() < 1e-9);
+    }
+
+    #[test]
+    fn variants_use_their_own_leg_count_and_odds_band() {
+        let date = "2026-12-20";
+        let candidates = vec![
+            cand(1, date, "1x2", "home", 1.30, 0.60, Some(2), Some(1)),
+            cand(2, date, "1x2", "home", 1.45, 0.55, Some(2), Some(1)),
+            cand(3, date, "1x2", "home", 1.55, 0.50, Some(2), Some(1)),
+            cand(4, date, "1x2", "home", 1.66, 0.45, Some(2), Some(1)),
+        ];
+        // best-of-3: 1,20–1,60 sáv, 3 láb; az 1,66 kívül esik.
+        let days = build_days_with(&candidates, &VARIANTS[1]);
+        let ticket = days[0].ticket.as_ref().expect("3 meccs a sávban");
+        assert_eq!(ticket.legs.len(), 3);
+        assert!(ticket.legs.iter().all(|leg| leg.odds <= 1.60));
+        // best-of-1: 1,50–2,00 sáv, napi egy láb.
+        let days = build_days_with(&candidates, &VARIANTS[2]);
+        let ticket = days[0].ticket.as_ref().expect("4 meccs, 1 láb");
+        assert_eq!(ticket.legs.len(), 1);
     }
 
     #[test]

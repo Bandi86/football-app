@@ -21,6 +21,9 @@ pub enum BestOfOutcome {
     BeforeTime,
     Throttled,
     NoPredictions,
+    /// A backtest 0 napot adott (pl. hiányzó árazási adat): nincs tárolás,
+    /// a korábbi szelvények megmaradnak, később újrapróbál.
+    NoDays,
     AlreadyRan,
     Ran {
         versions: usize,
@@ -110,15 +113,27 @@ async fn run_due(
 
     let mut days = 0usize;
     let mut tickets = 0usize;
+    let mut ran_versions = 0usize;
     for version in &todo {
         let report = football_kittybot::best_of_repository::run_backtest(pool, from, to, version)
             .await
             .with_context(|| format!("5 Best of backtest: {version}"))?;
         let day_count = report.days.len();
+        if day_count == 0 {
+            // 0 nap: nincs tárolás, a korábbi szelvények megmaradnak.
+            tracing::warn!(
+                %run_date,
+                model_version = %version,
+                "napi Kitti Labor Best of kihagyva: 0 nap, a korábbi szelvények maradnak"
+            );
+            failure_record(now);
+            continue;
+        }
         let ticket_count = report.days.iter().filter(|d| d.ticket.is_some()).count();
         football_kittybot::best_of_store::store_run(pool, run_date, &report)
             .await
             .with_context(|| format!("5 Best of tárolása: {version}"))?;
+        ran_versions += 1;
         days += day_count;
         tickets += ticket_count;
         tracing::info!(
@@ -131,17 +146,25 @@ async fn run_due(
             "napi Kitti Labor Best of verzió kész"
         );
     }
+    if ran_versions == 0 {
+        tracing::warn!(
+            %run_date,
+            versions = versions.len(),
+            "napi Kitti Labor Best of: minden verzió 0 napos, nincs felülírás"
+        );
+        return Ok(BestOfOutcome::NoDays);
+    }
     tracing::info!(
         %run_date,
         versions = versions.len(),
-        ran_versions = todo.len(),
+        ran_versions,
         days,
         tickets,
         "napi Kitti Labor Best of kész"
     );
     Ok(BestOfOutcome::Ran {
         versions: versions.len(),
-        ran_versions: todo.len(),
+        ran_versions,
         days,
         tickets,
     })

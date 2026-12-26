@@ -195,9 +195,20 @@ pub async fn run_backtest(
     to: NaiveDate,
     model_version: &str,
 ) -> Result<BestOfReport> {
+    run_backtest_with(pool, from, to, model_version, &best_of::DEFAULT_STRATEGY).await
+}
+
+/// Ugyanaz, adott stratégia-változattal (láb-szám, odds-sáv).
+pub async fn run_backtest_with(
+    pool: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+    model_version: &str,
+    config: &best_of::StrategyConfig,
+) -> Result<BestOfReport> {
     let markets = &best_of::MARKETS;
     let candidates = fetch_candidates(pool, model_version, from, to, markets).await?;
-    let days = best_of::build_days(&candidates);
+    let days = best_of::build_days_with(&candidates, config);
     let summary = best_of::summarize(&days);
     Ok(BestOfReport {
         model_version: model_version.to_string(),
@@ -207,4 +218,34 @@ pub async fn run_backtest(
         days,
         summary,
     })
+}
+
+/// A stratégia-változatok egymás melletti mérése ugyanazon a mintán (csak
+/// olvasás, nem tárol). A jelölteket egyszer tölti be.
+pub async fn run_backtest_variants(
+    pool: &PgPool,
+    from: NaiveDate,
+    to: NaiveDate,
+    model_version: &str,
+) -> Result<Vec<(&'static str, BestOfReport)>> {
+    let markets = &best_of::MARKETS;
+    let candidates = fetch_candidates(pool, model_version, from, to, markets).await?;
+    Ok(best_of::VARIANTS
+        .iter()
+        .map(|config| {
+            let days = best_of::build_days_with(&candidates, config);
+            let summary = best_of::summarize(&days);
+            (
+                config.name,
+                BestOfReport {
+                    model_version: model_version.to_string(),
+                    from,
+                    to,
+                    markets: markets.iter().map(|m| (*m).to_string()).collect(),
+                    days,
+                    summary,
+                },
+            )
+        })
+        .collect())
 }

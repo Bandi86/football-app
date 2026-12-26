@@ -75,9 +75,36 @@ pub struct StoredBestOfLeg {
     pub explanation: String,
 }
 
+/// 0 napos riport: nincs mit tárolni, ezért a korábbi szelvények nem
+/// törölhetők (2026-12-26: az árazási adatok hiánya miatt üres futás törölte
+/// a szelvény-történetet).
+#[derive(Debug, Clone)]
+pub struct EmptyBestOfError {
+    pub model_version: String,
+}
+
+impl std::fmt::Display for EmptyBestOfError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "0 napos Best of futás ({}): nincs felülírás, a korábbi szelvények maradnak",
+            self.model_version
+        )
+    }
+}
+
+impl std::error::Error for EmptyBestOfError {}
+
 /// Egy riport tárolása: a (`run_date`, `model_version`) futás és a
 /// `date_from..date_to` napi szelvényei felülíródnak, egy tranzakcióban.
 pub async fn store_run(pool: &PgPool, run_date: NaiveDate, report: &BestOfReport) -> Result<()> {
+    // Őr: üres futás nem törölheti a korábbi szelvény-történetet.
+    if report.days.is_empty() {
+        return Err(anyhow::Error::new(EmptyBestOfError {
+            model_version: report.model_version.clone(),
+        }))
+        .with_context(|| format!("best_of tárolás megtagadva: {}", report.model_version));
+    }
     let mut tx = pool
         .begin()
         .await
@@ -308,4 +335,39 @@ pub async fn run_exists(pool: &PgPool, run_date: NaiveDate, model_version: &str)
     .fetch_one(pool)
     .await
     .context("best_of futás létezésének ellenőrzése")
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::best_of::BestOfSummary;
+
+    fn lazy_pool() -> PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://user:pass@127.0.0.1:1/none")
+            .expect("lazy pool")
+    }
+
+    #[tokio::test]
+    async fn empty_report_does_not_delete_tickets() {
+        let report = BestOfReport {
+            model_version: "test-empty".to_string(),
+            from: NaiveDate::from_ymd_opt(2026, 12, 18).expect("dátum"),
+            to: NaiveDate::from_ymd_opt(2026, 12, 24).expect("dátum"),
+            markets: vec!["1x2".to_string()],
+            days: Vec::new(),
+            summary: BestOfSummary::default(),
+        };
+        let err = store_run(
+            &lazy_pool(),
+            NaiveDate::from_ymd_opt(2026, 12, 26).expect("dátum"),
+            &report,
+        )
+        .await
+        .expect_err("0 napos riport nem tárolható");
+        assert!(
+            err.chain().any(|cause| cause.is::<EmptyBestOfError>()),
+            "a hiba típusa EmptyBestOfError: {err}"
+        );
+    }
 }

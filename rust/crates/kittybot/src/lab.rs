@@ -526,13 +526,25 @@ pub fn arm_verdict(bets: usize, roi_ci_low: f64, roi_ci_high: f64) -> ArmVerdict
         return ArmVerdict::Review;
     }
     if roi_ci_high < 0.0 {
-        ArmVerdict::Retire
-    } else if roi_ci_low > 0.0 {
+        return ArmVerdict::Retire;
+    }
+    // Többszörös összehasonlítás: 51 kar mellett a 95%-os CI túl engedélysé
+    // ad hamis ,,tartsd" jelölést. A ,,tartsd" ezért a családra korrigált
+    // (Šidák) szintet használja: a 95%-os CI szélességéből becsült standard
+    // hiba × Z_CORRECTED. A ,,nyugdíjazd" marad a szigorúbb, 95%-os szinten,
+    // mert egy rossz kar kivétele kis kockázat.
+    let point = (roi_ci_low + roi_ci_high) / 2.0;
+    let standard_error = (roi_ci_high - roi_ci_low) / (2.0 * 1.96);
+    if point - VERDICT_Z_CORRECTED * standard_error > 0.0 {
         ArmVerdict::Keep
     } else {
         ArmVerdict::Review
     }
 }
+
+/// Šidák-korrigált z a `default_arms()` 51 karjára, 5%-os családszinten
+/// (`Φ⁻¹(1 − 0.05 / (2 × 51)) ≈ 3.03`).
+pub const VERDICT_Z_CORRECTED: f64 = 3.03;
 
 // ---------------------------------------------------------------------------
 // Napi összehasonlító riasztás (2026-12-23).
@@ -868,8 +880,11 @@ mod tests {
         assert_eq!(arm_verdict(199, -0.5, -0.01), ArmVerdict::Review);
         // Elég minta, CI a nulla alatt: Retire.
         assert_eq!(arm_verdict(200, -0.3, -0.05), ArmVerdict::Retire);
-        // Elég minta, CI a nulla felett: Keep.
-        assert_eq!(arm_verdict(500, 0.01, 0.08), ArmVerdict::Keep);
+        // Elég minta, a korrigált alsó határ is a nulla felett: Keep.
+        assert_eq!(arm_verdict(500, 0.05, 0.20), ArmVerdict::Keep);
+        // A 95%-os CI a nulla felett van, de a korrigált nem: Review
+        // (51 kar mellett ez a hamis ,,tartsd" kiszűrése).
+        assert_eq!(arm_verdict(500, 0.01, 0.08), ArmVerdict::Review);
         // CI a nullát tartalmazza: Review.
         assert_eq!(arm_verdict(500, -0.05, 0.08), ArmVerdict::Review);
         // Hiányzó CI: Review.

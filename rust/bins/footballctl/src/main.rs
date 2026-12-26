@@ -159,6 +159,10 @@ enum KittyBotAction {
         /// Lábankénti részletek kiírása.
         #[arg(long, default_value_t = false)]
         details: bool,
+        /// A stratégia-változatok (5, 3 és napi 1 láb) egymás melletti
+        /// mérése ugyanazon a mintán; csak kiír, nem tárol.
+        #[arg(long, default_value_t = false)]
+        variants: bool,
     },
 }
 
@@ -1892,6 +1896,7 @@ async fn main() -> Result<()> {
                 apply,
                 run_date,
                 details,
+                variants,
             } => {
                 let version = match model_version {
                     Some(version) => version,
@@ -1899,6 +1904,44 @@ async fn main() -> Result<()> {
                         .await?
                         .context("nincs predikció az adatbázisban (analytics.prediction üres)")?,
                 };
+                if variants {
+                    let reports = football_kittybot::best_of_repository::run_backtest_variants(
+                        &pool, from, to, &version,
+                    )
+                    .await?;
+                    println!(
+                        "Kitti Labor Best of változatok [{} – {}] modell={}",
+                        from, to, version
+                    );
+                    println!(
+                        "{:<12} {:>6} {:>8} {:>7} {:>8} {:>9} {:>9} {:>10} {:>8}",
+                        "változat",
+                        "napok",
+                        "szelvény",
+                        "nyert",
+                        "tipp%",
+                        "szelvény%",
+                        "ROI",
+                        "profit",
+                        "átl.odds"
+                    );
+                    for (name, report) in reports {
+                        let s = &report.summary;
+                        println!(
+                            "{:<12} {:>6} {:>8} {:>7} {:>7.1}% {:>8.1}% {:>8.1}% {:>+10.2} {:>8.2}",
+                            name,
+                            s.days,
+                            s.tickets,
+                            s.won_tickets,
+                            s.hit_rate * 100.0,
+                            s.ticket_hit_rate * 100.0,
+                            s.roi * 100.0,
+                            s.profit,
+                            s.avg_odds
+                        );
+                    }
+                    return Ok::<(), anyhow::Error>(());
+                }
                 let report =
                     football_kittybot::best_of_repository::run_backtest(&pool, from, to, &version)
                         .await?;

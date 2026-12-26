@@ -1,0 +1,76 @@
+# Checkpoint — 2026-12-26
+
+## Induló állapot
+
+- Branch: `feat/kitti-labor-backtest`. A munkakönyvtár tiszta volt.
+- A 2026-12-25-i „nem hivatkozott” megfigyelés-tisztítás a
+  `stage.observation` táblából törölte a történeti `match_odds` sorokat
+  (548 436 db), ezért a 2026-12-26-i napi labor 0 mintát mért, a Best of
+  0 napot talált, és a `store_run` törölte a szelvény-történetet.
+- Felmérés kész: `docs/superpowers/plans/2026-12-26-modell-es-kitti-bot-kovetkezo-szeletek.md`.
+
+## Tervezett szeletek
+
+S1 adat-helyreállítás, S2 üres futás védelme, S3 labor-érvényesség,
+S4 modell, S5 Best of változatok, S6 felület. A felhasználó mindet engedélyezte
+(„mehet minden sorban”).
+
+## Eredmény
+
+- [x] **S1 — adat-helyreállítás.** A
+      `backups/archive-20261225/observation-unreferenced.csv.gz` fájlból a
+      `match_odds` sorok visszatöltése a `stage.observation`-ba: 548 436 sor
+      beolvasva, 548 030 beszúrva (406 már létezett, a unique kulcson
+      kihagyva). Minden `capture_id` és `source_id` létezett (0 hiányzó FK).
+      Eredmény: `match_odds` 548 795 sor, 2026-09-29 – 12-26.
+- [x] **S1 utómunka — újraszámolás.** A 2026-12-26-i 0 mintás sorok törlése
+      után a worker újrafutott: v1 11 920 minta / 1 822 meccs, a Best of
+      8 verzióra újraíródott (v1: 17 szelvény, 2 nyert, 15 vesztett,
+      tipp-találat 61,4%, ROI +40,2%).
+- [x] **S2 — üres futás védelme.** `EmptySampleError` a
+      `lab_store::store_reports`-ban, `EmptyBestOfError` a
+      `best_of_store::store_run`-ban: 0 minta / 0 nap esetén nincs törlés és
+      nincs írás; a worker `warn`-ol, a throttle 60 perc múlva újrapróbál.
+      Két új egységteszt (lazy pool, DB nélkül) zöld.
+- [x] **S3 — labor-érvényesség.** `arm_verdict` a „tartsd” jelölést 51 karra
+      Šidák-korrigált szinten adja (`VERDICT_Z_CORRECTED = 3.03`), a
+      „nyugdíjazd” marad 95%-on. Teszt frissítve; élő riport:
+      `prob>=0.50` → `nyugdíjazd` (CI felső −2,8%), `prob>=0.65` → `figyeld`.
+- [x] **S5 — Best of változatok.** `best_of::StrategyConfig` és `VARIANTS`
+      (5 láb / 1,50–2,00; 3 láb / 1,20–1,60; 1 láb / 1,50–2,00),
+      `run_backtest_variants`, CLI `--variants` (csak kiír, nem tárol).
+      Mért (v1, 11-26 – 12-25, 17 nap): 5 láb +40,2% / 11,8% siker;
+      3 láb +67,0% / 64,7%; 1 láb −1,9% / 58,8%. Kis minta → jelölés, nem él.
+- [ ] **S4 — modell-javítás:** nyitott, külön szelet.
+- [ ] **S6 — felület:** nyitott, külön szelet.
+
+## Futott ellenőrzések
+
+- `psql` S1: `staged=548436`, `missing_capture=0`, `missing_source=0`,
+  `INSERT 0 548030`, `odds_rows_after=548795`.
+- `cargo fmt --all --check` → exit 0.
+- `cargo test -p football-kittybot --lib -- --test-threads=1` → 44 passed.
+- `cargo test -p football-kittybot --lib store -- --test-threads=1` → 2 passed.
+- `cargo build -p footballd --features obscura`, `install-footballd-agent.sh`
+  → daemon újraindítva; log: `napi Kitti Labor verzió kész … v1 samples=11920`.
+- Élő `kitty-bot best-of --variants` (v1 és a legfrissebb v2) → számok fent.
+- `kitty-bot lab-report --days 3` → 152 futás, korrigált verdiktek.
+
+## Nem ellenőrzött / nyitott
+
+- A teljes `cargo test --workspace` a zárás előtt fut; eredménye a következő
+  checkpontban (a szelet-csomag nagy volt).
+- A visszatöltés csak a `match_odds` sort hozta vissza; a
+  `match_insight` (110 734), `match_stats` (152 396), `standing` (159 566),
+  `match_events` (33 127) és a törölt `match_core` sorok továbbra is csak a
+  CSV-ben és a 11:36-os dumpban vannak. Ezek a meccs-részletező és a Forebet
+  megjelenítés miatt külön döntési pont.
+- A `forebet-hist-v1` verzió 0 mintás (nincs árazott predikciója); a védőág
+  helyesen kihagyja, de a korábbi üres sora 2026-12-25-ről megmaradt.
+- S4 és S6 nem indult el.
+
+## Következő döntési pont
+
+1. A teljes megfigyelés-helyreállítás (insight/stats/events/standing) a
+   CSV-ből vagy a 11:36-os dumpból?
+2. S4 (modell) vagy S6 (felület) legyen a következő szelet?

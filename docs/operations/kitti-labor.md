@@ -71,7 +71,37 @@ arány nevezőjét.
   láb-számok, payout/profit, `computed_on`), `best_of_leg` (rangsor, meccs,
   piac, kimenetel, odds, valószínűségek, edge, eredmény, magyarázat).
 
+## Üres futás védelme (2026-12-26)
+
+A 2026-12-25-i „nem hivatkozott” megfigyelés-tisztítás törölte a
+`stage.observation.match_odds` sorokat (548 436), ezért a 2026-12-26-i napi
+futás 0 mintát látott. A 0 mintás futás korábban felülírta a jó napi
+eredményt, a Best of pedig törölte a szelvény-történetet. Javítás:
+
+- `lab_store::store_reports` 0 mintás riportnál `EmptySampleError`-t ad,
+  törlés és írás nélkül; a worker `warn`-ol, a hiba-throttle 60 perc múlva
+  újrapróbálja, és a nap nem lesz hamisan „kész”.
+- `best_of_store::store_run` 0 napos riportnál `EmptyBestOfError`-t ad, így a
+  korábbi szelvények megmaradnak; a worker `NoDays` eredménnyel tér vissza.
+- Az érintett sorok a CSV-ből visszatöltés után újraszámolódtak: 2026-12-26
+  v1 11 920 minta / 1 822 meccs (előtte 0).
+
 ## Kar-verdikt
+
+A `tartsd` jelölés 2026-12-26 óta a 51 karra Šidák-korrigált szintet használ
+(`VERDICT_Z_CORRECTED = 3.03`, családszint 5%), mert a sima 95%-os CI 51 kar
+mellett hamis „tartsd” jelölést ad. A `nyugdíjazd` marad a 95%-os szinten.
+
+## Stratégia-változatok mérése (2026-12-26)
+
+`footballctl kitty-bot best-of --from --to [--model-version] --variants`
+ugyanazon a mintán méri egymás mellett a tárolt 5 lábas (1,50–2,00), a 3 lábas
+(1,20–1,60) és a napi 1 lábas (1,50–2,00) változatot. Csak kiír, nem tárol; a
+napi worker és a `--apply` továbbra is az 5 lábas stratégiát használja.
+
+Mért példa (v1, 2026-11-26 – 12-25, 17 nap): best-of-5 ROI +40,2%, szelvény-
+siker 11,8%; best-of-3 ROI +67,0%, siker 64,7%; best-of-1 ROI −1,9%. A 17
+szelvény kis minta, ezért ez jelölés, nem bizonyított él.
 
 A `lab-report` a legutóbbi `all` futásból verdiktet is ad karonként:
 `tartsd` (a 95% CI a 0 felett), `nyugdíjazd` (legalább 200 láb és a CI a 0

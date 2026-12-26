@@ -32,6 +32,26 @@ pub fn is_market_scope(scope: &str) -> bool {
     scope.starts_with("market:")
 }
 
+/// 0 mintás riport: nincs mit mérni, ezért nem szabad felülírni a korábbi
+/// tárolt eredményt (2026-12-26: az árazási megfigyelések hiánya miatt a napi
+/// futás 0 mintát látott, és a jó előző napi sorokat felülírta).
+#[derive(Debug, Clone)]
+pub struct EmptySampleError {
+    pub model_version: String,
+}
+
+impl std::fmt::Display for EmptySampleError {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(
+            f,
+            "0 mintás laborfutás ({}): nincs felülírás, a korábbi eredmény marad",
+            self.model_version
+        )
+    }
+}
+
+impl std::error::Error for EmptySampleError {}
+
 /// Egy frissen lefuttatott, tárolt scope-eredmény.
 #[derive(Debug, Clone)]
 pub struct ScopedRun {
@@ -63,6 +83,15 @@ pub async fn store_reports(
     model_version: &str,
     reports: &[(&str, &BacktestReport)],
 ) -> Result<Vec<Uuid>> {
+    // Őr: 0 mintás futás nem törölheti és nem írhatja felül a korábbi
+    // eredményt. A hiba a hívóhoz megy (a worker figyelmeztet és később
+    // újrapróbál), így a nap nem lesz hamisan „kész”.
+    if reports.iter().any(|(_, report)| report.samples == 0) {
+        return Err(anyhow::Error::new(EmptySampleError {
+            model_version: model_version.to_string(),
+        }))
+        .with_context(|| format!("kitti_lab tárolás megtagadva: {model_version}"));
+    }
     let mut tx = pool
         .begin()
         .await
@@ -346,4 +375,42 @@ pub async fn run_arms_many(pool: &PgPool, run_ids: &[Uuid]) -> Result<Vec<(Uuid,
     .await
     .context("kitti_lab kar-eredmények lekérése")?;
     Ok(rows.into_iter().map(|row| (row.run_id, row.arm)).collect())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use chrono::NaiveDate;
+
+    fn lazy_pool() -> PgPool {
+        sqlx::postgres::PgPoolOptions::new()
+            .connect_lazy("postgres://user:pass@127.0.0.1:1/none")
+            .expect("lazy pool")
+    }
+
+    #[tokio::test]
+    async fn empty_sample_report_is_not_stored() {
+        let report = BacktestReport {
+            from: NaiveDate::from_ymd_opt(2026, 12, 18).expect("dátum"),
+            to: NaiveDate::from_ymd_opt(2026, 12, 24).expect("dátum"),
+            model_version: "test-empty".to_string(),
+            markets: vec!["1x2".to_string()],
+            samples: 0,
+            matches: 0,
+            arms: Vec::new(),
+        };
+        let err = store_report(
+            &lazy_pool(),
+            NaiveDate::from_ymd_opt(2026, 12, 26).expect("dátum"),
+            "test-empty",
+            SCOPE_ALL,
+            &report,
+        )
+        .await
+        .expect_err("0 mintás riport nem tárolható");
+        assert!(
+            err.chain().any(|cause| cause.is::<EmptySampleError>()),
+            "a hiba típusa EmptySampleError: {err}"
+        );
+    }
 }

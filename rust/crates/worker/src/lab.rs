@@ -233,6 +233,9 @@ pub enum LabOutcome {
     AlreadyRan,
     /// Nincs rögzített predikció, tehát nincs mit mérni.
     NoPredictions,
+    /// A betöltött minta 0 volt (pl. hiányzó árazási megfigyelés): a futás
+    /// nem írt felül semmit, később újrapróbál.
+    NoSamples,
     /// Az előző hiba óta még nem telt el a várakozási idő.
     Throttled,
     Ran {
@@ -427,17 +430,38 @@ async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<L
     let mut samples_sum = 0usize;
     let mut matches_sum = 0usize;
     let mut ran_versions = 0usize;
+    let mut skipped_versions = 0usize;
     let mut fresh_all_runs: Vec<(String, Uuid)> = Vec::new();
     for version in &versions {
         // A már teljes verziót nem futtatjuk újra: csak a hiányzókat pótoljuk.
         if version_complete(version, &scopes, &present) {
             continue;
         }
-        let reports = football_kittybot::lab_store::run_scopes_for_version(
+        let reports = match football_kittybot::lab_store::run_scopes_for_version(
             pool, run_date, from, to, version, &markets, &prices,
         )
         .await
-        .context("napi Kitti Labor futtatása")?;
+        {
+            Ok(reports) => reports,
+            Err(err)
+                if err
+                    .chain()
+                    .any(|cause| cause.is::<football_kittybot::lab_store::EmptySampleError>()) =>
+            {
+                // 0 minta: a tárolás megtagadva, a korábbi napi eredmény megmarad.
+                // A hiba-throttle 60 perc múlva újrapróbálja (pl. adat-helyreállítás után).
+                tracing::warn!(
+                    %run_date,
+                    model_version = %version,
+                    error = %err,
+                    "napi Kitti Labor kihagyva: 0 minta, a korábbi eredmény marad"
+                );
+                failure_record(now);
+                skipped_versions += 1;
+                continue;
+            }
+            Err(err) => return Err(err.context("napi Kitti Labor futtatása")),
+        };
         ran_versions += 1;
         runs += reports.len();
         if let Some(all) = reports
@@ -462,12 +486,22 @@ async fn run_due(pool: &PgPool, cfg: &LabConfig, now: DateTime<Utc>) -> Result<L
         }
     }
     let elapsed_ms = started.elapsed().as_millis() as u64;
+    if ran_versions == 0 && skipped_versions > 0 {
+        tracing::warn!(
+            %run_date,
+            versions = versions.len(),
+            skipped_versions,
+            "napi Kitti Labor: minden verzió 0 mintás, nincs felülírás"
+        );
+        return Ok(LabOutcome::NoSamples);
+    }
     tracing::info!(
         %run_date,
         date_from = %from,
         date_to = %to,
         versions = versions.len(),
         ran_versions,
+        skipped_versions,
         runs,
         arms,
         samples_sum,
