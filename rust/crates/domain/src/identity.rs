@@ -480,9 +480,16 @@ pub fn canonical_country_code(code: &str) -> String {
     if upper.is_empty() {
         return String::new();
     }
-    // A brit hazai nemzetek alrégió-kódja már kanonikus: csak normalizáljuk.
+    // A brit hazai nemzetek alrégió-kódjai: a 2-jegyű ISO-3166-2 alak
+    // (GB-EN, GB-NI) a futball-specifikus 3-jegyű kanonikus alrégió-kódra
+    // oldódik (GB-ENG, GB-NIR). A GB- jelű kódokat különben változatlanul
+    // hagyjuk (GB-SCT, GB-WLS, GB-ENG, GB-NIR).
     if upper.starts_with("GB-") {
-        return upper;
+        return match upper.as_str() {
+            "GB-EN" => "GB-ENG".to_string(),
+            "GB-NI" => "GB-NIR".to_string(),
+            _ => upper,
+        };
     }
     match upper.as_str() {
         "ENG" => return "GB-ENG".to_string(),
@@ -1518,6 +1525,13 @@ mod tests {
         assert_eq!(canonical_country_code("NIR"), "GB-NIR");
         assert_eq!(canonical_country_code(" GB-ENG "), "GB-ENG");
         assert_eq!(canonical_country_code("gb-wls"), "GB-WLS");
+        // 2-jegyű ISO-3166-2 alak -> kanonikus futball-alrégió kód (2026-12-26).
+        assert_eq!(canonical_country_code("GB-EN"), "GB-ENG");
+        assert_eq!(canonical_country_code("gb-en"), "GB-ENG");
+        assert_eq!(canonical_country_code("GB-NI"), "GB-NIR");
+        assert_eq!(canonical_country_code("gb-ni"), "GB-NIR");
+        assert_eq!(canonical_country_code("GB-SCT"), "GB-SCT");
+        assert_eq!(canonical_country_code("GB-NIR"), "GB-NIR");
         assert_eq!(canonical_country_code("INT"), "XX");
     }
 

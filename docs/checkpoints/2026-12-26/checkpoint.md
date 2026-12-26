@@ -224,3 +224,92 @@ visszaállítottam.
 `feat/ui-home-match-detail` branch-re. Merge nem történt: ez a branch az
 `origin/main`-tól 73 commit-tal előrébb van, több független fejlesztést is
 tartalmaz, így a `main` célágként való használata nem biztonságos.
+## S7 — 2026-12-26 forebet bulk import duplikáció-javítása (12:00)
+
+**Gyökér-ok:** 09:00–09:10 között egy külső forebet történelmi bulk import
+közvetlenül a v2 DB-be írt: 229 524 meccs, 7 200 csapat, 417 verseny,
+230 553 forebet match-ref — audit, raw observation és provenance nélkül.
+A bulk import saját ország-sort hozott létre `GB-EN` (England) és `GB-NI`
+(Northern Ireland) kóddal a kanonikus `GB-ENG` / `GB-NIR` mellé, ezért az
+identitás-egyeztetés ország eltérés miatt nem találta meg a meglévő
+versenyeket/csapatokat. Következmény: 18 duplikált angol/észak-ír verseny
+(Championship, EFL Cup, EFL Trophy, FA Cup, FA Trophy, Isthmian League,
+League One/Two, National League/North/South, NIFL Championship/Premiership,
+NPL Premier Division, Premier League, Premier League 2/Cup, SPL Premier
+Division), 46 azonos nevű senior csapat-duplikátum, valamint 233 új
+`multiple_candidates` review (összesen 244 pending) a forebet csapat-id-kre.
+
+**Javítás (auditált, visszaállítható):**
+
+- `scripts/archive/2026-12/2026-12-26-forebet-country-and-season-fix.sql`:
+  `GB-EN` → `GB-ENG` (54 entitás, 24 verseny, 208 csapat ország-hivatkozás),
+  `GB-NI` → `GB-NIR`; a 2 duplikált ország-sor törölve; `country_merge` audit.
+  Ugyanekkor a 18 bulk verseny calendar-year szezonjai (2024/2025/2026)
+  átcímkézve brit szezoncímkékre (2023/24 … 2026/27) — 9 970 meccs.
+  Backup: `ops.backup_20261226_*`.
+- `scripts/archive/2026-12/run-2026-12-26-forebet-comp-merges.sh`:
+  18 `identity merge-competition --force --apply` a kanonikus (régebbi)
+  versenybe; a szezon-ütközők összeolvadtak, a többi szezon és meccs átkerült.
+- `scripts/archive/2026-12/run-2026-12-26-forebet-team-merges.sh`:
+  46 azonos nevű, azonos kontextusú senior csapat `identity merge-team --apply`.
+- `footballctl dedupe fixtures --from 2024-01-01 --to 2026-12-31 --apply`:
+  37 auto-merge (2 biztonságos + a merge-ek után előkerült azonos kulcsú párok),
+  21 kockázatos pár nyitva maradt.
+- Kód: `canonical_country_code` leképezi a `GB-EN` → `GB-ENG`, `GB-NI` →
+  `GB-NIR` kódokat; új `0061_country_code_canonical_guard.sql` migráció
+  `country_code_canonical_check` CHECK-kel tiltja a két nem kanonikus kód
+  újbóli létrehozását (test + dev DB-n alkalmazva).
+- Rollback: `scripts/archive/2026-12/rollback-2026-12-26-forebet-bulk-dup-repair.sql`
+  + a 64 merge payloadja az `ops.entity_merge_archive`-ban, 37 meccs az
+  `ops.dedupe_archive`-ban.
+
+**Futott ellenőrzések:** `cargo test -p football-domain canonical_country_code`
+→ 3 passed; `scripts/db-check.sh` → OK (75 tábla, 7 szabály, test DB üres);
+`/v1/competitions?date=2026-12-26` → 51 verseny, azonos név+ország
+duplikátum 0, a National League North/South egyszer szerepel;
+`active_duplicate_name_country_pairs = 0`; 64 entitás merge-elve ma,
+67 repair audit esemény.
+
+**Nyitott / nem ellenőrzött:** 244 pending review (233-ban v5 bulk csapat
+jelölt) — a következő research futás előtt emberi döntés vagy a bulk
+forebet csapat-id-k kanonikus linkelése kell; a hosszú nevű/rövid nevű
+csapat-aliasok (pl. Dorking vs Dorking Wanderers) és a 21 kockázatos
+fixture-pár külön szelet; a bulk importot futtató külső szkript nem a
+repóban van (a DB CHECK most a nem kanonikus GB-kódokat tiltja).
+
+## S8 — 2026-12-26 meccsadat-fázisdiagnózis és árva hivatkozások rendezése
+
+**Induló állapot:** a `football_v2_dev` DB-hez csak olvasó mérés készült.
+`core.match` 1 468 874; `core.match_result` 1 443 842; `stage.observation`
+match_core 3 284 919 sor / 1 460 010 egyedi forráskulcs. A `finished`
+eredménysor nélküli 316 meccsből 215 aktív v1 refhez kapcsolható, de a
+forrás `match_core` payloadban egyiknél sincs FT/ET eredmény; a további 101
+meccsnek nincs aktív forrásrefje. Nem bizonyított materializálási veszteség,
+ezért eredmény nem lett kitalálva.
+
+**Diagnózis:** 187 hiányzó `core.match`-azonosítóra 1 960 `fact.provenance`
+sor maradt, és 9 aktív source-ref célzott nem létező meccsre. A kapcsolódó
+statisztika, esemény, odds, analitika, publish gate és jegyzet táblákban nem
+volt árva meccshivatkozás. A részletes adatok szolgáltatói képessége eltérő;
+az odds 249 656 meccshez, meccsstatisztika 127 125-höz, insight 32 213-hoz
+állt rendelkezésre méréskor. Ezek nem minden meccsre elvárható mezők.
+
+**Javítás:**
+
+- `scripts/archive/2026-12/2026-12-26-orphan-match-provenance-reconciliation.sql`
+  auditba mentette mind a 1 960 provenance sort és a 9 aktív refet, a stale
+  provenance sorokat eltávolította, a nem létező célra mutató refeket
+  `rejected` státuszba tette; a forrásmegfigyelések változatlanul megmaradtak.
+- Visszaállítás: `scripts/archive/2026-12/rollback-2026-12-26-orphan-match-provenance-reconciliation.sql`.
+
+**Ellenőrzés:** dry-run 187 azonosító / 1 960 provenance / 9 ref; apply
+`INSERT 187`, `UPDATE 9`, `DELETE 1960`; utóellenőrzés: árva provenance 0,
+aktív dangling match-ref 0. A lezárt, eredmény nélküli 316 meccs forrásoldali
+hiány maradt; a jelenlegi mérések nem bizonyítják, hogy minden forrás feed
+teljes vagy hogy minden adatcsoport minden meccsnél elérhető.
+
+**Nyitott:** a forrásoldali eredménygapekhez meccsenkénti forráskutatás kell;
+a match detail API és a kliens megjelenítési fallbackjeit külön kapuval kell
+ellenőrizni. A `main` integráció előtt a 75 commitú UI feature branch teljes
+Rust/Swift ellenőrzése és a lokális, még nem commitolt Forebet-javítások
+szűkített stagingje szükséges.
