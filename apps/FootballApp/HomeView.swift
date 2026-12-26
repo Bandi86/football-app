@@ -265,6 +265,13 @@ struct HomeView: View {
         }
         guard modifiers.isEmpty || modifiers == .shift else { return false }
 
+        // A teljes ablakos részletező saját natív fókuszlánccal rendelkezik;
+        // a napi lista fókuszmodellje ott rejtett elemekre vinne.
+        if !routeStack.isEmpty, keyCode == KeyCode.tab {
+            focus = nil
+            return false
+        }
+
         // Az Üzemeltetés fülön a natív fókuszlánc adja a determinisztikus
         // sorrendet a saját vezérlőkön (keresőmező, pickerek, kapcsoló, gombok).
         // A fejléc saját Tab-köre a többi fülön marad.

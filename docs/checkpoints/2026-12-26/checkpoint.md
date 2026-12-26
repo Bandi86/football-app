@@ -110,6 +110,10 @@ S4 modell, S5 Best of változatok, S6 felület. A felhasználó mindet engedély
       nézetben a lista és a hero is 1–0-t mutatott.
 - [x] A magyar feliratok és AX-címkék visszaolvasva; a főoldal, részletező és
       „Elemzés” szekció valódi macOS appban megnyitva.
+- [ ] A részletezőben Tab esetén a főoldali rejtett fókuszmodell átadja a
+      kezelést a natív fókuszláncnak. A valódi appban a részletező Tab-próbája
+      nem adott egyértelmű célvezérlő-fókuszt, ezért teljes billentyűzetes
+      hozzáférésként nem igazolt.
 
 **Futott ellenőrzések:**
 
@@ -124,11 +128,13 @@ S4 modell, S5 Best of változatok, S6 felület. A felhasználó mindet engedély
   le; megszakítottam és a célzott app unit tesztet sikeresen külön lefuttattam.
 
 **Nem ellenőrzött:** VoiceOver felolvasás, teljes Tab-fókuszkör, világos mód és
-a keskeny ablak vizuális ellenőrzése. Ezek nem voltak bepipálva. A tesztelt
-képernyő 1920×1080-as macOS ablakban futott.
+a keskeny ablak vizuális ellenőrzése. Ezek nem voltak bepipálva. A részletező
+1920×1080-as macOS ablakban vizuálisan ellenőrizve; a screenshot az
+Áttekintésre korlátozott tartalmat mutatott. A Tab-próba során a felső
+navigáció állapota változott, de az AX fókuszjelentés a főablakon maradt.
 
 **Visszaállás:** a szelet UI- és dokumentációs fájljai külön branch-en vannak;
 `git revert` a szelet commitján visszaállítja őket.
 
 **Következő döntési pont:** a fennmaradó VoiceOver/Tab/téma ellenőrzés és a
-keskeny ablak mérése után a UI-szelet teljesen zárható.
+keskeny ablak mérése; az UI-szelet ezek nélkül nem teljesen igazolt.
