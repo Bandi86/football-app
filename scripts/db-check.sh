@@ -17,10 +17,14 @@ fi
 # a 0046–0049 indexet, az 0050 az ops.integrity_cache, az 0052 a
 # core.point_deduction, az 0055 a kitti_lab.run és kitti_lab.arm_result,
 # az 0058 a kitti_lab.best_of_run, best_of_ticket és best_of_leg táblát adja.
+# A 0059 (ops.data_catalog_log) és a 0060 (ops.forebet_alignment_log) egy-egy
+# táblát ad, ezért a teljes lánc 75 tábla.
 # A dev DB-ben nem migrációból jövő, egyszeri mentési/audit táblák is élnek
-# (ops.audit_YYYYMMDD_*, ops.backup_*); ezek nem a migrációs séma részei,
-# ezért a táblaszám kizárja őket — mindkét DB-nél.
-expected_tables=73
+# (ops.audit_YYYYMMDD_*, ops.backup_*, valamint a 2026-12-25-i karbantartási
+# minta ops.maintenance_audit_log partíciói, valamint a 2026-12-i egyszeri
+# ops.history_audit_fix_log és ops.match_dedupe_log); ezek nem a migrációs
+# séma részei, ezért a táblaszám kizárja őket — mindkét DB-nél.
+expected_tables=75
 # A 0042_result_status_invariant.sql (2026-11-30) a 7. validációs szabályt adja
 # (RESULT_STATUS_INVARIANT); a korábbi 6 nem aktuális egyik DB-ben sem.
 expected_rules=7
@@ -28,7 +32,10 @@ expected_rules=7
 for name in DATABASE_URL TEST_DATABASE_URL; do
   url="${!name}"
   identity="$(psql "$url" -v ON_ERROR_STOP=1 -tA -F '|' -c 'SELECT current_database(), current_user;')"
-  tables="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND NOT (schemaname='ops' AND (tablename ~ '^audit_[0-9]{8}_' OR tablename ~ '^backup_'));")"
+  # A pg_temp_* és pg_toast_* séma (ideiglenes táblák, TOAST) nem a
+  # migrációs séma része, ezért kimarad a számból.
+  tables="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM pg_tables WHERE schemaname NOT IN ('pg_catalog', 'information_schema') AND schemaname NOT LIKE 'pg_temp%' AND schemaname NOT LIKE 'pg_toast%' AND NOT (schemaname='ops' AND (tablename ~ '^audit_[0-9]{8}_' OR tablename ~ '^backup_' OR tablename ~ '^maintenance_audit_log'
+                             OR tablename IN ('history_audit_fix_log','match_dedupe_log')));")"
   rules="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT count(*) FROM ops.validation_rule;")"
   business="$(psql "$url" -v ON_ERROR_STOP=1 -tAc "SELECT
     (SELECT count(*) FROM raw.artifact) + (SELECT count(*) FROM raw.capture) +

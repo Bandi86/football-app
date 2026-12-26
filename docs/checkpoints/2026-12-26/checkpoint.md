@@ -44,6 +44,25 @@ S4 modell, S5 Best of változatok, S6 felület. A felhasználó mindet engedély
 - [ ] **S4 — modell-javítás:** nyitott, külön szelet.
 - [ ] **S6 — felület:** nyitott, külön szelet.
 
+## Kiegészítés — teljes megfigyelés-helyreállítás és db-check javítás
+
+- [x] **S1b — részletes megfigyelések visszatöltése.** Ugyanabból a CSV-ből a
+      `match_insight` (110 734), `match_stats` (152 396), `match_events`
+      (33 127), `match_team_stats` (980) és `standing` (76) sorok: 297 313
+      beolvasva, 294 640 beszúrva (2 673 már létezett), hiányzó FK 0. Eredmény:
+      `match_insight` 115 854 (11-23 – 12-26), `match_stats` 152 685
+      (11-14 – 12-26), `match_events` 33 669, `match_team_stats` 1 272.
+- [x] **db-check drift javítva.** A script 73 táblát várt, a lánc a 0059/0060
+      után 75. Emellett a dev DB nem migrációs objektumai (24+1
+      `ops.maintenance_audit_log` partíció, `ops.history_audit_fix_log`,
+      `ops.match_dedupe_log`) és az ideiglenes `pg_temp_*` táblák most
+      kimaradnak a számból. `./scripts/db-check.sh`: dev 75 / test 75, exit 0.
+      `./scripts/check-foundation.sh`: exit 0 (első futásban két időzítés-
+      érzékeny teszt elhasalt, egyedül és ismételve zöld; a teszt-DB-t
+      `db-reset.sh` tisztította).
+- [ ] A törölt 1,95 M `match_core` megfigyelés továbbra sincs visszatöltve
+      (hely: 10 GB szabad lemez); külön döntés.
+
 ## Futott ellenőrzések
 
 - `psql` S1: `staged=548436`, `missing_capture=0`, `missing_source=0`,
