@@ -313,3 +313,30 @@ a match detail API és a kliens megjelenítési fallbackjeit külön kapuval kel
 ellenőrizni. A `main` integráció előtt a 75 commitú UI feature branch teljes
 Rust/Swift ellenőrzése és a lokális, még nem commitolt Forebet-javítások
 szűkített stagingje szükséges.
+
+## Git-integráció és végső kapuk (2026-12-26, 16:43)
+
+A fenti S8 „Nyitott” rész az integráció előtti állapotot rögzíti. A UI és
+trends ágakat az integrációs `feat/ui-home-match-detail` branch egyesíti;
+ehhez került rá a Forebet és az árva match-ref javítás is. A `main` frissítése
+előtt elvégzett ellenőrzések:
+
+- Rust: `cargo test --workspace -- --test-threads=1` zöld; `cargo fmt --all
+  --check` zöld; `cargo clippy --workspace --all-targets -- -D warnings`
+  zöld.
+- macOS app unit tesztek: `xcodebuild test ... -only-testing:FootballAppTests`
+  169 passed, 0 failed. A Signals accessibility teszt duplikált mintát adott
+  hozzá a `SignalsAX.all` katalógushoz; a tesztjavítás után újrafuttatva zöld.
+- UI automatizálási tesztek külön nem igazolhatók: korábbi futás elakadt az
+  automation mode bekapcsolásánál; a telepített Xcode és CoreSimulator verziója
+  is eltér. A valódi nézetellenőrzés és a unit suite eredménye ettől független.
+- A fejlesztői DB-ben a provenance-orphan és aktív dangling match-ref száma 0;
+  a 316 hiányzó eredmény forrásoldali gap maradt. A részletes statisztika,
+  esemény, lineup, bíró, odds és egyéb fact hiánya szolgáltatói lefedettségtől
+  függ, ezért nem tekinthető automatikusan pipeline hibának.
+
+**Integrációs állapot:** az integrációs branch 8 commit-tal előrébb van a
+követett feature ágnál; a záró tesztjavítás még commitolandó. A remote `main`
+aktuális állapotát push előtt frissíteni és ellenőrizni kell. Force művelet
+nem megengedett; ha a távoli `main` nem fast-forward cél, külön merge és
+ellenőrzés szükséges.

@@ -9,7 +9,7 @@ final class SignalsViewTests: XCTestCase {
         let ids = SignalsAX.all + [
             SignalsAX.market("1x2"), SignalsAX.market("btts"),
             SignalsAX.outcome("cards:4.5:over"),
-            SignalsAX.row(1), SignalsAX.limit(5), SignalsAX.minAvg(70)
+            SignalsAX.row(1)
         ]
         XCTAssertEqual(Set(ids).count, ids.count)
         XCTAssertTrue(ids.allSatisfy { $0.hasPrefix("signals.") })
